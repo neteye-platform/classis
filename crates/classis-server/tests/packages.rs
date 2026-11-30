@@ -84,7 +84,7 @@ async fn spawn_with_packages_for_a_host() -> (TestServer, Member) {
                 PackageOffering::new(&dir.path().join("packages"), store).expect("deployments"),
             )),
     );
-    let (addr, rest_addr) = support::serve_admitted_as(state.clone(), Some("edge-01")).await;
+    let (addr, rest_addr) = support::serve_admitted_as(state.clone(), "edge-01").await;
     (
         TestServer {
             addr,
@@ -281,6 +281,16 @@ async fn upload(server: &TestServer, agent_type: &str, version: &str, artifact: 
     assert_eq!(response.status(), 200, "upload should succeed");
 }
 
+/// One Agent that takes packages reports, and `version` is uploaded and released to it: what makes
+/// the artifact fetchable by the host it reported over.
+async fn offered_to_one_agent(server: &TestServer, version: &str, artifact: &[u8]) {
+    let mut report = full_report(&InstanceUid::default(), "collector", 1);
+    report.capabilities |= AgentCapabilities::AcceptsPackages as u64;
+    exchange(server, &report).await;
+    upload(server, support::AGENT_TYPE, version, artifact).await;
+    rollout_ring(server, &everyone(server, version).await).await;
+}
+
 fn sha256(bytes: &[u8]) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).to_vec()
@@ -345,7 +355,7 @@ async fn the_act_names_the_version_it_releases() {
 #[tokio::test]
 async fn the_artifact_is_served_where_the_agents_are_and_not_on_the_operator_plane() {
     let (server, _scratch) = spawn_with_packages().await;
-    upload(&server, support::AGENT_TYPE, "1.2.3", b"the-new-binary").await;
+    offered_to_one_agent(&server, "1.2.3", b"the-new-binary").await;
     let path = format!(
         "/api/v1/packages/{}/1.2.3/file?os=linux&arch=amd64",
         support::AGENT_TYPE
@@ -604,7 +614,10 @@ async fn a_download_waiting_for_its_store_holds_no_worker() {
         Box::new(classis_server::fs::FsPackageBackend::open(&packages).expect("records")),
         Box::new(blobs),
     )
-    .expect("store");
+    .expect("store")
+    .with_verifier(Box::new(classis_server::config::RootsVerifier::new(
+        support::test_root().0.roots(),
+    )));
     let state = Arc::new(
         AppState::new(dir.path().join("fleet-configs"))
             .expect("configs")
@@ -619,7 +632,7 @@ async fn a_download_waiting_for_its_store_holds_no_worker() {
         state,
         _dir: dir,
     };
-    upload(&server, support::AGENT_TYPE, "1.2.3", b"the-new-binary").await;
+    offered_to_one_agent(&server, "1.2.3", b"the-new-binary").await;
 
     let url = format!(
         "{}?os=linux&arch=amd64",

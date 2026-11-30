@@ -18,7 +18,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use opamp::uid::InstanceUid;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
@@ -1755,23 +1755,31 @@ async fn download_package(
             ),
         )
     };
-    // A host fetches only what is offered to one of its Agents. A request
-    // that carries no admitted host is tested here no more than at admission.
-    if let Some(proofs) = request.extensions().get::<crate::transport::Proofs>() {
-        let host = proofs.host.as_deref();
-        if !host.is_some_and(|host| state.offers_artifact(host, &id, &platform)) {
-            // At `debug`: an admitted member probes for artifacts at will.
-            debug!(
-                event = "download.refused",
-                check = "not offered",
-                peer = crate::transport::peer_ip(&request).map(tracing::field::display),
-                host,
-                package = %id,
-                platform = %platform.tag(),
-                "refused a download: the artifact is not offered to this host"
-            );
-            return not_found();
-        }
+    // A host fetches only what is offered to one of its Agents. A request admission did not see
+    // names no host, and is offered nothing: the same answer, so a route mounted without
+    // admission serves nothing.
+    let peer = crate::transport::peer_ip(&request);
+    let Some(crate::transport::Proofs { host }) = request.extensions().get() else {
+        error!(
+            event = "admission.missing",
+            peer = peer.map(tracing::field::display),
+            route = "download",
+            "refused a download that admission did not see"
+        );
+        return not_found();
+    };
+    if !state.offers_artifact(host, &id, &platform) {
+        // At `debug`: an admitted member probes for artifacts at will.
+        debug!(
+            event = "download.refused",
+            check = "not offered",
+            peer = peer.map(tracing::field::display),
+            host = %host,
+            package = %id,
+            platform = %platform.tag(),
+            "refused a download: the artifact is not offered to this host"
+        );
+        return not_found();
     }
     let Some((sha256, size)) = state
         .packages()

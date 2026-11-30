@@ -402,6 +402,13 @@ impl Drop for Watching {
 }
 
 impl SessionWatch {
+    /// **For tests only.** A watch on a token no one replaces.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn never_replaced() -> Self {
+        Arc::new(Sessions::default()).watch([0; 32])
+    }
+
     /// Resolves when the token is replaced; never otherwise.
     pub async fn replaced(&self) {
         let mut ended = self.0.ended.clone();
