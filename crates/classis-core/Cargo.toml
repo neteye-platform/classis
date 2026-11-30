@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 # `package::testing`: a test Package Root and Package Signers. For tests only; it makes nothing
 # trusted by itself.
-test-support = ["dep:ring", "dep:time"]
+test-support = ["dep:rcgen", "dep:ring", "dep:time"]
 
 [build-dependencies]
 # Resolving the baked version from the repository's tags. A build dependency only: it is
@@ -19,19 +19,21 @@ test-support = ["dep:ring", "dep:time"]
 git2.workspace = true
 
 [dependencies]
-# A test Package Root and Package Signers (`package::testing`) are made with `rcgen`.
-rcgen.workspace = true
-sha2.workspace = true
-hex.workspace = true
 # A Package signature is a Package Signer's certificate and its Ed25519 signature, verified up to a
 # compiled-in Package Root.
 rustls-webpki.workspace = true
 rustls-pki-types.workspace = true
-# A test Package Root and Package Signers for the tests of every crate (`package::testing`).
+# A test Package Root and Package Signers for the tests of every crate (`package::testing`), made
+# with `rcgen`.
+rcgen = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 
 [dev-dependencies]
+rcgen.workspace = true
 ring.workspace = true
 time.workspace = true
+# The test that the compiled-in Package Roots are the custodian's hashes them.
+sha2.workspace = true
+hex.workspace = true
 tempfile = "3"
