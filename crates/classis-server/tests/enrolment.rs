@@ -1050,7 +1050,7 @@ async fn messages_and_downloads_are_counted_for_the_admitted_client() {
 /// A message refused for the rate limit, and a new Agent refused at the record ceiling, are each
 /// answered `Unavailable` and name the Agent they answer, so its Client can match the refusal to
 /// its request.
-/// Verifies: G-17
+/// Verifies: G-14
 #[tokio::test]
 async fn a_refusal_names_the_agent_it_answers() {
     let rig = rig(Setup {
