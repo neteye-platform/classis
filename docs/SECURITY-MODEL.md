@@ -156,11 +156,13 @@ the press.
 set of Spaces) as a single trust domain, and do not place mutually distrusting
 hosts in one fleet; isolate them by separate Server instance or network
 segment. A new token cuts the old one off, but the client secret in the same
-`state.json` can obtain another, so a leaked `state.json` is only left behind by
-revoking the host and enrolling it again, which makes a new client; the old
-client's record stays on the Server, which has no command to remove it. A leaked
-enrolment key is replaced by rotating the Space's key, and this build has no
-operator command for that either.
+`state.json` can obtain another. Resetting the host and enrolling it again makes
+a new client and leaves the old one valid: its client credentials still obtain
+tokens, and the Server has no command to remove or disable them. Remediating a
+leaked `state.json` is manual incident response, outside what the product
+supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked enrolment key is
+replaced by rotating the Space's key, and this build has no operator command for
+that either.
 
 ## Supported versions
 
