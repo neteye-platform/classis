@@ -97,11 +97,6 @@ exposing a **Supervisor Endpoint** for a Collector that speaks the protocol
 itself — and a **Connection Pool** that carries many Agents over few
 connections, every one of them admitted by an access token.
 
-![The Server with its Operator and Agent planes, the Client with Supervisor Mode and Gateway Mode, and the agents, Collectors and downstream Clients they serve](docs/images/architecture.png)
-
-_The image carries its [Excalidraw](https://excalidraw.com) scene: open the PNG
-there to edit it, and export it again with "Embed scene" switched on._
-
 On the wire the Server sees only **Agents**, told apart by `instance_uid` and
 never by the connection that carried them — so whether an Agent is a Supervisor
 running a Collector or a Foreign Agent, or a Collector reporting through its own
