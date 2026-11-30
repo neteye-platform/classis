@@ -588,6 +588,12 @@ async fn an_upgrade_listing_websocket_among_others_ends_when_the_token_is_replac
 
 /// A peer that never stops sending still has its session closed with 1008 when its token is
 /// replaced: what it sent first does not keep the close waiting.
+///
+/// What ends the session is the replacement's, and nothing else's: the flood is answered and the
+/// session stands until the token is replaced, and afterwards the old token is refused a new
+/// session while the new one is admitted. Nothing else here could end it either — the rig sets no
+/// Agent rate limit, every frame is far below `LIMIT`, and the pace floor bounds only a peer that
+/// sends too slowly.
 /// Verifies: G-17
 #[tokio::test]
 async fn a_session_that_keeps_sending_ends_when_its_token_is_replaced() {
@@ -611,15 +617,33 @@ async fn a_session_that_keeps_sending_ends_when_its_token_is_replaced() {
             sequence += 1;
         }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut answered = 0;
+    let standing = tokio::time::timeout(Duration::from_millis(200), async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Binary(_))) => answered += 1,
+                Some(Ok(_)) => {}
+                ended => return ended,
+            }
+        }
+    })
+    .await;
+    assert!(
+        standing.is_err(),
+        "the session ended before its token was replaced: {standing:?}"
+    );
+    assert!(answered > 0, "the flood was answered");
+
+    let replaced = host.token.clone();
     rig.renew(&mut host).await;
     let closed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match stream.next().await {
                 Some(Ok(Message::Close(frame))) => break frame,
                 Some(Ok(_)) => continue,
-                // The server closed with the peer's frames still unread, which the transport may
-                // report as a reset instead of the close frame: the session has ended all the same.
+                // The server closed with the peer's frames still unread, which the kernel answers
+                // with a reset instead of passing the close frame on: the session has ended all
+                // the same, and what follows says why.
                 Some(Err(_)) | None => break None,
             }
         }
@@ -630,6 +654,14 @@ async fn a_session_that_keeps_sending_ends_when_its_token_is_replaced() {
     if let Some(frame) = closed {
         assert_eq!(frame.code, CloseCode::Policy, "1008");
     }
+    assert_eq!(
+        refused(websocket(&rig, Some(&replaced)).await).0,
+        401,
+        "the replaced token"
+    );
+    websocket(&rig, Some(&host.token))
+        .await
+        .expect("the new token is admitted");
 }
 
 /// The Agent plane completes an OpAMP exchange on both transports with a bearer token and no
