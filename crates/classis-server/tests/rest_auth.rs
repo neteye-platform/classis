@@ -174,10 +174,12 @@ async fn the_agent_plane_is_untouched_by_the_operator_credential() {
 
     // The Agent reports without any credential at all.
     let uid = InstanceUid::default();
+    let mut report = full_report(&uid, "edge-01", 1);
+    report.capabilities |= opamp::proto::AgentCapabilities::AcceptsPackages as u64;
     let reported = client
         .post(format!("http://{}/v1/opamp", server.addr))
         .header("content-type", PROTOBUF)
-        .body(full_report(&uid, "edge-01", 1).encode_to_vec())
+        .body(report.encode_to_vec())
         .send()
         .await
         .expect("post");
@@ -205,6 +207,7 @@ async fn the_agent_plane_is_untouched_by_the_operator_credential() {
         .await
         .expect("put entry");
     assert_eq!(uploaded.status(), 200);
+    release_to_the_fleet(&server.state, "1.2.3", b"the-binary");
 
     // … and the Agent downloads it from its own plane with nothing to present.
     let downloaded = client
@@ -221,4 +224,37 @@ async fn the_agent_plane_is_untouched_by_the_operator_credential() {
         downloaded.bytes().await.expect("bytes").as_ref(),
         b"the-binary"
     );
+}
+
+/// Signs `version` and releases it, through a channel that claims every Agent of the test type:
+/// what the operator does next on the guarded plane, done here on the state — that plane's guard
+/// is the business of the tests above.
+fn release_to_the_fleet(state: &AppState, version: &str, artifact: &[u8]) {
+    let id = classis_server::packages::PackageId::new(support::AGENT_TYPE, version).expect("id");
+    let linux = classis_server::packages::Platform::new("linux", "amd64").expect("platform");
+    state
+        .deployment_store()
+        .expect("deployments")
+        .put(
+            "stable",
+            [("service.name".to_string(), support::AGENT_TYPE.to_string())].into(),
+        )
+        .expect("deployment");
+    state
+        .packages()
+        .expect("package delivery")
+        .put_signature(
+            &id,
+            &linux,
+            support::test_root().1.sign_artifact(
+                support::AGENT_TYPE,
+                version,
+                &<sha2::Sha256 as sha2::Digest>::digest(artifact),
+            ),
+        )
+        .expect("signature");
+    state
+        .put_deployment_package("stable", &id, true)
+        .expect("package");
+    assert_eq!(state.rollout_deployment("stable").expect("the press"), 1);
 }

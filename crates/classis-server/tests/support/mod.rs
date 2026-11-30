@@ -92,10 +92,14 @@ async fn spawn_full(
     }
 }
 
-/// Serves the two planes on ephemeral ports as the binary serves them, except that the
-/// Agent plane has no admission and no request on it arrives as any host — for the tests that are
-/// not about admission (`agent_app_open_for_tests`). Answers with the address of each plane. The
-/// Operator plane is open, as it is without `[rest.auth]`.
+/// The host every request on the Agent plane of [`serve`] arrives as.
+#[allow(dead_code)] // each integration-test binary uses a different subset of this scaffolding
+pub const HOST: &str = "host-under-test";
+
+/// Serves the two planes on ephemeral ports as the binary serves them, except that every request
+/// on the Agent plane arrives as [`HOST`] without presenting a token — for the tests that are not
+/// about admission. Answers with the address of each plane. The Operator plane is open, as it is
+/// without `[rest.auth]`.
 #[allow(dead_code)] // each integration-test binary uses a different subset of this scaffolding
 pub async fn serve(state: Arc<AppState>) -> (SocketAddr, SocketAddr) {
     serve_guarded(state, None).await
@@ -107,7 +111,7 @@ pub async fn serve_guarded(
     state: Arc<AppState>,
     operator_auth: Option<classis_server::api::OperatorAuth>,
 ) -> (SocketAddr, SocketAddr) {
-    let agents = classis_server::agent_app_open_for_tests(state.clone());
+    let agents = classis_server::agent_app_admitted_as_for_tests(state.clone(), HOST);
     let operators = classis_server::operator_app(state, operator_auth);
     serve_planes(agents, operators).await
 }
@@ -127,11 +131,17 @@ pub async fn serve_enrolled(
 /// The same two planes as [`serve`], with every request on the Agent plane arriving as `host`:
 /// what the Agent plane's admission hands the handlers once a token names one.
 #[allow(dead_code)] // each integration-test binary uses a different subset of this scaffolding
-pub async fn serve_admitted_as(
-    state: Arc<AppState>,
-    host: Option<&str>,
-) -> (SocketAddr, SocketAddr) {
+pub async fn serve_admitted_as(state: Arc<AppState>, host: &str) -> (SocketAddr, SocketAddr) {
     let agents = classis_server::agent_app_admitted_as_for_tests(state.clone(), host);
+    let operators = classis_server::operator_app(state, None);
+    serve_planes(agents, operators).await
+}
+
+/// The same two planes as [`serve`], with the Agent plane's admission layer missing: what a route
+/// mounted by mistake would serve.
+#[allow(dead_code)] // each integration-test binary uses a different subset of this scaffolding
+pub async fn serve_unadmitted(state: Arc<AppState>) -> (SocketAddr, SocketAddr) {
+    let agents = classis_server::agent_app_unadmitted_for_tests(state.clone());
     let operators = classis_server::operator_app(state, None);
     serve_planes(agents, operators).await
 }

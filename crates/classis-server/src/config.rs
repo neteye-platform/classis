@@ -1338,8 +1338,8 @@ impl ServerConfig {
     }
 
     /// The admission rules: the Operator plane off the loopback requires
-    /// authentication. The Agent plane asks nothing of an Agent, and no TLS is asked of the
-    /// Server: the reverse proxy in front of it terminates it and admits the Agents.
+    /// authentication. The Agent plane admits every request by its bearer token, and no TLS is
+    /// asked of the Server: the reverse proxy in front of it terminates it.
     fn check_secure(&self) -> Result<(), String> {
         let throttle = &self.admission_throttle;
         if throttle.max_failures == 0 || throttle.window_secs == 0 || throttle.backoff_secs == 0 {

@@ -1,7 +1,7 @@
-//! `revoke`: a host leaves the fleet, locally, and the Server is never asked.
+//! `reset`: a host leaves the fleet, locally, and the Server is never asked.
 //!
 //! Without its `state.json` a host is gone, and nothing else stored for it may outlive it, so
-//! `revoke` deletes the whole content of the state directory: the file, the Agents' identities
+//! `reset` deletes the whole content of the state directory: the file, the Agents' identities
 //! (a new `enrol` brings new `instance_uid`s), the connection settings, the high-water marks, the
 //! logs, the Supervisors' directories. It refuses while the Client's service is running, asks for a
 //! confirmation unless it is told not to, and keeps the service from starting at boot again before
@@ -33,7 +33,7 @@ use crate::storage::CONFIG_DIR;
 /// What `--keep-cache` spares, among everything the state directory holds.
 const CACHE: [&str; 2] = [CONFIG_DIR, PACKAGES_DIR];
 
-/// What the configuration puts outside the state directory for this host, and `revoke` deletes
+/// What the configuration puts outside the state directory for this host, and `reset` deletes
 /// beside it. Only places that lie outside the state directory are held: what
 /// lies beneath it is deleted with it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -94,9 +94,9 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// What `revoke` did.
+/// What `reset` did.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Revoked {
+pub struct Outcome {
     /// What was deleted outside the state directory: the directories whose content was.
     pub outside: Vec<PathBuf>,
     /// Whether a registered service was kept from starting at boot.
@@ -105,7 +105,7 @@ pub struct Revoked {
     pub kept: Vec<OsString>,
 }
 
-/// Revokes this host: everything in `state_dir`, but for what `keep_cache` spares, and what
+/// Resets this host: everything in `state_dir`, but for what `keep_cache` spares, and what
 /// `outside` names beyond it ([`Outside`]) — `keep_cache` spares nothing there.
 ///
 /// `confirm` is asked once, with what is about to be deleted, unless `force` — and not at all when
@@ -113,22 +113,22 @@ pub struct Revoked {
 /// given and the service, where one is registered, has been kept from starting at boot.
 ///
 /// # Errors
-/// Returns why the host was not revoked: nothing to revoke, the service is running, no
+/// Returns why the host was not reset: nothing to reset, the service is running, no
 /// confirmation, the service could not be disabled, or the first entry that could not be deleted
 /// (`state.json` goes first, so a host that fails halfway is already gone).
-pub fn revoke(
+pub fn reset(
     state_dir: &Path,
     outside: &Outside,
     force: bool,
     keep_cache: bool,
     host: &dyn ServiceHost,
     confirm: &mut dyn FnMut(&str) -> Result<bool, String>,
-) -> Result<Revoked, String> {
+) -> Result<Outcome, String> {
     let dir = match HeldDir::open(state_dir) {
         Ok(dir) => dir,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(format!(
-                "nothing to revoke: {} does not exist",
+                "nothing to reset: {} does not exist",
                 state_dir.display()
             ))
         }
@@ -168,13 +168,13 @@ pub fn revoke(
             format!(", and {} too", elsewhere.join(" and "))
         };
         let question = format!(
-            "Revoke this host? Everything in {} is deleted{spared_note}{also}: its enrolment, \
+            "Reset this host? Everything in {} is deleted{spared_note}{also}: its enrolment, \
              its Agents' identities and its logs. The Server is not told, and a host enrolled \
              again is a new one.",
             state_dir.display()
         );
         if !confirm(&question)? {
-            return Err("not revoked: it was not confirmed, and nothing was changed".to_string());
+            return Err("not reset: it was not confirmed, and nothing was changed".to_string());
         }
     }
     let service_disabled = match &installed {
@@ -201,7 +201,7 @@ pub fn revoke(
     }
     kept.sort();
     let outside = wipe_outside(state_dir, outside)?;
-    Ok(Revoked {
+    Ok(Outcome {
         outside,
         service_disabled,
         kept,
@@ -277,7 +277,7 @@ fn is_a_supervisors(name: &std::ffi::OsStr, supervisors: &[String]) -> bool {
         .is_some_and(|name| supervisors.iter().any(|s| s == name) || tombstone_of(name).is_some())
 }
 
-/// The confirmation `revoke` asks on a terminal.
+/// The confirmation `reset` asks on a terminal.
 ///
 /// # Errors
 /// Returns an error when stdin is not a terminal, rather than waiting for an answer that cannot
@@ -285,7 +285,7 @@ fn is_a_supervisors(name: &std::ffi::OsStr, supervisors: &[String]) -> bool {
 pub fn confirm_on_terminal(question: &str) -> Result<bool, String> {
     if !std::io::stdin().is_terminal() {
         return Err(
-            "`supervisor revoke` asks for a confirmation, and there is no terminal on stdin to \
+            "`supervisor reset` asks for a confirmation, and there is no terminal on stdin to \
              ask on. Nothing was changed; run it from a terminal, or pass --force"
                 .to_string(),
         );
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn everything_in_the_state_directory_is_deleted() {
         let dir = state_dir_with_everything();
-        let revoked = revoke(
+        let outcome = reset(
             dir.path(),
             &Outside::default(),
             false,
@@ -391,11 +391,11 @@ mod tests {
             &Host(None),
             &mut yes,
         )
-        .expect("revoked");
+        .expect("reset");
         assert!(left(dir.path()).is_empty(), "{:?}", left(dir.path()));
         assert_eq!(
-            revoked,
-            Revoked {
+            outcome,
+            Outcome {
                 outside: Vec::new(),
                 service_disabled: false,
                 kept: Vec::new()
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn keep_cache_spares_config_and_packages_alone() {
         let dir = state_dir_with_everything();
-        let revoked = revoke(
+        let outcome = reset(
             dir.path(),
             &Outside::default(),
             true,
@@ -415,23 +415,23 @@ mod tests {
             &Host(None),
             &mut |_| panic!("--force asks nothing"),
         )
-        .expect("revoked");
+        .expect("reset");
         assert_eq!(left(dir.path()), ["config", "packages"]);
         assert!(dir.path().join("config/entry.yaml").exists());
         assert!(dir.path().join("packages/self.staged").exists());
         assert_eq!(
-            revoked.kept,
+            outcome.kept,
             [OsString::from("config"), OsString::from("packages")]
         );
     }
 
-    /// A service that runs is not revoked from under, and nothing is deleted or disabled.
+    /// A service that runs is not reset from under, and nothing is deleted or disabled.
     #[test]
     fn a_running_service_refuses_the_revocation() {
         let dir = state_dir_with_everything();
         let asked = Rc::default();
         let host = Host(Some((ServiceState::Running, Rc::clone(&asked))));
-        let error = revoke(
+        let error = reset(
             dir.path(),
             &Outside::default(),
             true,
@@ -451,7 +451,7 @@ mod tests {
         let dir = state_dir_with_everything();
         let asked = Rc::default();
         let host = Host(Some((ServiceState::Stopped, Rc::clone(&asked))));
-        let revoked = revoke(
+        let outcome = reset(
             dir.path(),
             &Outside::default(),
             true,
@@ -459,8 +459,8 @@ mod tests {
             &host,
             &mut yes,
         )
-        .expect("revoked");
-        assert!(revoked.service_disabled);
+        .expect("reset");
+        assert!(outcome.service_disabled);
         assert_eq!(*asked.borrow(), ["disable"]);
         assert!(left(dir.path()).is_empty());
     }
@@ -473,7 +473,7 @@ mod tests {
         let asked = Rc::default();
         let host = Host(Some((ServiceState::Stopped, Rc::clone(&asked))));
         let mut questions = Vec::new();
-        let error = revoke(
+        let error = reset(
             dir.path(),
             &Outside::default(),
             false,
@@ -504,7 +504,7 @@ mod tests {
         std::fs::write(outside.path().join("precious"), "x").expect("write");
         std::os::unix::fs::symlink(outside.path(), dir.path().join("logs/link")).expect("link");
         std::os::unix::fs::symlink(outside.path(), dir.path().join("a-link")).expect("link");
-        revoke(
+        reset(
             dir.path(),
             &Outside::default(),
             true,
@@ -512,12 +512,12 @@ mod tests {
             &Host(None),
             &mut yes,
         )
-        .expect("revoked");
+        .expect("reset");
         assert!(left(dir.path()).is_empty());
         assert!(outside.path().join("precious").exists());
     }
 
-    /// The configuration's places outside the state directory are the ones `revoke` is given: a
+    /// The configuration's places outside the state directory are the ones `reset` is given: a
     /// Supervisors' root and a log directory beneath the state directory are deleted with it and
     /// named by nothing.
     #[test]
@@ -553,7 +553,7 @@ mod tests {
         );
     }
 
-    /// Outside the state directory `revoke` deletes the Supervisors' directories this Client's
+    /// Outside the state directory `reset` deletes the Supervisors' directories this Client's
     /// blocks name or a purge left, and the Client's own log files, and nothing else those two
     /// directories hold — a directory holding an `instance-uid` that no block names, another
     /// Client's, included; `--keep-cache` spares none of it.
@@ -586,8 +586,8 @@ mod tests {
             supervisors_root: Some((root.clone(), vec!["named".to_string()])),
             log_dir: Some(logs.clone()),
         };
-        let revoked =
-            revoke(dir.path(), &outside, true, true, &Host(None), &mut yes).expect("revoked");
+        let outcome =
+            reset(dir.path(), &outside, true, true, &Host(None), &mut yes).expect("reset");
         assert_eq!(
             left(&root),
             ["another-clients", "notes.txt", "someone-elses"]
@@ -598,7 +598,7 @@ mod tests {
             left(&logs),
             ["other.log", "supervisor.notes", "supervisor.notes.log"]
         );
-        assert_eq!(revoked.outside, [root, logs]);
+        assert_eq!(outcome.outside, [root, logs]);
         assert_eq!(
             left(dir.path()),
             ["config", "packages"],
@@ -628,11 +628,11 @@ mod tests {
             supervisors_root: Some((data.path().to_path_buf(), vec!["stub".to_string()])),
             log_dir: Some(data.path().join("no-logs")),
         };
-        let revoked = revoke(&state, &outside, true, true, &Host(None), &mut yes).expect("revoked");
+        let outcome = reset(&state, &outside, true, true, &Host(None), &mut yes).expect("reset");
         assert_eq!(left(data.path()), ["state", "supervisor.toml", "versions"]);
         assert_eq!(left(&state), ["packages"]);
         assert_eq!(
-            revoked.outside,
+            outcome.outside,
             [data.path().to_path_buf()],
             "no log directory to empty"
         );
@@ -703,7 +703,7 @@ mod tests {
 
     /// A relative `[logging] dir` is named as the service uses it — as written, against a working
     /// directory this process does not share — and is not resolved against this process's own:
-    /// `revoke` would delete `supervisor.*.log` files from the wrong directory. It is left out of
+    /// `reset` would delete `supervisor.*.log` files from the wrong directory. It is left out of
     /// what is deleted, and the default log directory is the one beneath the state directory.
     #[test]
     fn a_relative_log_directory_is_not_resolved_against_the_operators_directory() {
@@ -765,7 +765,7 @@ mod tests {
                 supervisors_root: Some((root.clone(), names.clone())),
                 log_dir: None,
             };
-            revoke(&state_dir, &outside, true, true, &Host(None), &mut yes).expect("revoked");
+            reset(&state_dir, &outside, true, true, &Host(None), &mut yes).expect("reset");
             assert_eq!(
                 left(&data),
                 ["state", "supervisor.toml", "versions"],
@@ -803,7 +803,7 @@ mod tests {
             supervisors_root: Some((root.clone(), vec!["named".to_string()])),
             log_dir: Some(logs.clone()),
         };
-        revoke(dir.path(), &outside, true, false, &Host(None), &mut yes).expect("revoked");
+        reset(dir.path(), &outside, true, false, &Host(None), &mut yes).expect("reset");
         assert!(left(&root).is_empty() && left(&logs).is_empty());
         assert!(precious.path().join("precious").exists());
 
@@ -814,15 +814,15 @@ mod tests {
             log_dir: None,
         };
         let dir = state_dir_with_everything();
-        revoke(dir.path(), &outside, true, false, &Host(None), &mut yes).expect_err("a link");
+        reset(dir.path(), &outside, true, false, &Host(None), &mut yes).expect_err("a link");
         assert!(precious.path().join("precious").exists());
     }
 
-    /// A state directory that does not exist is not revoked.
+    /// A state directory that does not exist is not reset.
     #[test]
-    fn a_missing_state_directory_is_nothing_to_revoke() {
+    fn a_missing_state_directory_is_nothing_to_reset() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let error = revoke(
+        let error = reset(
             &dir.path().join("none"),
             &Outside::default(),
             true,
@@ -831,6 +831,6 @@ mod tests {
             &mut yes,
         )
         .expect_err("nothing");
-        assert!(error.contains("nothing to revoke"), "{error}");
+        assert!(error.contains("nothing to reset"), "{error}");
     }
 }

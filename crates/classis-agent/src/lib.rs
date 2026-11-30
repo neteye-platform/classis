@@ -29,7 +29,7 @@ pub mod nofollow;
 pub mod packages;
 pub mod product;
 pub mod reconfigure;
-pub mod revoke;
+pub mod reset;
 pub mod service;
 pub mod shutdown;
 pub mod span;

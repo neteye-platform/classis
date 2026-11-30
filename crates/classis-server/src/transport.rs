@@ -24,7 +24,7 @@ use opamp::server::{
 };
 use opamp::uid::InstanceUid;
 use tokio::sync::watch;
-use tracing::{debug, info};
+use tracing::{debug, error, info};
 
 use crate::agent_rate::{AgentRate, Subject};
 use crate::enrolment::{Enrolment, SessionWatch, ENROL_PATH, TOKEN_PATH};
@@ -35,23 +35,12 @@ use crate::throttle::Throttle;
 /// both from the shared crate, because the Supervisor Endpoint serves the same protocol.
 pub use opamp::endpoint::{OPAMP_PATH, PROTOBUF_CONTENT_TYPE};
 
-/// What admitted a connection: the host it arrived over, when one did — the `client_id` of the
-/// client holding the token it presented. A request without one is counted by
-/// its peer address.
-#[derive(Clone, Debug, Default)]
+/// What admitted a request: the host it arrived over — the `client_id` of the client holding the
+/// token it presented. [`admit`] inserts it on every request it lets through, and every handler
+/// behind it refuses a request without one: a route mounted without admission serves nothing.
+#[derive(Clone, Debug)]
 pub struct Proofs {
-    pub host: Option<String>,
-}
-
-impl Proofs {
-    /// Who a connection's messages are counted for: the host it arrived over,
-    /// else the peer.
-    fn subject(&self, peer: Option<IpAddr>) -> Subject {
-        match &self.host {
-            Some(host) => Subject::Host(host.clone()),
-            None => Subject::peer(peer),
-        }
-    }
+    pub host: String,
 }
 
 /// What a message past the limit is answered.
@@ -95,7 +84,7 @@ async fn admit_request(
                 "admitted a request"
             );
             request.extensions_mut().insert(Proofs {
-                host: Some(admitted.client_id),
+                host: admitted.client_id,
             });
             if let Some(watch) = admitted.watch {
                 request.extensions_mut().insert(watch);
@@ -185,18 +174,32 @@ async fn rate_download(
 ) -> Response {
     let peer = peer_ip(&request);
     let proofs = request.extensions().get::<Proofs>().cloned();
-    let subject = proofs.clone().unwrap_or_default().subject(peer);
+    // Without `Proofs` the download itself is refused; it is still counted, by its peer.
+    let subject = match &proofs {
+        Some(proofs) => Subject::Host(proofs.host.clone()),
+        None => Subject::peer(peer),
+    };
     if !agent_rate.admit(&subject) {
         debug!(
             event = "agent_rate.throttled",
             route = "download",
             peer = peer.map(tracing::field::display),
-            host = proofs.and_then(|proofs| proofs.host),
+            host = proofs.map(|proofs| proofs.host),
             "a download past the rate limit"
         );
         return over_rate();
     }
     next.run(request).await
+}
+
+/// What a connection that admission did not see is answered: a wiring fault of this Server, not
+/// anything the peer could correct, and the same `500` whichever proof is missing.
+fn not_admitted() -> Rejection {
+    Rejection {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        headers: Vec::new(),
+        message: "this route is not behind admission".to_string(),
+    }
 }
 
 /// The answer to a download past the sender's rate: `429`, retry in 30 s.
@@ -212,13 +215,13 @@ fn over_rate() -> Response {
         .into_response()
 }
 
-/// The peer's address: the left-most valid address of `X-Forwarded-For` when the request has the
+/// The peer's address: the right-most valid address of `X-Forwarded-For` when the request has the
 /// header, else the address of the connection the listener put into the request.
 ///
-/// The header is trusted from any source: the Server is reached through a reverse proxy, which is
-/// the one peer on its connections, and it counts failed attempts per address. Whoever can reach
-/// the port can write the header, and so name any address — and so keep a failure count from ever
-/// filling for them.
+/// The Server is reached through a reverse proxy, which appends the address it saw to the header
+/// (or replaces the header with it): the right-most entry is the one the proxy wrote. Every entry
+/// to its left was sent by the client, who can name any address there — so only the right-most
+/// is trusted, and the manual requires a proxy that writes it.
 pub fn peer_ip(request: &Request) -> Option<IpAddr> {
     forwarded_for(request.headers()).or_else(|| {
         request
@@ -228,8 +231,9 @@ pub fn peer_ip(request: &Request) -> Option<IpAddr> {
     })
 }
 
-/// The first address that parses in the `X-Forwarded-For` values, in the order they were sent: a
-/// bare address, an address with a port, or a bracketed IPv6 address.
+/// The last entry of the `X-Forwarded-For` values, in the order they were sent, when it is an
+/// address: a bare address, an address with a port, or a bracketed IPv6 address. An earlier entry
+/// is never reached for when the last is not one — it is the client's.
 fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
     headers
         .get_all("x-forwarded-for")
@@ -237,7 +241,8 @@ fn forwarded_for(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .map(str::trim)
-        .find_map(|entry| {
+        .next_back()
+        .and_then(|entry| {
             entry
                 .parse::<IpAddr>()
                 .ok()
@@ -285,8 +290,8 @@ struct Carrier {
     /// The Agents this socket carried, any number of them told apart by `instance_uid` alone, so
     /// all of them are marked unreachable when it goes.
     seen: Vec<InstanceUid>,
-    /// The host the connection arrived over, when one is named.
-    host: Option<String>,
+    /// The host the connection arrived over.
+    host: String,
     /// Where the connection comes from.
     peer: Option<IpAddr>,
     /// Who its messages are counted for.
@@ -303,8 +308,8 @@ const TOKEN_REPLACED: &str = "token replaced";
 /// replaced. It does not end when that token merely expires.
 struct Session {
     changes: watch::Receiver<u64>,
-    token: Option<SessionWatch>,
-    client: Option<String>,
+    token: SessionWatch,
+    client: String,
     ended: Arc<Mutex<Option<&'static str>>>,
 }
 
@@ -321,16 +326,13 @@ impl Outbound for Session {
             client,
             ended,
         } = self;
-        let Some(token) = token else {
-            return changes.changed().await.ok().map(|()| Push);
-        };
         tokio::select! {
             changed = changes.changed() => changed.ok().map(|()| Push),
             () = token.replaced() => {
                 info!(
                     event = "session.ended",
                     reason = TOKEN_REPLACED,
-                    client = client.as_deref(),
+                    client = %client,
                     "ending a session"
                 );
                 *ended.lock().expect("ended lock") = Some(TOKEN_REPLACED);
@@ -348,44 +350,61 @@ impl Handler for Fleet {
         &self,
         request: &RequestInfo<'_>,
     ) -> Result<(Carrier, Option<Session>), Rejection> {
-        let proofs = request
+        let websocket = request.transport == opamp::server::Transport::WebSocket;
+        let peer = request.peer.map(|peer| peer.ip());
+        // Admission names the host of every request it lets through, and the watch that ends a
+        // session when its token is replaced. Without either, admission did not run on this
+        // route: refused, never served as nobody's or as a session no replacement ends.
+        // Only a session needs the watch: a plain-HTTP exchange holds nothing open.
+        let watch = request
+            .extensions
+            .get::<SessionWatch>()
+            .cloned()
+            .filter(|_| websocket);
+        let admitted = request
             .extensions
             .get::<Proofs>()
             .cloned()
-            .unwrap_or_default();
-        let websocket = request.transport == opamp::server::Transport::WebSocket;
-        let peer = request.peer.map(|peer| peer.ip());
+            .filter(|_| !websocket || watch.is_some());
+        let Some(proofs) = admitted else {
+            error!(
+                event = "admission.missing",
+                peer = peer.map(tracing::field::display),
+                transport = if websocket { "websocket" } else { "http" },
+                "refused a connection that admission did not see"
+            );
+            return Err(not_admitted());
+        };
         if websocket {
             // The endpoint has checked the upgrade and is about to accept it: a session, at
             // `info`.
             info!(
                 event = "session.started",
                 peer = peer.map(tracing::field::display),
-                client = proofs.host.as_deref(),
+                client = %proofs.host,
                 "a WebSocket session starts"
             );
         }
         let ended = Arc::new(Mutex::new(None));
-        let (transport, conn, outbound) = if websocket {
-            (
+        let (transport, conn, outbound) = match watch {
+            Some(token) => (
                 Transport::WebSocket,
                 Some(self.0.connection_id()),
                 Some(Session {
                     changes: self.0.subscribe(),
-                    token: request.extensions.get::<SessionWatch>().cloned(),
+                    token,
                     client: proofs.host.clone(),
                     ended: ended.clone(),
                 }),
-            )
-        } else {
-            (Transport::Http, None, None)
+            ),
+            None => (Transport::Http, None, None),
         };
         Ok((
             Carrier {
                 transport,
                 conn,
                 seen: Vec::new(),
-                subject: proofs.subject(peer),
+                subject: Subject::Host(proofs.host.clone()),
                 host: proofs.host,
                 peer,
                 ended,
@@ -398,12 +417,9 @@ impl Handler for Fleet {
         if self.over_rate(carrier, Some(&report.instance_uid)) {
             return Reply::Send(unavailable(&report.instance_uid, THROTTLED));
         }
-        let outcome = self.0.process_for_host(
-            report,
-            carrier.transport,
-            carrier.conn,
-            carrier.host.as_deref(),
-        );
+        let outcome =
+            self.0
+                .process_for_host(report, carrier.transport, carrier.conn, Some(&carrier.host));
         if let (Some(uid), Some(_)) = (outcome.uid, carrier.conn) {
             if outcome.disconnected {
                 carrier.seen.retain(|s| s != &uid);
@@ -471,7 +487,7 @@ impl Fleet {
             event = "agent_rate.throttled",
             route = "opamp",
             peer = carrier.peer.map(tracing::field::display),
-            host = carrier.host.as_deref(),
+            host = %carrier.host,
             instance_uid = uid,
             transport = carrier.transport.as_str(),
             "a message past the rate limit"

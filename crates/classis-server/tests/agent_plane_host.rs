@@ -53,8 +53,8 @@ impl Host {
     }
 }
 
-/// A connection admitted as `host` to the Agent plane of `state`, or as none.
-async fn admitted_as(state: &Arc<AppState>, host: Option<&str>) -> Host {
+/// A connection admitted as `host` to the Agent plane of `state`.
+async fn admitted_as(state: &Arc<AppState>, host: &str) -> Host {
     let (addr, _) = support::serve_admitted_as(state.clone(), host).await;
     Host {
         client: reqwest::Client::new(),
@@ -151,7 +151,7 @@ async fn released_to(state: &AppState, host: &Host, version: &str, artifact: &[u
 async fn a_host_fetches_the_artifact_offered_to_its_own_agent() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering(dir.path());
-    let host = admitted_as(&state, Some("h1")).await;
+    let host = admitted_as(&state, "h1").await;
     released_to(&state, &host, "1.0.0", b"the-binary").await;
     let response = host.fetch(&artifact_path("1.0.0")).await;
     assert_eq!(response.status(), reqwest::StatusCode::OK);
@@ -168,12 +168,12 @@ async fn a_host_is_answered_404_for_an_artifact_offered_only_to_another_host() {
     let state = delivering(dir.path());
     released_to(
         &state,
-        &admitted_as(&state, Some("h1")).await,
+        &admitted_as(&state, "h1").await,
         "1.0.0",
         b"the-binary",
     )
     .await;
-    let other = admitted_as(&state, Some("h2")).await;
+    let other = admitted_as(&state, "h2").await;
     other
         .post(&support::full_report(&InstanceUid([2; 16]), "collector", 1))
         .await;
@@ -209,7 +209,7 @@ async fn answer(response: reqwest::Response) -> (u16, Vec<(String, Vec<u8>)>, Ve
 async fn an_artifact_not_offered_and_one_not_held_are_answered_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering(dir.path());
-    let other = admitted_as(&state, Some("h2")).await;
+    let other = admitted_as(&state, "h2").await;
     other
         .post(&support::full_report(&InstanceUid([2; 16]), "collector", 1))
         .await;
@@ -227,7 +227,7 @@ async fn an_artifact_not_offered_and_one_not_held_are_answered_alike() {
     assert_eq!(only_unsigned, not_held, "an unsigned entry");
     store.delete_set(&unsigned).expect("delete");
 
-    let host = admitted_as(&state, Some("h1")).await;
+    let host = admitted_as(&state, "h1").await;
     host.post(&package_report(&InstanceUid([1; 16]))).await;
     save(&state, "1.0.0", b"the-binary");
     let released_to_nobody = answer(other.fetch(&artifact_path("1.0.0")).await).await;
@@ -248,18 +248,88 @@ async fn an_artifact_not_offered_and_one_not_held_are_answered_alike() {
     );
 }
 
-/// A request admitted as no host speaks for no Agent — not even the one it reported, to which the
-/// artifact was released.
+/// A route mounted without admission serves nothing: the artifact released to an Agent is not
+/// fetched through it, and no OpAMP message is taken, over either transport.
 #[tokio::test]
-async fn a_request_admitted_as_no_host_fetches_nothing() {
+async fn the_plane_without_admission_serves_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering(dir.path());
-    let nameless = admitted_as(&state, None).await;
-    released_to(&state, &nameless, "1.0.0", b"the-binary").await;
+    let host = admitted_as(&state, "h1").await;
+    released_to(&state, &host, "1.0.0", b"the-binary").await;
+    let (addr, _) = support::serve_unadmitted(state.clone()).await;
+    let unadmitted = Host {
+        client: reqwest::Client::new(),
+        base: format!("http://{addr}"),
+    };
+
     assert_eq!(
-        nameless.fetch(&artifact_path("1.0.0")).await.status(),
-        reqwest::StatusCode::NOT_FOUND
+        unadmitted.fetch(&artifact_path("1.0.0")).await.status(),
+        reqwest::StatusCode::NOT_FOUND,
+        "a download"
     );
+    let posted = unadmitted
+        .client
+        .post(format!("{}/v1/opamp", unadmitted.base))
+        .header("content-type", PROTOBUF)
+        .body(package_report(&InstanceUid([2; 16])).encode_to_vec())
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(
+        posted.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+        "a plain-HTTP message"
+    );
+    let upgrade = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/opamp")).await;
+    assert!(
+        matches!(
+            upgrade,
+            Err(tokio_tungstenite::tungstenite::Error::Http(ref response))
+                if response.status() == reqwest::StatusCode::INTERNAL_SERVER_ERROR
+        ),
+        "a WebSocket upgrade: {upgrade:?}"
+    );
+    assert_eq!(state.snapshot().len(), 1, "no Agent was recorded but h1's");
+}
+
+/// A session no token replacement could end is never started: an upgrade that admission named a
+/// host for but handed no watch is refused, while a plain-HTTP message, which holds nothing open,
+/// is taken.
+#[tokio::test]
+async fn a_websocket_session_without_its_watch_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = delivering(dir.path());
+    let plane = classis_server::agent_app_unadmitted_for_tests(state.clone()).layer(
+        axum::Extension(classis_server::transport::Proofs {
+            host: "h1".to_string(),
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            plane.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+    });
+
+    let upgrade = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/opamp")).await;
+    assert!(
+        matches!(
+            upgrade,
+            Err(tokio_tungstenite::tungstenite::Error::Http(ref response))
+                if response.status() == reqwest::StatusCode::INTERNAL_SERVER_ERROR
+        ),
+        "a WebSocket upgrade: {upgrade:?}"
+    );
+    let host = Host {
+        client: reqwest::Client::new(),
+        base: format!("http://{addr}"),
+    };
+    host.post(&package_report(&InstanceUid([3; 16]))).await;
 }
 
 /// A malformed identity or Platform token is a `400`, decided before any offer is tested: the host
@@ -268,7 +338,7 @@ async fn a_request_admitted_as_no_host_fetches_nothing() {
 async fn a_malformed_token_is_answered_400_before_the_offer_is_tested() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering(dir.path());
-    let other = admitted_as(&state, Some("h2")).await;
+    let other = admitted_as(&state, "h2").await;
     for path in [
         "/api/v1/packages/otel@col/1.0.0/file?os=linux&arch=amd64",
         "/api/v1/packages/otelcol/1.0.0/file?os=lin%2Fux&arch=amd64",
@@ -296,7 +366,7 @@ fn is_unavailable(reply: &ServerToAgent) -> bool {
 async fn a_download_costs_a_token_of_the_hosts_bucket() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering_with_rate(dir.path(), 2);
-    let host = admitted_as(&state, Some("h1")).await;
+    let host = admitted_as(&state, "h1").await;
     released_to(&state, &host, "1.0.0", b"the-binary").await;
     assert_eq!(
         host.fetch(&artifact_path("1.0.0")).await.status(),
@@ -318,8 +388,8 @@ async fn a_download_costs_a_token_of_the_hosts_bucket() {
 async fn two_connections_of_one_host_share_a_bucket_and_two_hosts_do_not() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering_with_rate(dir.path(), 3);
-    let first = admitted_as(&state, Some("h1")).await;
-    let second = admitted_as(&state, Some("h1")).await;
+    let first = admitted_as(&state, "h1").await;
+    let second = admitted_as(&state, "h1").await;
     let report = |n: u8| support::full_report(&InstanceUid([n; 16]), "collector", 1);
 
     assert!(!is_unavailable(&first.post(&report(1)).await));
@@ -331,7 +401,7 @@ async fn two_connections_of_one_host_share_a_bucket_and_two_hosts_do_not() {
         "the second connection drew on the same, empty bucket"
     );
 
-    let other = admitted_as(&state, Some("h2")).await;
+    let other = admitted_as(&state, "h2").await;
     assert!(!is_unavailable(&other.post(&report(3)).await));
 }
 
@@ -383,7 +453,7 @@ async fn only_a_websocket_session_is_logged_at_info() {
     );
     let dir = tempfile::tempdir().expect("tempdir");
     let state = delivering(dir.path());
-    let (addr, _) = support::serve_admitted_as(state, Some("h1")).await;
+    let (addr, _) = support::serve_admitted_as(state, "h1").await;
 
     let http1 = reqwest::Client::builder()
         .http1_only()

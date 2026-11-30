@@ -97,11 +97,6 @@ exposing a **Supervisor Endpoint** for a Collector that speaks the protocol
 itself — and a **Connection Pool** that carries many Agents over few
 connections, every one of them admitted by an access token.
 
-![The Server with its Operator and Agent planes, the Client with Supervisor Mode and Gateway Mode, and the agents, Collectors and downstream Clients they serve](docs/images/architecture.png)
-
-_The image carries its [Excalidraw](https://excalidraw.com) scene: open the PNG
-there to edit it, and export it again with "Embed scene" switched on._
-
 On the wire the Server sees only **Agents**, told apart by `instance_uid` and
 never by the connection that carried them — so whether an Agent is a Supervisor
 running a Collector or a Foreign Agent, or a Collector reporting through its own
@@ -315,8 +310,9 @@ A minimal closed control loop on one machine:
    fleet-run/admin.sock space create lab`, which prints its key. Then
    `cargo run -p classis-agent -- --config config/supervisor.toml` — it
    connects over WebSocket with its access token, reports its description and
-   health, and appears in the fleet. On one machine the endpoint is
-   `ws://127.0.0.1:4320/v1/opamp`: the Server speaks plain HTTP, and the Client
+   health, and appears in the fleet. With no `endpoint` in the file it connects
+   to the Server it enrolled at: `ws://127.0.0.1:4320/v1/opamp` for an
+   `http://127.0.0.1:4320` base. The Server speaks plain HTTP, and the Client
    accepts plaintext to the loopback alone. Point `endpoint` at an `http://` or,
    through a proxy, `https://` URL to use the polling transport instead.
 3. **Open the UI** at <http://127.0.0.1:4321/> — the Agent is listed as
@@ -392,7 +388,7 @@ supervisor service status
 supervisor service stop
 supervisor service start                                       # after a stop
 supervisor service uninstall                                   # never deletes layout or state
-supervisor revoke                                              # leaves the fleet: deletes the state directory
+supervisor reset                                               # leaves the fleet: deletes the state directory
 ```
 
 - **A host runs nothing until it is enrolled.** `service install` registers the
@@ -400,7 +396,7 @@ supervisor revoke                                              # leaves the flee
   Server's base URL and the Space's enrolment key, writes `state.json` in the
   state directory (owner-only), hands it to the account the service runs as,
   and starts the service and lets it start at boot. A Client without
-  `state.json` refuses to start and names `enrol`. `revoke` is local, refuses
+  `state.json` refuses to start and names `enrol`. `reset` is local, refuses
   while the service runs, and never contacts the Server.
 - **One service per build:** the service is named after the product,
   `classis`, with no suffix and nothing to look up — so the verbs above take

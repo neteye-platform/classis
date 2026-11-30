@@ -313,10 +313,10 @@ supervisor run --config /etc/opamp/supervisor.toml # the same thing, said explic
 classis --version
 ```
 
-| Global flag         | Meaning                                                                                                                                                                                                                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <path>`   | The TOML configuration file. Defaults to `supervisor.toml`. A missing file means the defaults. `service install` is the one place where "not given" means something else: there the file is `supervisor.toml` inside the data root, because a path resolved against this shell's working directory is not one the service manager shares.          |
-| `--state-dir <dir>` | Overrides the configuration file's `state_dir`. `service install` bakes this into the unit, so an installed service never depends on a relative path, and every later `service install` keeps the state directory the unit names unless this flag names another. It is how to place the state directory outside the data root and the layout root. |
+| Global flag         | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--config <path>`   | The TOML configuration file. Defaults to `supervisor.toml`. A missing file means the defaults. `service install` is the one place where "not given" means something else: there the file is `supervisor.toml` inside the data root, because a path resolved against this shell's working directory is not one the service manager shares.                                                                                                                                                  |
+| `--state-dir <dir>` | Overrides the configuration file's `state_dir`. `service install` bakes this into the unit, so an installed service never depends on a relative path, and every later `service install` keeps the state directory the unit names unless this flag names another. It is how to place the state directory outside the data root and the layout root. Give each Client a state directory of its own: two Clients on one keep replacing each other's access token, so neither stays connected. |
 
 There are no environment-variable fallbacks for configuration — the flags say
 only where the file is and which instance is meant. Logging goes to stderr and
@@ -877,17 +877,17 @@ scope (`--user`) the line says to start the service yourself after `enrol`, with
 ### The questionnaire: `--interactive` and `service config`
 
 A release artifact is the bare binary, so a freshly downloaded Client has no
-`supervisor.toml` to edit, and without one it would dial the development
-default, `ws://127.0.0.1:4320/v1/opamp`. `--interactive` asks for the few
-settings a fresh host cannot guess and writes the file before it registers the
-service. It needs a terminal, and it does not contact the Server:
+`supervisor.toml` to edit. Without one it connects to the Server it enrols at
+and trusts the public roots alone. `--interactive` asks for the few settings a
+fresh host cannot guess and writes the file before it registers the service. It
+needs a terminal, and it does not contact the Server:
 
 ```console
 $ classis service install --interactive        # root / Administrator
 No configuration at /var/lib/classis/supervisor.toml — answering these writes it (everything else keeps its default).
-Server OpAMP endpoint [ws://127.0.0.1:4320/v1/opamp]: wss://fleet.example.com/v1/opamp
+Server OpAMP endpoint (empty: the Server this host enrols at):
 This Agent's name (service.instance.name) [Supervisor Agent]: host-01
-CA certificate of the Server — the CA that signed its certificate (PEM path): /etc/opamp/ca.pem
+CA certificate of the Server — the CA that signed its certificate (PEM path), empty for the public roots: /etc/opamp/ca.pem
 copied /var/lib/classis/server-ca.pem
 wrote /var/lib/classis/supervisor.toml
 installed classis
@@ -902,9 +902,9 @@ it; afterwards restart the service to apply what changed:
 ```console
 $ classis service config                       # root / Administrator
 Editing /var/lib/classis/supervisor.toml — Enter keeps the value shown (everything not asked stays as it is).
-Server OpAMP endpoint [wss://fleet.example.com/v1/opamp]:
+Server OpAMP endpoint (empty: the Server this host enrols at):
 This Agent's name (service.instance.name) [host-01]: web-01
-CA certificate of the Server — the CA that signed its certificate (PEM path) [/var/lib/classis/server-ca.pem]:
+CA certificate of the Server — the CA that signed its certificate (PEM path), empty for the public roots [/var/lib/classis/server-ca.pem]:
 copied /var/lib/classis/server-ca.pem
 wrote /var/lib/classis/supervisor.toml
 restart the service to apply: supervisor service stop && supervisor service start
@@ -919,15 +919,18 @@ error names it.
 What the questionnaire asks about is only what has no useful default on a fresh
 host:
 
-- **the endpoint**, suggesting `ws://127.0.0.1:4320/v1/opamp`. A `ws://` or
-  `http://` endpoint is refused unless its host is `127.0.0.1` or `::1`, and the
-  question is asked again;
+- **the endpoint**, suggesting none. Left empty, the file names none and the
+  Client connects to the Server it enrols at; name one only where OpAMP is
+  served elsewhere. A `ws://` or `http://` endpoint is refused unless its host
+  is `127.0.0.1` or `::1`, and the question is asked again;
 - **the Agent's name**;
 - **the CA certificate of the Server**, the CA that signed the certificate the
   reverse proxy in front of it presents, whenever the endpoint is `wss://` or
-  `https://` ([`[tls]`](#tls)). It is copied beside `supervisor.toml` as
-  `server-ca.pem`, owner-only, and the file names the copy; the original can be
-  removed afterwards. A path that names no readable file is asked for again.
+  `https://`, or is left empty ([`[tls]`](#tls)); for an empty endpoint the
+  answer may be empty too, for the public roots. It is copied beside
+  `supervisor.toml` as `server-ca.pem`, owner-only, and the file names the copy;
+  the original can be removed afterwards. A path that names no readable file is
+  asked for again.
 
 The questionnaire asks for no package key: every package is verified up to the
 Package Roots compiled into the Client. A new file is written with
@@ -1027,8 +1030,8 @@ $ sudo classis enrol https://fleet.example.com:4320 cle1_lab_…
 The last step starts the service. Remove the directory afterwards.
 
 On Windows the `.msi` asks for the installation folder, the endpoint, and the
-self-update consent. The endpoint field is prefilled with
-`ws://127.0.0.1:4320/v1/opamp` in the interactive install only. The folder
+self-update consent. The endpoint field starts empty, which connects the Client
+to the Server it enrols at. The folder
 holds only the delivered program; `service install` puts the layout,
 `supervisor.toml` and the state under `%ProgramData%\classis`. The same file
 installs unattended with the same answers, which is how Intune, Group Policy and
@@ -1219,10 +1222,10 @@ OpAMP connection goes on dialling the `endpoint` of `supervisor.toml`, which
    registration names.
 2. It refuses a host that holds a `state.json` already, before it asks the
    Server anything: the host is enrolled, and
-   [`revoke`](#taking-the-host-out-revoke) ends that first.
+   [`reset`](#taking-the-host-out-reset) ends that first.
 3. It registers the host with the key as its bearer credential (RFC 7591, at
-   `/v1/enrol`). The Server answers with the host's **Device ID**, its
-   `client_id`, and a client secret, and names the Space the key belongs to.
+   `/v1/enrol`). The Server answers with the host's `client_id`, its
+   identity, and a client secret, and names the Space the key belongs to.
    With those it asks `/v1/token` for its first access token (the client
    credentials grant, the secret sent as HTTP Basic). A refusal by the Server,
    at either step, writes nothing.
@@ -1244,8 +1247,8 @@ never written through a link:
 | --------------- | ---------------------------------------------------------------- |
 | `endpoint`      | the base URL given to `enrol`                                    |
 | `space`         | the Space, as the Server returned it                             |
-| `device_id`     | the host's Device ID, the `client_id` the Server gave it         |
-| `client_secret` | what replaces the access token without losing the Device ID      |
+| `client_id`     | the host's identity, the `client_id` the Server gave it          |
+| `client_secret` | what replaces the access token without losing the `client_id`    |
 | `access_token`  | the host's credential, which every request to the Server carries |
 
 Only `access_token` ever changes, and only as
@@ -1303,15 +1306,15 @@ this host is not enrolled: /var/lib/classis/state/state.json does not exist, and
 A `state.json` that is not the file `enrol` writes is refused the same way, by
 name and without quoting what it holds.
 
-### Taking the host out: `revoke`
+### Taking the host out: `reset`
 
 ```console
 $ sudo classis service stop
-$ sudo classis revoke
-Revoke this host? Everything in /var/lib/classis/state is deleted: its enrolment, its Agents' identities and its logs. The Server is not told, and a host enrolled again is a new one. [y/N]
+$ sudo classis reset
+Reset this host? Everything in /var/lib/classis/state is deleted: its enrolment, its Agents' identities and its logs. The Server is not told, and a host enrolled again is a new one. [y/N]
 ```
 
-`revoke` is local: it never contacts the Server. It acts on the same state
+`reset` is local: it never contacts the Server. It acts on the same state
 directory `enrol` found, in this order:
 
 1. It refuses while the service runs: stop it first with `service stop`, so that
@@ -1329,12 +1332,12 @@ directory `enrol` found, in this order:
    placed outside the state directory is not touched.
 
 ```text
-revoked: everything in /var/lib/classis/state is deleted
+reset: everything in /var/lib/classis/state is deleted
   the service will not start at boot until this host is enrolled again
 ```
 
 The Server is not told, so it still holds what it recorded for the host. Enrol
-again, and the host has a new Device ID and its Agents new `instance_uid`s: the
+again, and the host has a new `client_id` and its Agents new `instance_uid`s: the
 Server sees new Agents, not the old ones come back. `supervisor.toml` is not in
 the state directory and stays.
 
@@ -1441,7 +1444,7 @@ on Windows, where junctions need no special privilege.
   supervisor.toml           the file you edit
   server-ca.pem             the copy of the answered CA, if the questionnaire wrote the file
   state/
-    state.json              the host's enrolment: where it enrolled, its Device ID and credentials
+    state.json              the host's enrolment: where it enrolled, its `client_id` and credentials
     instance-uid            this host's identity to the Server
     remote-config.pb        the last configuration it received
     connection-settings.pb  Server-offered settings, if any
@@ -1454,7 +1457,7 @@ on Windows, where junctions need no special privilege.
 
 `state.json` and `instance-uid` are the files that matter most. `state.json` is
 what the host presents to the Server; without it the Client runs nothing, and
-only `enrol` makes another, with a new Device ID ([Enrolling the
+only `enrol` makes another, with a new `client_id` ([Enrolling the
 host](#enrolling-the-host)). `instance-uid` is what makes this host _the same_
 Agent across restarts and upgrades; delete it and the Server sees a host it has
 never met, while the old row lingers. Nothing regenerates either, which is why
@@ -1557,7 +1560,7 @@ The pattern is the same everywhere: **removing the program is not removing the
 host from the fleet.** A reinstall over a surviving data root comes back as the
 same Agent, with the same identity and the same enrolment, and the Agents it
 supervises come back as themselves too. What ends the enrolment is
-[`revoke`](#taking-the-host-out-revoke), which deletes what the state directory
+[`reset`](#taking-the-host-out-reset), which deletes what the state directory
 holds.
 
 This is also why the data root is not under `Program Files` on Windows or under
@@ -1575,7 +1578,7 @@ the intervals in `supervisor.toml`. Delete it to revert to what the file says.
 The full annotated example is
 [`config/supervisor.toml`](../../config/supervisor.toml). Every key is shown
 below with its default. Every key is optional. What the host is to its Server —
-its Space, its Device ID, its credentials — is not in this file but in
+its Space, its `client_id`, its credentials — is not in this file but in
 `state.json`, which `enrol` writes ([Enrolling the host](#enrolling-the-host)).
 An unknown key fails startup rather than being ignored, with one exception: a
 leftover [`[auth]`](#a-leftover-auth) is ignored with a notice.
@@ -1584,7 +1587,7 @@ leftover [`[auth]`](#a-leftover-auth) is ignored with a notice.
 
 | Key                       | Default                           | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `endpoint`                | `"ws://127.0.0.1:4320/v1/opamp"`  | The Server's OpAMP endpoint. The scheme selects the transport: `wss://` for WebSocket, `https://` for polling, both TLS 1.3. `ws://` and `http://` are accepted only when the host is the IP literal `127.0.0.1` or `::1`; to any other host, the name `localhost` included, the Client refuses to start.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `endpoint`                | none                              | The Server's OpAMP endpoint. Unset, the Server this host enrolled at: `/v1/opamp` beneath the base URL in `state.json`, over `wss://` (`ws://` for a loopback `http://` base). Name one only where OpAMP is served elsewhere: it receives the access token, so a host other than the enrolment Server's is warned about. The scheme selects the transport: `wss://` for WebSocket, `https://` for polling, both TLS 1.3. `ws://` and `http://` are accepted only when the host is the IP literal `127.0.0.1` or `::1`; to any other host, the name `localhost` included, the Client refuses to start. After an `https://` enrolment, `enrol` refuses both.                                            |
 | `name`                    | `"Supervisor Agent"`              | The Agent's `service.instance.name` — your name for _this_ Client, shown in the fleet view and matchable by a Selector. Its `service.name` is the constant type `supervisor`, the same on every host.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `poll_interval_secs`      | `30`                              | How often the plain-HTTP transport polls. Ignored on WebSocket.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `heartbeat_interval_secs` | `30`                              | Heartbeat interval on WebSocket. `0` disables heartbeats and undeclares the capability; on plain HTTP every poll already is the periodic report.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -2480,8 +2483,6 @@ second. `https://` polls every `poll_interval_secs`, which is the option for a
 host that cannot hold a long-lived connection. Nothing else differs: both carry
 the same messages, and the Server accepts both at once.
 
-![A Client talking to the Server directly: the handshake with the host certificate, a report and its reply, push and heartbeat over WebSocket, polling over plain HTTP, a package download, and a revocation closing the session](../images/communication-direct.png)
-
 **TLS 1.3, and plaintext on the loopback alone**. Every connection the Client
 makes off the host is TLS 1.3, so a peer that speaks only TLS 1.2 cannot be
 reached. `ws://` and `http://` are accepted only when the endpoint's host is the
@@ -2567,8 +2568,8 @@ name the key. The ones you are most likely to meet:
 | `[packages] allowed_sources is removed`                    | The key no longer exists: a Client downloads only from its own Server's origin. Delete it.                                                                      |
 
 **`enrol` says the host is enrolled already.** The state directory holds a
-`state.json`, and `enrol` never replaces one. `revoke` deletes it, with the rest
-of the state directory ([Taking the host out](#taking-the-host-out-revoke)), and
+`state.json`, and `enrol` never replaces one. `reset` deletes it, with the rest
+of the state directory ([Taking the host out](#taking-the-host-out-reset)), and
 the host can enrol again.
 
 **`enrol` is refused by the Server.** The Server did not accept the key, or the

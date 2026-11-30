@@ -149,7 +149,7 @@ const ROLES: &[(&str, &[(&str, Role)])] = &[
             ("nofollow", Adapter),
             ("packages", Adapter),
             ("reconfigure", Adapter),
-            ("revoke", Adapter),
+            ("reset", Adapter),
             ("service", Adapter),
             ("service::layout", Adapter),
             ("service::manager", Adapter),

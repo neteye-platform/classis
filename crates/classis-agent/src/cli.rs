@@ -130,7 +130,7 @@ pub enum Command {
     ///
     /// Refused while the service runs. Asks for a confirmation, which `--force` skips, and keeps
     /// the service from starting at boot again.
-    Revoke(RevokeArgs),
+    Reset(ResetArgs),
     /// Prove that this executable is a Classis Client and say which version.
     ///
     /// Run as a child process on a freshly staged binary before the `current` pointer moves to
@@ -163,9 +163,9 @@ fn secret_value(text: &str) -> Result<zeroize::Zeroizing<String>, String> {
     Ok(zeroize::Zeroizing::new(text.to_string()))
 }
 
-/// Arguments for `revoke`.
+/// Arguments for `reset`.
 #[derive(Debug, clap::Args)]
-pub struct RevokeArgs {
+pub struct ResetArgs {
     /// Delete without asking for a confirmation.
     #[arg(long)]
     pub force: bool,
@@ -1154,16 +1154,16 @@ mod tests {
         assert!(!shown.contains("s3cret"), "{shown}");
     }
 
-    /// `revoke` takes `--force` and `--keep-cache` and neither by default.
+    /// `reset` takes `--force` and `--keep-cache` and neither by default.
     #[test]
-    fn revoke_takes_force_and_keep_cache() {
+    fn reset_takes_force_and_keep_cache() {
         let flags = |args: &[&str]| match parse(args).command {
-            Some(Command::Revoke(revoke)) => (revoke.force, revoke.keep_cache),
-            other => panic!("expected `revoke`, parsed {other:?}"),
+            Some(Command::Reset(reset)) => (reset.force, reset.keep_cache),
+            other => panic!("expected `reset`, parsed {other:?}"),
         };
-        assert_eq!(flags(&["client", "revoke"]), (false, false));
+        assert_eq!(flags(&["client", "reset"]), (false, false));
         assert_eq!(
-            flags(&["client", "revoke", "--force", "--keep-cache"]),
+            flags(&["client", "reset", "--force", "--keep-cache"]),
             (true, true)
         );
     }

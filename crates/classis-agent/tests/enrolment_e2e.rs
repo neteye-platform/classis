@@ -8,7 +8,7 @@
 //!   origin;
 //! - a new token is asked for after a `401` whose Bearer challenge says `invalid_token`, and after
 //!   nothing else: not a bare `401`, not `invalid_request`, not `invalid_client`;
-//! - `revoke` never asks the Server, refuses while the service runs, deletes the state directory
+//! - `reset` never asks the Server, refuses while the service runs, deletes the state directory
 //!   whole — `--keep-cache` spares `config/` and `packages/` — and keeps the service from starting
 //!   at boot;
 //! - the Client does not start without a `state.json`, and `enrol` is what starts the service.
@@ -321,8 +321,8 @@ async fn enrol_takes_no_space_writes_state_json_owner_only_and_refuses_a_second_
         keys,
         [
             "access_token",
+            "client_id",
             "client_secret",
-            "device_id",
             "endpoint",
             "space"
         ]
@@ -330,7 +330,7 @@ async fn enrol_takes_no_space_writes_state_json_owner_only_and_refuses_a_second_
     let file = state_json(&state_dir);
     assert_eq!(file["space"], common::SPACE, "the Space the key names");
     assert_eq!(file["endpoint"], base);
-    assert!(!file["device_id"].as_str().unwrap().is_empty());
+    assert!(!file["client_id"].as_str().unwrap().is_empty());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -395,9 +395,52 @@ async fn a_wrong_key_leaves_no_state_json() {
     assert!(!state_dir.join("state.json").exists());
 }
 
+/// An `https://` enrolment beside a plaintext endpoint is refused before the Server hears of it:
+/// the run would refuse to send the token there, and the Server would keep a client nothing ever
+/// connects as. Nothing is registered, and no `state.json` is written.
+/// Verifies: Q-1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enrol_refuses_a_plaintext_endpoint_before_it_registers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base = format!("https://{}", listener.local_addr().expect("addr"));
+    let dialled = Arc::new(AtomicUsize::new(0));
+    let counting = dialled.clone();
+    tokio::spawn(async move {
+        while listener.accept().await.is_ok() {
+            counting.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let state_dir = dir.path().join("host");
+    let config = write_config(dir.path(), "ws://127.0.0.1:4320/v1/opamp", &state_dir, "");
+
+    let refused = supervisor(&[
+        "--config",
+        &config.to_string_lossy(),
+        "enrol",
+        &base,
+        "cle1_lab_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ])
+    .await;
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("endpoint ws://127.0.0.1:4320/v1/opamp is plaintext"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(
+        dialled.load(Ordering::SeqCst),
+        0,
+        "the Server was contacted"
+    );
+    assert!(!state_dir.join("state.json").exists());
+}
+
 /// `enrol` writes `state.json` before it lets the service start at boot and starts it, and a host
 /// that refuses (a second `enrol`) asks the service for nothing. That an install starts and
-/// enables nothing is decided by `an_install_starts_nothing_and_enrol_and_revoke_ask_the_manager`.
+/// enables nothing is decided by `an_install_starts_nothing_and_enrol_and_reset_ask_the_manager`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enrol_enables_and_starts_the_registered_service_after_state_json() {
     let server = server().await;
@@ -462,6 +505,33 @@ async fn the_client_sends_its_token_on_opamp_over_both_transports() {
             "{scheme}: {sent:?}"
         );
     }
+}
+
+/// A configuration that names no endpoint connects to the Server the host enrolled at, over the
+/// WebSocket beneath its base URL.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_whose_file_names_no_endpoint_reports_where_it_enrolled() {
+    let server = server().await;
+    let state_dir = server.host("client-state").await;
+    let config = server.dir.path().join("supervisor.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "state_dir = {:?}\nheartbeat_interval_secs = 1\n",
+            state_dir.to_string_lossy()
+        ),
+    )
+    .expect("write supervisor.toml");
+    let _client = run_client(&config);
+    wait_until("the Agent to connect", || {
+        server
+            .state
+            .snapshot()
+            .iter()
+            .any(|a| a.connected && a.transport == "websocket")
+            .then_some(())
+    })
+    .await;
 }
 
 /// A download carries the token, and a header the offer names `Authorization` cannot replace it;
@@ -656,7 +726,7 @@ async fn a_replaced_token_is_met_with_one_new_one() {
         oauth_token::client::request_token(
             &http,
             format!("{}/v1/token", server.base()),
-            &credentials.device_id,
+            &credentials.client_id,
             &credentials.client_secret,
         )
         .await
@@ -682,7 +752,7 @@ async fn a_replaced_token_is_met_with_one_new_one() {
         );
         let file = state_json(&state_dir);
         assert_eq!(file["client_secret"], credentials.client_secret.as_str());
-        assert_eq!(file["device_id"], credentials.device_id.as_str());
+        assert_eq!(file["client_id"], credentials.client_id.as_str());
     }
 }
 
@@ -838,7 +908,7 @@ async fn a_new_token_is_asked_for_after_invalid_token_and_nothing_else() {
     }
 }
 
-/// A host that has none of what `revoke` deletes: the state directory of a host that ran, with the
+/// A host that has none of what `reset` deletes: the state directory of a host that ran, with the
 /// entries the Client keeps there and one a later version might.
 fn leave_traces(state_dir: &Path) {
     for (path, contents) in [
@@ -872,19 +942,19 @@ fn entries(dir: &Path) -> Vec<String> {
     names
 }
 
-/// `revoke` never contacts the Server and deletes the state directory whole — `state.json`, the
+/// `reset` never contacts the Server and deletes the state directory whole — `state.json`, the
 /// Agents' identities, the connection settings, the logs; with `--keep-cache` everything but
 /// `config/` and `packages/`, whatever else the directory comes to hold; and without `--force` and
 /// without a terminal it refuses rather than blocks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn revoke_never_contacts_the_server_and_deletes_the_whole_state_directory() {
+async fn reset_never_contacts_the_server_and_deletes_the_whole_state_directory() {
     let server = server().await;
     let state_dir = server.host("client-state").await;
     leave_traces(&state_dir);
     let state_arg = state_dir.to_string_lossy().into_owned();
     let asked = server.requests().len();
 
-    let unasked = supervisor(&["--state-dir", &state_arg, "revoke"]).await;
+    let unasked = supervisor(&["--state-dir", &state_arg, "reset"]).await;
     assert!(!unasked.status.success());
     assert!(
         stderr(&unasked).contains("terminal"),
@@ -896,7 +966,7 @@ async fn revoke_never_contacts_the_server_and_deletes_the_whole_state_directory(
     let kept = supervisor(&[
         "--state-dir",
         &state_arg,
-        "revoke",
+        "reset",
         "--force",
         "--keep-cache",
     ])
@@ -905,12 +975,12 @@ async fn revoke_never_contacts_the_server_and_deletes_the_whole_state_directory(
     assert_eq!(entries(&state_dir), ["config", "packages"]);
     assert!(state_dir.join("config/entry.yaml").exists());
 
-    // Enrolled again — a new host — and then revoked whole.
+    // Enrolled again — a new host — and then outcome whole.
     std::fs::remove_dir_all(&state_dir).expect("start again");
     server.admission.enrol(server.addr, &state_dir).await;
     let asked_after_enrol = server.requests().len();
     leave_traces(&state_dir);
-    let whole = supervisor(&["--state-dir", &state_arg, "revoke", "--force"]).await;
+    let whole = supervisor(&["--state-dir", &state_arg, "reset", "--force"]).await;
     assert!(whole.status.success(), "{}", stderr(&whole));
     assert!(entries(&state_dir).is_empty(), "{:?}", entries(&state_dir));
 
@@ -921,22 +991,22 @@ async fn revoke_never_contacts_the_server_and_deletes_the_whole_state_directory(
     assert_eq!(
         server.requests().len(),
         asked_after_enrol,
-        "`revoke` asked the Server for nothing"
+        "`reset` asked the Server for nothing"
     );
 }
 
-/// `revoke` refuses while the service runs, and a stopped one is kept from starting at boot before
+/// `reset` refuses while the service runs, and a stopped one is kept from starting at boot before
 /// anything is deleted; the service is never started or stopped by it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn revoke_refuses_while_the_service_runs_and_leaves_it_disabled() {
+async fn reset_refuses_while_the_service_runs_and_leaves_it_disabled() {
     let server = server().await;
     let state_dir = server.host("client-state").await;
     leave_traces(&state_dir);
 
     let running = FakeHost::new(ServiceState::Running, None);
-    let error = classis_agent::revoke::revoke(
+    let error = classis_agent::reset::reset(
         &state_dir,
-        &classis_agent::revoke::Outside::default(),
+        &classis_agent::reset::Outside::default(),
         true,
         false,
         &running,
@@ -948,16 +1018,16 @@ async fn revoke_refuses_while_the_service_runs_and_leaves_it_disabled() {
     assert!(state_dir.join("state.json").exists());
 
     let stopped = FakeHost::new(ServiceState::Stopped, None);
-    let revoked = classis_agent::revoke::revoke(
+    let outcome = classis_agent::reset::reset(
         &state_dir,
-        &classis_agent::revoke::Outside::default(),
+        &classis_agent::reset::Outside::default(),
         true,
         false,
         &stopped,
         &mut |_| Ok(true),
     )
-    .expect("revoked");
-    assert!(revoked.service_disabled);
+    .expect("reset");
+    assert!(outcome.service_disabled);
     assert_eq!(stopped.asked(), ["disable"]);
     assert!(entries(&state_dir).is_empty());
 }
@@ -1054,11 +1124,11 @@ impl ServiceHost for SeamHost {
 
 /// Installing registers the service and asks the manager for nothing else — no start, no start at
 /// boot — through the real `install`; `enrol` then lets it start at boot and starts it, in that
-/// order and after `state.json` is written, through the real service control; and `revoke` keeps
+/// order and after `state.json` is written, through the real service control; and `reset` keeps
 /// it from starting at boot again without starting or stopping it.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_install_starts_nothing_and_enrol_and_revoke_ask_the_manager() {
+async fn an_install_starts_nothing_and_enrol_and_reset_ask_the_manager() {
     use classis_agent::service::manager::{install_with, InstallSpec};
     use classis_agent::service::ServiceLevel;
 
@@ -1096,15 +1166,15 @@ async fn an_install_starts_nothing_and_enrol_and_revoke_ask_the_manager() {
     assert_eq!(asked(), ["enable classis", "start classis"]);
     assert!(state_dir.join("state.json").exists());
 
-    classis_agent::revoke::revoke(
+    classis_agent::reset::reset(
         &state_dir,
-        &classis_agent::revoke::Outside::default(),
+        &classis_agent::reset::Outside::default(),
         true,
         false,
         &SeamHost,
         &mut |_| Ok(true),
     )
-    .expect("revoked");
+    .expect("reset");
     assert_eq!(
         asked(),
         ["disable classis"],
@@ -1213,13 +1283,13 @@ async fn stop_client_and_stub(client: &mut tokio::process::Child, marker: &Path)
     );
 }
 
-/// `revoke` deletes what the Client keeps for the host wherever the configuration puts it: the
+/// `reset` deletes what the Client keeps for the host wherever the configuration puts it: the
 /// Supervisors' directories under a `supervisor_dir` of their own, with the identities of their
 /// Agents, and the Client's log files in a `[logging] dir` of its own — and only those. A host
 /// enrolled again is a new one: its Agents come back under new `instance_uid`s and are admitted,
 /// where an identity left behind would be refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn revoke_deletes_the_supervisors_and_logs_kept_outside_the_state_directory() {
+async fn reset_deletes_the_supervisors_and_logs_kept_outside_the_state_directory() {
     let server = server().await;
     let state_dir = server.dir.path().join("client-state");
     let supervisors = server.dir.path().join("supervisors-elsewhere");
@@ -1280,8 +1350,8 @@ async fn revoke_deletes_the_supervisors_and_logs_kept_outside_the_state_director
     std::fs::write(logs.join("other-program.log"), "not the Client's").expect("write");
     std::fs::write(supervisors.join("not-a-supervisor"), "x").expect("write");
 
-    let revoked = supervisor(&["--config", &config_arg, "revoke", "--force"]).await;
-    assert!(revoked.status.success(), "{}", stderr(&revoked));
+    let outcome = supervisor(&["--config", &config_arg, "reset", "--force"]).await;
+    assert!(outcome.status.success(), "{}", stderr(&outcome));
     assert!(entries(&state_dir).is_empty(), "{:?}", entries(&state_dir));
     assert_eq!(
         entries(&supervisors),

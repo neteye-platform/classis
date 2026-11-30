@@ -36,22 +36,30 @@ pub struct Endpoint {
     max_message_size: usize,
     /// How long a connection may take to send its request headers.
     header_read_timeout: Duration,
-    /// What a connection must present as `Authorization: Bearer …`; empty asks nothing.
-    /// Wiped when it is dropped.
+    /// What a connection must present as `Authorization: Bearer …`, never empty. Wiped when it is
+    /// dropped.
     token: Zeroizing<String>,
 }
 
 impl Endpoint {
-    /// Binds `127.0.0.1:<port>` (`0` = ephemeral) — at startup, so a taken port fails loudly.
+    /// Binds `127.0.0.1:<port>` (`0` = ephemeral) — at startup, so a taken port fails loudly — for
+    /// connections that present `token`.
     ///
     /// # Errors
-    /// Returns an error when the loopback port cannot be bound.
+    /// Returns an error when `token` is empty — an endpoint that asks nothing would take a report
+    /// from any local process — or when the loopback port cannot be bound.
     pub fn bind(
         name: String,
         port: u16,
         events: EventSender,
         max_message_size: usize,
+        token: Zeroizing<String>,
     ) -> Result<Self, String> {
+        if token.is_empty() {
+            return Err(format!(
+                "supervisor {name:?}: the endpoint has no token to ask of its process"
+            ));
+        }
         let std_listener = std::net::TcpListener::bind(("127.0.0.1", port))
             .map_err(|e| format!("supervisor {name:?}: cannot bind 127.0.0.1:{port}: {e}"))?;
         std_listener
@@ -63,15 +71,8 @@ impl Endpoint {
             events,
             max_message_size,
             header_read_timeout: HEADER_READ_TIMEOUT,
-            token: Zeroizing::default(),
+            token,
         })
-    }
-
-    /// Asks every connection for `token`.
-    #[must_use]
-    pub fn with_token(mut self, token: Zeroizing<String>) -> Self {
-        self.token = token;
-        self
     }
 
     /// Tightens the header bound — what a test waits out instead of the 30 seconds every OpAMP
@@ -98,7 +99,7 @@ impl Endpoint {
             name: self.name.clone(),
             events: self.events,
             shutdown: shutdown.clone(),
-            expected: (!self.token.is_empty()).then(|| bearer(&self.token)),
+            expected: bearer(&self.token),
         });
         // WebSocket-only, and on any path: this listener serves exactly one local process, so
         // there is nothing to route by.
@@ -134,9 +135,8 @@ struct Folding {
     name: String,
     events: EventSender,
     shutdown: Shutdown,
-    /// The `Authorization` value a connection must carry; `None` asks nothing. Wiped when it is
-    /// dropped.
-    expected: Option<Zeroizing<String>>,
+    /// The `Authorization` value a connection must carry. Wiped when it is dropped.
+    expected: Zeroizing<String>,
 }
 
 /// A fresh token for one Supervisor start: 32 bytes from the system's secure random
@@ -195,23 +195,21 @@ impl Handler for Folding {
         &self,
         request: &RequestInfo<'_>,
     ) -> Result<((), Option<UntilShutdown>), Rejection> {
-        if let Some(expected) = &self.expected {
-            let presented = request
-                .headers
-                .get("authorization")
-                .map(|value| value.as_bytes())
-                .unwrap_or_default();
-            if !same(presented, expected.as_bytes()) {
-                warn!(
-                    supervisor = %self.name,
-                    "refused a local connection without the endpoint's token"
-                );
-                return Err(Rejection {
-                    status: axum::http::StatusCode::UNAUTHORIZED,
-                    headers: Vec::new(),
-                    message: "the supervisor endpoint requires its token".to_string(),
-                });
-            }
+        let presented = request
+            .headers
+            .get("authorization")
+            .map(|value| value.as_bytes())
+            .unwrap_or_default();
+        if !same(presented, self.expected.as_bytes()) {
+            warn!(
+                supervisor = %self.name,
+                "refused a local connection without the endpoint's token"
+            );
+            return Err(Rejection {
+                status: axum::http::StatusCode::UNAUTHORIZED,
+                headers: Vec::new(),
+                message: "the supervisor endpoint requires its token".to_string(),
+            });
         }
         debug!(supervisor = %self.name, "endpoint connection");
         Ok(((), Some(UntilShutdown(self.shutdown.clone()))))
@@ -269,7 +267,7 @@ pub fn start(
     max_message_size: usize,
     token: Zeroizing<String>,
 ) -> Result<SocketAddr, String> {
-    let endpoint = Endpoint::bind(name.clone(), port, events, max_message_size)?.with_token(token);
+    let endpoint = Endpoint::bind(name.clone(), port, events, max_message_size, token)?;
     let addr = endpoint.local_addr()?;
     info!(supervisor = %name, endpoint = %format!("ws://{addr}/v1/opamp"), "supervisor endpoint ready");
     tokio::spawn(endpoint.run(shutdown));
@@ -298,13 +296,11 @@ mod tests {
             EventSender::new(0, event_tx),
             shutdown,
             opamp::frame::DEFAULT_MAX_MESSAGE_SIZE,
-            Zeroizing::default(),
+            test_token(),
         )
         .expect("endpoint starts");
 
-        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/opamp"))
-            .await
-            .expect("the fake extension connects");
+        let mut socket = connect(addr).await.expect("the fake extension connects");
 
         let report = AgentToServer {
             instance_uid: opamp::uid::InstanceUid::default().as_bytes().to_vec(),
@@ -377,24 +373,62 @@ mod tests {
             EventSender::new(0, event_tx),
             shutdown,
             opamp::frame::DEFAULT_MAX_MESSAGE_SIZE,
-            Zeroizing::default(),
+            test_token(),
         )
         .expect("endpoint starts");
         shutdown_tx.send(true).expect("signal shutdown");
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(
-            tokio_tungstenite::connect_async(format!("ws://{addr}/v1/opamp"))
-                .await
-                .is_err(),
+            connect(addr).await.is_err(),
             "a stopped endpoint accepts no connections"
         );
     }
 
+    /// The token every test endpoint asks for.
+    fn test_token() -> Zeroizing<String> {
+        Zeroizing::new("test-token".to_string())
+    }
+
+    /// A WebSocket connection to `addr` presenting [`test_token`].
+    async fn connect(
+        addr: SocketAddr,
+    ) -> Result<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        tokio_tungstenite::tungstenite::Error,
+    > {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{addr}/v1/opamp")
+            .into_client_request()
+            .expect("request");
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", *test_token()).parse().expect("header"),
+        );
+        tokio_tungstenite::connect_async(request)
+            .await
+            .map(|(socket, _)| socket)
+    }
+
+    /// An endpoint that would ask nothing is never bound: any local process could report through
+    /// it as the Managed Process.
+    #[test]
+    fn an_endpoint_without_a_token_is_refused() {
+        let (event_tx, _events) = mpsc::channel(16);
+        let refused = Endpoint::bind(
+            "test".to_string(),
+            0,
+            EventSender::new(0, event_tx),
+            frame::DEFAULT_MAX_MESSAGE_SIZE,
+            Zeroizing::default(),
+        );
+        assert!(refused.is_err(), "an endpoint without a token was bound");
+    }
+
     /// A connection that completes the upgrade and is answered: the endpoint is serving.
     async fn served(addr: SocketAddr) {
-        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/opamp"))
-            .await
-            .expect("connects");
+        let mut socket = connect(addr).await.expect("connects");
         let report = AgentToServer {
             instance_uid: opamp::uid::InstanceUid::default().as_bytes().to_vec(),
             ..Default::default()
@@ -424,6 +458,7 @@ mod tests {
             0,
             EventSender::new(0, event_tx),
             frame::DEFAULT_MAX_MESSAGE_SIZE,
+            test_token(),
         )
         .expect("binds")
         .with_header_read_timeout(Duration::from_secs(1));

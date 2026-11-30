@@ -38,6 +38,7 @@ impl ClientConfig {
         // the ordinary configuration the broken one: the program would be looked for under itself,
         // and a Collector that did start could not find the configuration written for it.
         config.state_dir_as_written = config.state_dir.clone();
+        config.endpoint_as_written = config.endpoint.clone();
         config.state_dir = absolute(&config.state_dir);
         config.supervisor_dir = config.supervisor_dir.as_deref().map(absolute);
         config.checked(path)

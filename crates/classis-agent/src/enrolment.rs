@@ -4,13 +4,13 @@
 //! `enrol <base-url> <key>` registers this host as a client of the Server with the Space's key
 //! (RFC 7591, [`oauth_registration`]), asks for its first token with the credentials it received
 //! (RFC 6749 §4.4, [`oauth_token`]), and writes `state.json` once in the state directory,
-//! owner-only: `endpoint` (the base URL), `space`, `device_id`, `client_secret` and `access_token`.
+//! owner-only: `endpoint` (the base URL), `space`, `client_id`, `client_secret` and `access_token`.
 //! Nothing but `access_token` changes in it afterwards, and only [`renew`] changes it.
 //!
 //! A host without `state.json` runs nothing: [`required`] is what the run asks first, and the
 //! error it gives names this command.
 //!
-//! What `enrol` does to the service, and what `revoke` ([`crate::revoke`]) does, goes through a
+//! What `enrol` does to the service, and what `reset` ([`crate::reset`]) does, goes through a
 //! [`ServiceHost`]: the machine's service manager in the program, a test's own in a test.
 
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ const TOKEN_PATH: &str = "/v1/token";
 struct Stored {
     endpoint: String,
     space: String,
-    device_id: String,
+    client_id: String,
     client_secret: String,
     access_token: String,
 }
@@ -49,7 +49,7 @@ struct Stored {
 struct Written<'a> {
     endpoint: &'a str,
     space: &'a str,
-    device_id: &'a str,
+    client_id: &'a str,
     client_secret: &'a str,
     access_token: &'a str,
 }
@@ -83,33 +83,76 @@ pub fn load(state_dir: &Path) -> Result<Option<Credentials>, String> {
     Ok(Some(Credentials {
         endpoint: stored.endpoint,
         space: stored.space,
-        device_id: stored.device_id,
+        client_id: stored.client_id,
         client_secret: Zeroizing::new(stored.client_secret),
         access_token: Zeroizing::new(stored.access_token),
     }))
 }
 
-/// Refuses an endpoint that would carry the access token in cleartext although the host enrolled
-/// over TLS: `enrol` records where the host enrolled but not the OpAMP endpoint, which stays at
-/// its default, a plaintext loopback address that anything on the machine may be listening on.
+/// The OpAMP endpoint of the Server whose base URL is `base`: `/v1/opamp` beneath it, over
+/// WebSocket — `wss://` for an `https://` base, `ws://` for a loopback `http://` one. What an
+/// endpoint the configuration does not name resolves to.
 ///
 /// # Errors
-/// Returns an error naming `endpoint` when the host enrolled at an `https://` address and
-/// `endpoint` is `ws://` or `http://`.
-pub fn check_endpoint_matches_enrolment(
-    credentials: &Credentials,
-    endpoint: &str,
-) -> Result<(), String> {
+/// Returns an error when `base` is not a base URL `enrol` would take.
+pub fn opamp_endpoint(base: &str) -> Result<String, String> {
+    let url = route(base, opamp::endpoint::OPAMP_PATH)?;
+    Ok(match url.strip_prefix("https://") {
+        Some(rest) => format!("wss://{rest}"),
+        None => format!("ws://{}", url.trim_start_matches("http://")),
+    })
+}
+
+/// Fills an endpoint `config` does not name with the OpAMP endpoint of the Server this host
+/// enrolled at, `enrolled_at` being the base URL `state.json` holds. An endpoint already named —
+/// by the file or by a Server's offer — is left as it is.
+///
+/// # Errors
+/// Returns an error when `enrolled_at` is not a base URL `enrol` would take.
+pub fn resolve_endpoint(config: &mut ClientConfig, enrolled_at: &str) -> Result<(), String> {
+    if config.endpoint.is_empty() {
+        config.endpoint = opamp_endpoint(enrolled_at)?;
+    }
+    Ok(())
+}
+
+/// Refuses an endpoint that would carry the access token in cleartext although the host enrolled
+/// at `enrolled_at` over TLS. An endpoint the configuration does not name never does: it is the
+/// enrolment Server's, over the same TLS; this is for one an operator named.
+///
+/// # Errors
+/// Returns an error naming `endpoint` when `enrolled_at` is an `https://` address and `endpoint`
+/// is `ws://` or `http://`.
+pub fn check_endpoint_matches_enrolment(enrolled_at: &str, endpoint: &str) -> Result<(), String> {
     let plaintext = endpoint.starts_with("ws://") || endpoint.starts_with("http://");
-    if credentials.endpoint.starts_with("https://") && plaintext {
+    if enrolled_at.starts_with("https://") && plaintext {
         return Err(format!(
-            "endpoint {endpoint} is plaintext, but this host enrolled at {} and would send its \
-             access token there unencrypted; set `endpoint` to the Server's `wss://` or `https://` \
-             address",
-            credentials.endpoint
+            "endpoint {endpoint} is plaintext, but this host enrolled at {enrolled_at} and would \
+             send its access token there unencrypted; set `endpoint` to the Server's `wss://` or \
+             `https://` address, or remove it to connect to the Server the host enrolled at"
         ));
     }
     Ok(())
+}
+
+/// A warning when the endpoint the configuration names is on another host than the Server this
+/// host enrolled at: the access token goes to the endpoint, so the two should name one Server.
+/// Not a refusal — an OpAMP endpoint on a host of its own is a deployment an operator may choose —
+/// and `None` where the configuration names no endpoint.
+#[must_use]
+pub fn endpoint_elsewhere(enrolled_at: &str, endpoint_as_written: &str) -> Option<String> {
+    let host = |url: &str| {
+        reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    };
+    if endpoint_as_written.is_empty() || host(endpoint_as_written) == host(enrolled_at) {
+        return None;
+    }
+    Some(format!(
+        "endpoint {endpoint_as_written} is on another host than {enrolled_at}, where this host \
+         enrolled, and receives its access token; remove `endpoint` unless OpAMP is served there"
+    ))
 }
 
 /// A warning when `state.json` can be read by accounts other than its owner's: on Windows the
@@ -164,7 +207,7 @@ fn encode(credentials: &Credentials) -> Result<Zeroizing<Vec<u8>>, String> {
         &Written {
             endpoint: &credentials.endpoint,
             space: &credentials.space,
-            device_id: &credentials.device_id,
+            client_id: &credentials.client_id,
             client_secret: &credentials.client_secret,
             access_token: &credentials.access_token,
         },
@@ -211,7 +254,7 @@ fn create(state_dir: &Path, credentials: &Credentials) -> Result<(), String> {
 /// What `enrol` says of a host that has a `state.json` already.
 fn already_enrolled(path: &Path) -> String {
     format!(
-        "this host is enrolled already: {} exists. `supervisor revoke` ends the enrolment first",
+        "this host is enrolled already: {} exists. `supervisor reset` ends the enrolment first",
         path.display()
     )
 }
@@ -291,7 +334,7 @@ fn refusal(what: &str, base: &str, error: &dyn std::fmt::Display) -> String {
     format!("cannot {what} at {base}: {error}")
 }
 
-/// The service that runs the Client over a state directory, as `enrol` and `revoke` find it.
+/// The service that runs the Client over a state directory, as `enrol` and `reset` find it.
 pub trait ServiceHost {
     /// The service registered to run the Client with `state_dir`, or `None` where none is.
     ///
@@ -361,8 +404,8 @@ fn same_directory(a: &Path, b: &Path) -> bool {
 pub struct Enrolled {
     /// The Space the Server put the host in.
     pub space: String,
-    /// The host's Device ID.
-    pub device_id: String,
+    /// The host's `client_id`.
+    pub client_id: String,
     /// The file written.
     pub state_file: PathBuf,
     /// Whether a registered service was started, and lets the host start at boot.
@@ -420,7 +463,7 @@ pub async fn enrol(
     let credentials = Credentials {
         endpoint: base_url.to_string(),
         space: space.clone(),
-        device_id: registered.client_id,
+        client_id: registered.client_id,
         client_secret: registered.client_secret,
         access_token: issued.access_token,
     };
@@ -429,7 +472,7 @@ pub async fn enrol(
 
     let mut enrolled = Enrolled {
         space,
-        device_id: credentials.device_id.clone(),
+        client_id: credentials.client_id.clone(),
         state_file: state_file.clone(),
         service_started: false,
         warnings: Vec::new(),
@@ -444,7 +487,7 @@ pub async fn enrol(
     let after = |step: &str, e: String| {
         format!(
             "this host is enrolled ({} is written) but {step}: {e}. `supervisor service start` \
-             starts it; `supervisor revoke` ends the enrolment",
+             starts it; `supervisor reset` ends the enrolment",
             state_file.display()
         )
     };
@@ -476,21 +519,37 @@ pub async fn enrol(
 /// admitted with the old one, which is why a renewal is a decision of the caller's and not a
 /// precaution.
 ///
+/// `state.json` is read first: a token there other than the one refused was written by another
+/// process on this state directory, which renewed already. That token is taken instead of asking
+/// for another, which would end that process's sessions in turn and have the two replace each
+/// other's tokens for as long as both run.
+///
 /// # Errors
 /// Returns why no new token was kept: the host is not enrolled, the Server refused its client
-/// credentials or could not be reached, or the file cannot be rewritten. The old token stays in
-/// `config` and in the file until a new one has been written to both.
+/// credentials or could not be reached, or the file cannot be read or rewritten. The old token
+/// stays in `config` and in the file until a new one has been written to both.
 pub async fn renew(config: &mut ClientConfig) -> Result<(), String> {
     let credentials = config
         .credentials
         .as_ref()
         .ok_or_else(|| "this host is not enrolled".to_string())?;
+    let on_file = required(&config.state_dir)?;
+    if on_file.access_token != credentials.access_token {
+        tracing::warn!(
+            state_dir = %config.state_dir.display(),
+            "state.json holds another token than the one refused: another Client process on \
+             this state directory renewed it, and this one takes it. Two processes on one state \
+             directory also share its instance-uid; run one"
+        );
+        config.credentials = Some(on_file);
+        return Ok(());
+    }
     let token_url = route(&credentials.endpoint, TOKEN_PATH)?;
     let http = http(crate::tls::trust(config)?)?;
     let issued = oauth_token::client::request_token(
         &http,
         token_url,
-        &credentials.device_id,
+        &credentials.client_id,
         &credentials.client_secret,
     )
     .await
@@ -506,34 +565,132 @@ pub async fn renew(config: &mut ClientConfig) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// A host that enrolled over TLS is not left sending its token in cleartext to the default
-    /// loopback endpoint; one that enrolled in plaintext, or whose endpoint is TLS, is untouched.
+    /// A host that enrolled over TLS is not left sending its token in cleartext to an endpoint an
+    /// operator named; one that enrolled in plaintext, or whose endpoint is TLS, is untouched.
     /// Verifies: Q-1
     #[test]
     fn a_tls_enrolment_refuses_a_plaintext_endpoint() {
-        let tls = credentials();
-        let err = check_endpoint_matches_enrolment(&tls, "ws://127.0.0.1:4320/v1/opamp")
+        let tls = "https://fleet.example";
+        let err = check_endpoint_matches_enrolment(tls, "ws://127.0.0.1:4320/v1/opamp")
             .expect_err("plaintext after a TLS enrolment");
         assert!(
             err.contains("endpoint ws://127.0.0.1:4320/v1/opamp"),
             "{err}"
         );
-        assert!(!err.contains("the-access-token"), "{err}");
-        assert!(check_endpoint_matches_enrolment(&tls, "http://127.0.0.1:4320/v1/opamp").is_err());
-        assert!(check_endpoint_matches_enrolment(&tls, "wss://fleet.example/v1/opamp").is_ok());
-        assert!(check_endpoint_matches_enrolment(&tls, "https://fleet.example/v1/opamp").is_ok());
-        let local = Credentials {
-            endpoint: "http://127.0.0.1:4320".to_string(),
+        assert!(check_endpoint_matches_enrolment(tls, "http://127.0.0.1:4320/v1/opamp").is_err());
+        assert!(check_endpoint_matches_enrolment(tls, "wss://fleet.example/v1/opamp").is_ok());
+        assert!(check_endpoint_matches_enrolment(tls, "https://fleet.example/v1/opamp").is_ok());
+        let local = "http://127.0.0.1:4320";
+        assert!(check_endpoint_matches_enrolment(local, "ws://127.0.0.1:4320/v1/opamp").is_ok());
+    }
+
+    /// An endpoint on another host than the enrolment Server is said, not refused; the same host on
+    /// another port or path, and an endpoint the configuration does not name, say nothing.
+    #[test]
+    fn an_endpoint_on_another_host_is_warned_about() {
+        let base = "https://fleet.example";
+        let warning =
+            endpoint_elsewhere(base, "wss://other.example/v1/opamp").expect("another host");
+        assert!(
+            warning.contains("wss://other.example/v1/opamp"),
+            "{warning}"
+        );
+        assert!(warning.contains(base), "{warning}");
+        assert_eq!(
+            endpoint_elsewhere(base, "wss://FLEET.example:8443/v1/opamp"),
+            None
+        );
+        assert_eq!(
+            endpoint_elsewhere(base, "https://fleet.example/opamp"),
+            None
+        );
+        assert_eq!(endpoint_elsewhere(base, ""), None);
+    }
+
+    /// The endpoint an unnamed one resolves to keeps the base URL's host, port and path, and its
+    /// TLS: `wss://` for `https://`, `ws://` for the loopback `http://`.
+    #[test]
+    fn the_opamp_endpoint_is_beneath_the_base_url_over_websocket() {
+        assert_eq!(
+            opamp_endpoint("https://fleet.example:8443/classis/").expect("https"),
+            "wss://fleet.example:8443/classis/v1/opamp"
+        );
+        assert_eq!(
+            opamp_endpoint("http://127.0.0.1:4320").expect("loopback"),
+            "ws://127.0.0.1:4320/v1/opamp"
+        );
+        assert!(opamp_endpoint("ftp://fleet.example").is_err());
+    }
+
+    /// A configuration enrolled in `state_dir` at a token endpoint nothing listens on, holding
+    /// `token`, with `state.json` holding `on_file`.
+    fn enrolled_with(state_dir: &Path, token: &str, on_file: &str) -> ClientConfig {
+        std::fs::create_dir_all(state_dir).expect("state dir");
+        let written = Credentials {
+            endpoint: "http://127.0.0.1:1".to_string(),
+            access_token: Zeroizing::new(on_file.to_string()),
             ..credentials()
         };
-        assert!(check_endpoint_matches_enrolment(&local, "ws://127.0.0.1:4320/v1/opamp").is_ok());
+        std::fs::write(state_path(state_dir), &*encode(&written).expect("encode")).expect("write");
+        ClientConfig {
+            state_dir: state_dir.to_path_buf(),
+            credentials: Some(Credentials {
+                access_token: Zeroizing::new(token.to_string()),
+                ..written
+            }),
+            ..ClientConfig::default()
+        }
+    }
+
+    /// A token another process on the state directory renewed to is taken, and the Server is not
+    /// asked for another: its token endpoint here answers nothing, so asking would fail.
+    #[tokio::test]
+    async fn a_renewal_takes_the_token_another_process_already_renewed_to() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = enrolled_with(dir.path(), "refused", "renewed-elsewhere");
+        renew(&mut config).await.expect("taken from the file");
+        assert_eq!(
+            config
+                .credentials
+                .expect("credentials")
+                .access_token
+                .as_str(),
+            "renewed-elsewhere"
+        );
+        assert_eq!(
+            load(dir.path())
+                .expect("read")
+                .expect("enrolled")
+                .access_token
+                .as_str(),
+            "renewed-elsewhere",
+            "the file is left as it was"
+        );
+    }
+
+    /// The refused token still on file is renewed by asking the Server.
+    #[tokio::test]
+    async fn a_renewal_of_the_token_on_file_asks_the_server() {
+        opamp::tls::install_ring_provider();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = enrolled_with(dir.path(), "refused", "refused");
+        let err = renew(&mut config).await.expect_err("nothing answers");
+        assert!(err.contains("get a new token"), "{err}");
+        assert_eq!(
+            config
+                .credentials
+                .expect("credentials")
+                .access_token
+                .as_str(),
+            "refused"
+        );
     }
 
     fn credentials() -> Credentials {
         Credentials {
             endpoint: "https://fleet.example".to_string(),
             space: "lab".to_string(),
-            device_id: "0193a6f0-0000-7000-8000-000000000000".to_string(),
+            client_id: "0193a6f0-0000-7000-8000-000000000000".to_string(),
             client_secret: Zeroizing::new("the-client-secret".to_string()),
             access_token: Zeroizing::new("the-access-token".to_string()),
         }
@@ -553,15 +710,15 @@ mod tests {
             keys,
             [
                 "access_token",
+                "client_id",
                 "client_secret",
-                "device_id",
                 "endpoint",
                 "space"
             ]
         );
         let read = load(dir.path()).expect("loads").expect("there");
         assert_eq!(read.space, "lab");
-        assert_eq!(read.device_id, credentials().device_id);
+        assert_eq!(read.client_id, credentials().client_id);
         assert_eq!(read.access_token.as_str(), "the-access-token");
         assert_eq!(read.client_secret.as_str(), "the-client-secret");
     }
@@ -619,7 +776,7 @@ mod tests {
         let read = load(dir.path()).expect("loads").expect("there");
         assert_eq!(read.access_token.as_str(), "a-new-token");
         assert_eq!(read.client_secret.as_str(), "the-client-secret");
-        assert_eq!(read.device_id, credentials().device_id);
+        assert_eq!(read.client_id, credentials().client_id);
         assert_eq!(read.space, "lab");
         assert_eq!(read.endpoint, "https://fleet.example");
         #[cfg(unix)]

@@ -655,9 +655,9 @@ store the layout is:
 | `deployments/<name>.json`              | Deployment    | Its Selector, its Packages and its Configurations                                                                            |
 | `packages/<agent type>@<version>.json` | Package       | Its identity and entries, each naming its artifact by SHA-256 and carrying its signature                                     |
 | `blobs/<sha256>`                       | artifact      | The bytes, named by their SHA-256 — identical bytes are stored once; unused while [`[blobs]`](#blobs) keeps them in a bucket |
-| `agents/<instance_uid>.json`           | Agent         | What it reported, its assignment, its labels, and the Device ID of the host it reported under                                |
+| `agents/<instance_uid>.json`           | Agent         | What it reported, its assignment, its labels, and the `client_id` of the host it reported under                              |
 | `spaces/<name>.json`                   | Space         | Its name and its whole enrolment key — a secret, kept so that it can be read again                                           |
-| `clients/<client_id>.json`             | client        | A host's Device ID, its Space, the SHA-256 of its client secret, and the SHA-256 and expiry of its one active access token   |
+| `clients/<client_id>.json`             | client        | A host's `client_id`, its Space, the SHA-256 of its client secret, and the SHA-256 and expiry of its one active access token |
 
 A Space's file is named by its name in lowercase; the name as it was created is
 inside.
@@ -878,9 +878,9 @@ On success the answer is `201 Created` with the `client_id`, the
 `client_secret`, `client_id_issued_at`, a `client_secret_expires_at` of `0` and
 the registered metadata, and with the Space the key named as `space`. The Space
 comes from the key, never from what the host sends. The `client_id` is a UUID
-version 7 and is the host's identity, its **Device ID**: the Server derives it
+version 7 and is the host's identity: the Server derives it
 from the token a request presents, and a host never states one. The Server keeps
-the client — its Device ID, its Space, when it was issued — and only the SHA-256
+the client — its `client_id`, its Space, when it was issued — and only the SHA-256
 of its secret.
 
 | Status | Header or body                                     | When                                                                          |
@@ -943,7 +943,7 @@ every download, and for a WebSocket session once, at its upgrade.
   That is how a stolen token is cut off.
 - **Refusals are counted per address.** An authentication refusal on
   `/v1/enrol`, `/v1/token`, `/v1/opamp` or the download counts toward the
-  back-off of the peer's address, the left-most `X-Forwarded-For` entry
+  back-off of the peer's address, the right-most `X-Forwarded-For` entry
   ([Repeated failures are throttled](#repeated-failures-are-throttled)).
 
 The host of an admitted request is the client that holds its token. An Agent's
@@ -976,7 +976,7 @@ Server's own certificates that is ending or has ended.
 
 Each event names itself in its `event` field — `admission.refused`,
 `enrolment.registered`, `token.issued` and so on — and carries, where they
-apply, the peer address, the Device ID of the client, the Space and the Agent's
+apply, the peer address, the `client_id` of the client, the Space and the Agent's
 `instance_uid`. `admission.refused` says in `check` which check refused:
 `absent`, `scheme`, `malformed`, `invalid_request`, `unknown` or `expired`. No
 event holds a secret in any form: an enrolment key, a client secret, an access
@@ -1894,15 +1894,14 @@ share — a NetworkPolicy that lets only the proxy reach the Server's ports.
 
 - **The operator's password crosses that hop in the clear.** So does every
   enrolment key, client secret and access token, and every package.
-- **The peer is the address in `X-Forwarded-For`.** The left-most entry that
-  parses as an address (`203.0.113.7`, `203.0.113.7:51000` or `[2001:db8::1]`)
+- **The peer is the address in `X-Forwarded-For`.** The right-most entry,
+  when it is an address (`203.0.113.7`, `203.0.113.7:51000` or `[2001:db8::1]`),
   is the peer the admission throttle counts; without the header, the
-  connection's address. **The header is trusted from any source**: whoever can
-  reach the port can write it, name any address, and so keep their own failures
-  from filling the throttle or put another host's address in back-off. Keep the
-  Server's ports closed to everything but the proxy. The proxy must discard any
-  incoming `X-Forwarded-For` and set it to the verified client address, not
-  append to the incoming header; otherwise clients can bypass peer limits.
+  connection's address. **The proxy must append the address it saw to the
+  header, or replace the header with it** (nginx: `$proxy_add_x_forwarded_for`
+  or `$remote_addr`): everything to the left of its entry was written by the
+  client, and is never read. Keep the Server's ports closed to everything but the
+  proxy, which would otherwise let whoever reaches the port write the entry.
 - **Outbound connections stay TLS 1.3**: to PostgreSQL and to S3.
 
 An Agent that still presents a client certificate is not refused for it: the

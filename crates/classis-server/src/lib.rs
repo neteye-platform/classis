@@ -309,28 +309,30 @@ fn agent_routes(state: Arc<AppState>) -> Router {
     transport::router(state).merge(downloads)
 }
 
-/// **For tests only.** The Agent plane without admission: it serves anyone, enrols no one and
-/// answers no `/v1/token`, and no request arrives as any host — what the plane did before
-/// admission existed, for the tests that are not about admission.
+/// **For tests only.** The Agent plane without its admission layer — what a route mounted by
+/// mistake would serve, for the tests that prove it serves nothing: every OpAMP request is refused
+/// and every download answered `404`.
 ///
 /// It exists only under the `test-support` feature, which `classis-server` enables for its own
 /// tests alone, through a dev-dependency on itself: a build of the Server binary does not contain
 /// it.
 #[cfg(feature = "test-support")]
-pub fn agent_app_open_for_tests(state: Arc<AppState>) -> Router {
+pub fn agent_app_unadmitted_for_tests(state: Arc<AppState>) -> Router {
     agent_routes(state)
 }
 
-/// **For tests only.** [`agent_app_open_for_tests`] with every request arriving as `host` — or as
-/// admitted without one, for `None` — what admission hands the handlers once a token names a host,
-/// for the tests that are about what the plane does by the host and not by how it was admitted.
-/// Under the same feature, and absent from the Server binary alike.
+/// **For tests only.** The Agent plane with every request arriving as `host`: what admission hands
+/// the handlers once a token names a host, a WebSocket session's watch included (one no token
+/// replacement ends), for the tests that are about what the plane does by the host and not by how
+/// it was admitted. Under the same feature, and absent from the Server binary alike.
 #[cfg(feature = "test-support")]
-pub fn agent_app_admitted_as_for_tests(state: Arc<AppState>, host: Option<&str>) -> Router {
+pub fn agent_app_admitted_as_for_tests(state: Arc<AppState>, host: &str) -> Router {
     let proofs = transport::Proofs {
-        host: host.map(str::to_string),
+        host: host.to_string(),
     };
-    agent_routes(state).layer(axum::Extension(proofs))
+    agent_routes(state)
+        .layer(axum::Extension(proofs))
+        .layer(axum::Extension(enrolment::SessionWatch::never_replaced()))
 }
 
 /// The **Operator plane**: the REST API, its OpenAPI document and docs page, and the

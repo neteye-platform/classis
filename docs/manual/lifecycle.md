@@ -26,7 +26,7 @@ on the pages this one links to.
 | 1. Installation | you, on the host               | the host                              | The Client is installed as a service and told the Server's address and the server CA. It is registered, and starts nothing. |
 | 2. Enrolment    | you, on the host, once         | the host                              | `enrol` registers the host with its Space's key, gets its token, writes `state.json` and starts the service.                |
 | 3. Updates      | you release, the host installs | **Packages** and **Deployments** tabs | A signed Package reaches the hosts of a channel. Each host verifies it, installs it, and rolls back what will not run.      |
-| 4. Removal      | you, on the host               | the host                              | `revoke` deletes the host's state, `state.json` with it. The Server is not told.                                            |
+| 4. Removal      | you, on the host               | the host                              | `reset` deletes the host's state, `state.json` with it. The Server is not told.                                             |
 
 ## 1. Install the Client
 
@@ -72,13 +72,13 @@ What happens, in order:
 
 1. **The host registers.** It sends the key to the Server's `/v1/enrol` as the
    initial access token of an OAuth 2.0 dynamic client registration (RFC 7591)
-   and receives a `client_id`, its **Device ID**, and a `client_secret`. The key
+   and receives a `client_id`, its identity, and a `client_secret`. The key
    names the Space, so no command takes it a second time.
 2. **The host asks for its token.** It sends its client credentials to
    `/v1/token` (client credentials grant, RFC 6749 §4.4) and receives an opaque
    access token. A new token replaces the one before it.
 3. **The host keeps what it has.** It writes `state.json` in its state
-   directory, owner-only: the Server's base URL, the Space, the Device ID, the
+   directory, owner-only: the Server's base URL, the Space, the `client_id`, the
    client secret and the token. Nothing else in the file changes afterwards but
    the token.
 4. **The service starts.** Where the service is registered, `enrol` hands
@@ -190,18 +190,18 @@ Details: [Updating the Client itself](client.md#updating-the-client-itself).
 
 ## 4. Taking a host out
 
-Run `revoke` on the host, after stopping its service:
+Run `reset` on the host, after stopping its service:
 
 ```sh
 sudo classis service stop
-sudo classis revoke
+sudo classis reset
 ```
 
 It is local: it never contacts the Server. It asks for a confirmation (`--force`
 skips it), keeps the service from starting at boot again, and deletes everything
 in the state directory, `state.json` with it, the Agents' identities included.
 `--keep-cache` spares `config/` and `packages/`. A host enrolled again is a new
-one, with a new Device ID. This build has no command to remove the host from the
+one, with a new `client_id`. This build has no command to remove the host from the
 Server's records or to disable its client there.
 
 Details: [Living with the enrolment](setup.md#6-living-with-the-enrolment).

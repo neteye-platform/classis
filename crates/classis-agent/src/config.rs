@@ -12,8 +12,17 @@ use serde::Deserialize;
 pub struct ClientConfig {
     /// The Server's OpAMP endpoint. The URL scheme selects the transport:
     /// `ws://` / `wss://` is the WebSocket transport, `http://` / `https://` the polling one.
-    #[serde(default = "default_endpoint")]
+    ///
+    /// Absent, or empty, it is the Server this host enrolled at: `/v1/opamp` beneath the base URL
+    /// in `state.json`, over `wss://` (`ws://` for a loopback `http://` base) — filled in by
+    /// [`enrolment::resolve_endpoint`](crate::enrolment::resolve_endpoint) once the run has read
+    /// that file.
+    #[serde(default)]
     pub endpoint: String,
+    /// `endpoint` as the file wrote it — empty where it names none — before the run resolved it or
+    /// a Server's offer moved it.
+    #[serde(skip)]
+    pub endpoint_as_written: String,
     /// The operator's name for the Client's own Agent, reported as `service.instance.name`
     /// — *which* Client this is. Its `service.name` is the type
     /// [`CLIENT_AGENT_TYPE`](crate::supervisor::agent::CLIENT_AGENT_TYPE) — `supervisor`, a
@@ -723,13 +732,6 @@ pub enum TransportKind {
     Http,
 }
 
-fn default_endpoint() -> String {
-    // The Baseline's default port and path, on the loopback in plain HTTP: the Server speaks plain
-    // HTTP, so this reaches one on the same machine without a proxy. Any other Server is reached
-    // through the proxy in front of it, which `endpoint` names over TLS.
-    "ws://127.0.0.1:4320/v1/opamp".to_string()
-}
-
 fn default_name() -> String {
     // A *display* name, and deliberately not the program's own: this key is the one
     // place an operator says which Client this is, and a default that reads exactly like the Agent
@@ -776,7 +778,8 @@ impl Default for ClientConfig {
     fn default() -> Self {
         ClientConfig {
             supervisor_defaults: SupervisorsConfig::default(),
-            endpoint: default_endpoint(),
+            endpoint: String::new(),
+            endpoint_as_written: String::new(),
             name: default_name(),
             logging: LoggingConfig::default(),
             updates: UpdatesConfig::default(),
@@ -834,10 +837,13 @@ impl ClientConfig {
                 )
             })?;
         }
-        // Plaintext is for the loopback alone, and refused rather than warned about.
-        config
-            .transport()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        // Plaintext is for the loopback alone, and refused rather than warned about. An endpoint the
+        // file does not name is the enrolment Server's, which `enrol` has already held to the rule.
+        if !config.endpoint.is_empty() {
+            config
+                .transport()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         // Ignoring the old section would turn a written `enabled = false` into consent the moment
         // a key is set; it is refused, whatever it holds, naming its replacement.
         if config.leftover_self_update.is_some() {
@@ -1076,13 +1082,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_select_websocket_on_port_4320() {
+    fn defaults_name_no_endpoint_and_the_baseline_intervals() {
         let cfg = ClientConfig::default();
         assert_eq!(
-            cfg.transport().expect("transport"),
-            TransportKind::WebSocket
+            cfg.endpoint, "",
+            "the enrolment Server's, resolved by the run"
         );
-        assert!(cfg.endpoint.contains(":4320/v1/opamp"));
         assert_eq!(cfg.poll_interval_secs, 30);
         // The Baseline's heartbeat default; 0 is the documented way to disable.
         assert_eq!(cfg.heartbeat_interval_secs, 30);
@@ -1532,12 +1537,40 @@ mod tests {
         }
     }
 
+    /// An endpoint the file does not name is the enrolment Server's, over WebSocket beneath its
+    /// base URL; one the file names stays, whatever Server the host enrolled at.
     #[test]
-    fn the_default_endpoint_is_plain_ws_on_the_loopback() {
-        assert_eq!(
-            ClientConfig::default().endpoint,
-            "ws://127.0.0.1:4320/v1/opamp"
-        );
+    fn an_unnamed_endpoint_is_the_server_the_host_enrolled_at() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("supervisor.toml");
+        std::fs::write(&path, "name = \"edge\"\n").expect("write");
+        for (base, endpoint) in [
+            ("https://fleet.example", "wss://fleet.example/v1/opamp"),
+            (
+                "https://fleet.example:8443/",
+                "wss://fleet.example:8443/v1/opamp",
+            ),
+            (
+                "https://fleet.example/classis",
+                "wss://fleet.example/classis/v1/opamp",
+            ),
+            ("http://127.0.0.1:4320", "ws://127.0.0.1:4320/v1/opamp"),
+        ] {
+            let mut config = ClientConfig::load(&path).expect("loads with no endpoint");
+            assert_eq!(config.endpoint_as_written, "");
+            crate::enrolment::resolve_endpoint(&mut config, base).expect(base);
+            assert_eq!(config.endpoint, endpoint, "{base}");
+            assert_eq!(
+                config.transport().expect("transport"),
+                TransportKind::WebSocket
+            );
+        }
+
+        std::fs::write(&path, "endpoint = \"https://opamp.example/v1/opamp\"\n").expect("write");
+        let mut named = ClientConfig::load(&path).expect("loads");
+        crate::enrolment::resolve_endpoint(&mut named, "https://fleet.example").expect("resolves");
+        assert_eq!(named.endpoint, "https://opamp.example/v1/opamp");
+        assert_eq!(named.endpoint_as_written, "https://opamp.example/v1/opamp");
     }
 
     /// Verifies: Q-1
