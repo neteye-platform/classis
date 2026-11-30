@@ -103,6 +103,19 @@ pub fn opamp_endpoint(base: &str) -> Result<String, String> {
     })
 }
 
+/// Fills an endpoint `config` does not name with the OpAMP endpoint of the Server this host
+/// enrolled at, `enrolled_at` being the base URL `state.json` holds. An endpoint already named —
+/// by the file or by a Server's offer — is left as it is.
+///
+/// # Errors
+/// Returns an error when `enrolled_at` is not a base URL `enrol` would take.
+pub fn resolve_endpoint(config: &mut ClientConfig, enrolled_at: &str) -> Result<(), String> {
+    if config.endpoint.is_empty() {
+        config.endpoint = opamp_endpoint(enrolled_at)?;
+    }
+    Ok(())
+}
+
 /// Refuses an endpoint that would carry the access token in cleartext although the host enrolled
 /// at `enrolled_at` over TLS. An endpoint the configuration does not name never does: it is the
 /// enrolment Server's, over the same TLS; this is for one an operator named.

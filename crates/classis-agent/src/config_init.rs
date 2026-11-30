@@ -663,9 +663,7 @@ mod tests {
         write_new(&path, &render(&unnamed)).expect("write");
         let mut loaded = ClientConfig::load(&path).expect("the written file loads");
         assert_eq!(loaded.endpoint_as_written, "");
-        loaded
-            .resolve_endpoint("https://fleet.example")
-            .expect("resolves");
+        crate::enrolment::resolve_endpoint(&mut loaded, "https://fleet.example").expect("resolves");
         assert_eq!(loaded.endpoint, "wss://fleet.example/v1/opamp");
 
         let edited = edit(&render(&answers()), &unnamed).expect("edit");

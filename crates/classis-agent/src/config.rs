@@ -15,7 +15,8 @@ pub struct ClientConfig {
     ///
     /// Absent, or empty, it is the Server this host enrolled at: `/v1/opamp` beneath the base URL
     /// in `state.json`, over `wss://` (`ws://` for a loopback `http://` base) — filled in by
-    /// [`resolve_endpoint`](Self::resolve_endpoint) once the run has read that file.
+    /// [`enrolment::resolve_endpoint`](crate::enrolment::resolve_endpoint) once the run has read
+    /// that file.
     #[serde(default)]
     pub endpoint: String,
     /// `endpoint` as the file wrote it — empty where it names none — before the run resolved it or
@@ -1008,19 +1009,6 @@ impl ClientConfig {
         )
     }
 
-    /// Fills an endpoint the file does not name with the OpAMP endpoint of the Server this host
-    /// enrolled at, `enrolled_at` being the base URL `state.json` holds. An endpoint already
-    /// named — by the file or by a Server's offer — is left as it is.
-    ///
-    /// # Errors
-    /// Returns an error when `enrolled_at` is not a base URL `enrol` would take.
-    pub fn resolve_endpoint(&mut self, enrolled_at: &str) -> Result<(), String> {
-        if self.endpoint.is_empty() {
-            self.endpoint = crate::enrolment::opamp_endpoint(enrolled_at)?;
-        }
-        Ok(())
-    }
-
     /// The transport the endpoint names, held to the specification's rule: `wss://` or `https://`,
     /// and `ws://` or `http://` only to `127.0.0.1` or `::1`.
     pub fn transport(&self) -> Result<TransportKind, String> {
@@ -1570,7 +1558,7 @@ mod tests {
         ] {
             let mut config = ClientConfig::load(&path).expect("loads with no endpoint");
             assert_eq!(config.endpoint_as_written, "");
-            config.resolve_endpoint(base).expect(base);
+            crate::enrolment::resolve_endpoint(&mut config, base).expect(base);
             assert_eq!(config.endpoint, endpoint, "{base}");
             assert_eq!(
                 config.transport().expect("transport"),
@@ -1580,9 +1568,7 @@ mod tests {
 
         std::fs::write(&path, "endpoint = \"https://opamp.example/v1/opamp\"\n").expect("write");
         let mut named = ClientConfig::load(&path).expect("loads");
-        named
-            .resolve_endpoint("https://fleet.example")
-            .expect("resolves");
+        crate::enrolment::resolve_endpoint(&mut named, "https://fleet.example").expect("resolves");
         assert_eq!(named.endpoint, "https://opamp.example/v1/opamp");
         assert_eq!(named.endpoint_as_written, "https://opamp.example/v1/opamp");
     }

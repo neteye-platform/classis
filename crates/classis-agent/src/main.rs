@@ -183,7 +183,7 @@ fn enrol_command(
     let mut config = host_config(config_path, config_named, state_dir_named)?;
     // Held to what the run will require before anything is registered: a host the run would refuse
     // would leave the Server a client that nothing ever connects as.
-    config.resolve_endpoint(&args.base_url)?;
+    enrolment::resolve_endpoint(&mut config, &args.base_url)?;
     enrolment::check_endpoint_matches_enrolment(&args.base_url, &config.endpoint)?;
     if let Some(warning) =
         enrolment::endpoint_elsewhere(&args.base_url, &config.endpoint_as_written)

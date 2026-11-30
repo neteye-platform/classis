@@ -458,7 +458,8 @@ fn load_effective_config(spec: &RunSpec) -> Result<ClientConfig, String> {
     // offer is weighed against it. A `state.json` that is missing or unreadable resolves nothing
     // here: `enrolled` refuses that host, naming why.
     if let Ok(Some(credentials)) = crate::enrolment::load(&config.state_dir) {
-        let _unresolved_until_enrolled = config.resolve_endpoint(&credentials.endpoint);
+        let _unresolved_until_enrolled =
+            crate::enrolment::resolve_endpoint(&mut config, &credentials.endpoint);
     }
     if let Some(stored) = connection::load(&config.state_dir) {
         connection::apply(&mut config, &stored);
@@ -475,7 +476,7 @@ fn load_effective_config(spec: &RunSpec) -> Result<ClientConfig, String> {
 /// endpoint is plaintext.
 fn enrolled(mut config: ClientConfig) -> Result<ClientConfig, String> {
     let credentials = crate::enrolment::required(&config.state_dir)?;
-    config.resolve_endpoint(&credentials.endpoint)?;
+    crate::enrolment::resolve_endpoint(&mut config, &credentials.endpoint)?;
     crate::enrolment::check_endpoint_matches_enrolment(&credentials.endpoint, &config.endpoint)?;
     if let Some(warning) =
         crate::enrolment::endpoint_elsewhere(&credentials.endpoint, &config.endpoint_as_written)
