@@ -89,27 +89,57 @@ pub fn load(state_dir: &Path) -> Result<Option<Credentials>, String> {
     }))
 }
 
-/// Refuses an endpoint that would carry the access token in cleartext although the host enrolled
-/// over TLS: `enrol` records where the host enrolled but not the OpAMP endpoint, which stays at
-/// its default, a plaintext loopback address that anything on the machine may be listening on.
+/// The OpAMP endpoint of the Server whose base URL is `base`: `/v1/opamp` beneath it, over
+/// WebSocket — `wss://` for an `https://` base, `ws://` for a loopback `http://` one. What an
+/// endpoint the configuration does not name resolves to.
 ///
 /// # Errors
-/// Returns an error naming `endpoint` when the host enrolled at an `https://` address and
-/// `endpoint` is `ws://` or `http://`.
-pub fn check_endpoint_matches_enrolment(
-    credentials: &Credentials,
-    endpoint: &str,
-) -> Result<(), String> {
+/// Returns an error when `base` is not a base URL `enrol` would take.
+pub fn opamp_endpoint(base: &str) -> Result<String, String> {
+    let url = route(base, opamp::endpoint::OPAMP_PATH)?;
+    Ok(match url.strip_prefix("https://") {
+        Some(rest) => format!("wss://{rest}"),
+        None => format!("ws://{}", url.trim_start_matches("http://")),
+    })
+}
+
+/// Refuses an endpoint that would carry the access token in cleartext although the host enrolled
+/// at `enrolled_at` over TLS. An endpoint the configuration does not name never does: it is the
+/// enrolment Server's, over the same TLS; this is for one an operator named.
+///
+/// # Errors
+/// Returns an error naming `endpoint` when `enrolled_at` is an `https://` address and `endpoint`
+/// is `ws://` or `http://`.
+pub fn check_endpoint_matches_enrolment(enrolled_at: &str, endpoint: &str) -> Result<(), String> {
     let plaintext = endpoint.starts_with("ws://") || endpoint.starts_with("http://");
-    if credentials.endpoint.starts_with("https://") && plaintext {
+    if enrolled_at.starts_with("https://") && plaintext {
         return Err(format!(
-            "endpoint {endpoint} is plaintext, but this host enrolled at {} and would send its \
-             access token there unencrypted; set `endpoint` to the Server's `wss://` or `https://` \
-             address",
-            credentials.endpoint
+            "endpoint {endpoint} is plaintext, but this host enrolled at {enrolled_at} and would \
+             send its access token there unencrypted; set `endpoint` to the Server's `wss://` or \
+             `https://` address, or remove it to connect to the Server the host enrolled at"
         ));
     }
     Ok(())
+}
+
+/// A warning when the endpoint the configuration names is on another host than the Server this
+/// host enrolled at: the access token goes to the endpoint, so the two should name one Server.
+/// Not a refusal — an OpAMP endpoint on a host of its own is a deployment an operator may choose —
+/// and `None` where the configuration names no endpoint.
+#[must_use]
+pub fn endpoint_elsewhere(enrolled_at: &str, endpoint_as_written: &str) -> Option<String> {
+    let host = |url: &str| {
+        reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    };
+    if endpoint_as_written.is_empty() || host(endpoint_as_written) == host(enrolled_at) {
+        return None;
+    }
+    Some(format!(
+        "endpoint {endpoint_as_written} is on another host than {enrolled_at}, where this host \
+         enrolled, and receives its access token; remove `endpoint` unless OpAMP is served there"
+    ))
 }
 
 /// A warning when `state.json` can be read by accounts other than its owner's: on Windows the
@@ -506,27 +536,61 @@ pub async fn renew(config: &mut ClientConfig) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// A host that enrolled over TLS is not left sending its token in cleartext to the default
-    /// loopback endpoint; one that enrolled in plaintext, or whose endpoint is TLS, is untouched.
+    /// A host that enrolled over TLS is not left sending its token in cleartext to an endpoint an
+    /// operator named; one that enrolled in plaintext, or whose endpoint is TLS, is untouched.
     /// Verifies: Q-1
     #[test]
     fn a_tls_enrolment_refuses_a_plaintext_endpoint() {
-        let tls = credentials();
-        let err = check_endpoint_matches_enrolment(&tls, "ws://127.0.0.1:4320/v1/opamp")
+        let tls = "https://fleet.example";
+        let err = check_endpoint_matches_enrolment(tls, "ws://127.0.0.1:4320/v1/opamp")
             .expect_err("plaintext after a TLS enrolment");
         assert!(
             err.contains("endpoint ws://127.0.0.1:4320/v1/opamp"),
             "{err}"
         );
-        assert!(!err.contains("the-access-token"), "{err}");
-        assert!(check_endpoint_matches_enrolment(&tls, "http://127.0.0.1:4320/v1/opamp").is_err());
-        assert!(check_endpoint_matches_enrolment(&tls, "wss://fleet.example/v1/opamp").is_ok());
-        assert!(check_endpoint_matches_enrolment(&tls, "https://fleet.example/v1/opamp").is_ok());
-        let local = Credentials {
-            endpoint: "http://127.0.0.1:4320".to_string(),
-            ..credentials()
-        };
-        assert!(check_endpoint_matches_enrolment(&local, "ws://127.0.0.1:4320/v1/opamp").is_ok());
+        assert!(check_endpoint_matches_enrolment(tls, "http://127.0.0.1:4320/v1/opamp").is_err());
+        assert!(check_endpoint_matches_enrolment(tls, "wss://fleet.example/v1/opamp").is_ok());
+        assert!(check_endpoint_matches_enrolment(tls, "https://fleet.example/v1/opamp").is_ok());
+        let local = "http://127.0.0.1:4320";
+        assert!(check_endpoint_matches_enrolment(local, "ws://127.0.0.1:4320/v1/opamp").is_ok());
+    }
+
+    /// An endpoint on another host than the enrolment Server is said, not refused; the same host on
+    /// another port or path, and an endpoint the configuration does not name, say nothing.
+    #[test]
+    fn an_endpoint_on_another_host_is_warned_about() {
+        let base = "https://fleet.example";
+        let warning =
+            endpoint_elsewhere(base, "wss://other.example/v1/opamp").expect("another host");
+        assert!(
+            warning.contains("wss://other.example/v1/opamp"),
+            "{warning}"
+        );
+        assert!(warning.contains(base), "{warning}");
+        assert_eq!(
+            endpoint_elsewhere(base, "wss://FLEET.example:8443/v1/opamp"),
+            None
+        );
+        assert_eq!(
+            endpoint_elsewhere(base, "https://fleet.example/opamp"),
+            None
+        );
+        assert_eq!(endpoint_elsewhere(base, ""), None);
+    }
+
+    /// The endpoint an unnamed one resolves to keeps the base URL's host, port and path, and its
+    /// TLS: `wss://` for `https://`, `ws://` for the loopback `http://`.
+    #[test]
+    fn the_opamp_endpoint_is_beneath_the_base_url_over_websocket() {
+        assert_eq!(
+            opamp_endpoint("https://fleet.example:8443/classis/").expect("https"),
+            "wss://fleet.example:8443/classis/v1/opamp"
+        );
+        assert_eq!(
+            opamp_endpoint("http://127.0.0.1:4320").expect("loopback"),
+            "ws://127.0.0.1:4320/v1/opamp"
+        );
+        assert!(opamp_endpoint("ftp://fleet.example").is_err());
     }
 
     fn credentials() -> Credentials {

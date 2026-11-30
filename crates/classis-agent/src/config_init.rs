@@ -88,15 +88,17 @@ impl Beside {
 /// that is right on a fresh host, and is written as a comment rather than as a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answers {
-    /// The Server's OpAMP endpoint; its scheme selects the transport.
+    /// The Server's OpAMP endpoint; its scheme selects the transport. Empty: the file names none,
+    /// and the Client connects to the Server this host enrols at.
     pub endpoint: String,
     /// The operator's name for this Client, reported as `service.instance.name` — which
     /// of the fleet's Clients this is. Not its `service.name`: that is the Agent *type*, the
     /// constant `supervisor`, the same on every host and nothing to ask about.
     pub name: String,
-    /// The CA that signed the Server's certificate, for a `wss://` / `https://` endpoint.
-    /// The questionnaire always asks for it there; `None` for a loopback `ws://` / `http://`
-    /// endpoint, or where no question was put — a packaged install.
+    /// The CA that signed the Server's certificate, for a `wss://` / `https://` endpoint or the
+    /// enrolment Server's. The questionnaire always asks for it there; `None` for a loopback
+    /// `ws://` / `http://` endpoint, for the public roots, or where no question was put — a
+    /// packaged install.
     pub ca_file: Option<PathBuf>,
     /// `[packages] self_update`: whether the Server may replace this Client's own binary. The
     /// questionnaire does not ask — a new file says `true`; only `--no-self-update` and the MSI's
@@ -273,7 +275,11 @@ pub fn edit(text: &str, answers: &Answers) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| format!("cannot parse the configuration: {e}"))?;
-    doc["endpoint"] = toml_edit::value(answers.endpoint.as_str());
+    if answers.endpoint.is_empty() {
+        doc.remove("endpoint");
+    } else {
+        doc["endpoint"] = toml_edit::value(answers.endpoint.as_str());
+    }
     doc["name"] = toml_edit::value(answers.name.as_str());
     if let Some(ca) = &answers.ca_file {
         table(&mut doc, "tls")?.insert(
@@ -362,12 +368,21 @@ fn keeping_existing(path: &Path) -> bool {
 pub fn ask(current: &ClientConfig, beside: &Beside) -> Result<Answers, String> {
     let defaults = Defaults::of(current, beside);
 
-    let endpoint: String = Input::new()
-        .with_prompt("Server OpAMP endpoint")
-        .default(defaults.endpoint)
-        .validate_with(|input: &String| validate_endpoint(input))
-        .interact_text()
-        .map_err(prompt_failed)?;
+    let mut endpoint = Input::<String>::new()
+        .with_prompt("Server OpAMP endpoint (empty: the Server this host enrols at)")
+        .allow_empty(true)
+        .validate_with(|input: &String| {
+            if input.trim().is_empty() {
+                Ok(())
+            } else {
+                validate_endpoint(input)
+            }
+        });
+    if !defaults.endpoint.is_empty() {
+        endpoint = endpoint.default(defaults.endpoint);
+    }
+    let endpoint = endpoint.interact_text().map_err(prompt_failed)?;
+    let endpoint = endpoint.trim().to_string();
 
     let name: String = Input::new()
         .with_prompt("This Agent's name (service.instance.name)")
@@ -383,18 +398,24 @@ pub fn ask(current: &ClientConfig, beside: &Beside) -> Result<Answers, String> {
         .map_err(prompt_failed)?;
 
     // The Server's CA, asked for wherever TLS applies: the Server always presents a certificate of
-    // the fleet's own CA. A loopback `ws://` endpoint has no certificate to trust.
+    // the fleet's own CA. A loopback `ws://` endpoint has no certificate to trust. The enrolment
+    // Server's base URL is not known yet, so for it the question may be left empty: the public
+    // roots, or a loopback Server.
+    let ca_prompt = "CA certificate of the Server — the CA that signed its certificate (PEM path)";
     let ca_file = if is_tls_endpoint(&endpoint) {
-        Some(ask_path(
-            "CA certificate of the Server — the CA that signed its certificate (PEM path)",
+        ask_path(ca_prompt, defaults.ca_file, false)?
+    } else if endpoint.is_empty() {
+        ask_path(
+            &format!("{ca_prompt}, empty for the public roots"),
             defaults.ca_file,
-        )?)
+            true,
+        )?
     } else {
         None
     };
 
     Ok(Answers {
-        endpoint: endpoint.trim().to_string(),
+        endpoint,
         name: name.trim().to_string(),
         ca_file,
         // Not asked: a new file writes the consent, and an edited file keeps the consent it
@@ -403,12 +424,18 @@ pub fn ask(current: &ClientConfig, beside: &Beside) -> Result<Answers, String> {
     })
 }
 
-/// A path to a readable file, offering `default` when there is one.
-fn ask_path(prompt: &str, default: Option<String>) -> Result<PathBuf, String> {
+/// A path to a readable file, offering `default` when there is one. An `optional` question takes an
+/// empty answer, which is `None`.
+fn ask_path(
+    prompt: &str,
+    default: Option<String>,
+    optional: bool,
+) -> Result<Option<PathBuf>, String> {
     let mut input = Input::<String>::new()
         .with_prompt(prompt)
-        .validate_with(|input: &String| {
-            if Path::new(input.trim()).is_file() {
+        .allow_empty(optional)
+        .validate_with(move |input: &String| {
+            if (optional && input.trim().is_empty()) || Path::new(input.trim()).is_file() {
                 Ok(())
             } else {
                 Err("no readable file at that path".to_string())
@@ -418,7 +445,8 @@ fn ask_path(prompt: &str, default: Option<String>) -> Result<PathBuf, String> {
         input = input.default(default);
     }
     let answer = input.interact_text().map_err(prompt_failed)?;
-    Ok(PathBuf::from(answer.trim()))
+    let answer = answer.trim();
+    Ok((!answer.is_empty()).then(|| PathBuf::from(answer)))
 }
 
 /// The default of each question: what the configuration holds, else what
@@ -458,7 +486,15 @@ pub fn render(answers: &Answers) -> String {
          # `supervisor service install`. It is an ordinary file from here on:\n\
          # edit it by hand, and restart the service to apply.\n\n",
     );
-    out.push_str(&format!("endpoint = {}\n", toml_string(&answers.endpoint)));
+    if answers.endpoint.is_empty() {
+        out.push_str(
+            "# endpoint: none named, so the Server this host enrols at, over wss://.\n\
+             # Name one only where OpAMP is served elsewhere.\n\
+             # endpoint = \"wss://fleet.example.com/v1/opamp\"\n",
+        );
+    } else {
+        out.push_str(&format!("endpoint = {}\n", toml_string(&answers.endpoint)));
+    }
     out.push_str(&format!("name = {}\n", toml_string(&answers.name)));
     out.push_str(commented_top_level_keys());
 
@@ -613,15 +649,28 @@ mod tests {
             .expect("the written file is a valid Client configuration");
     }
 
-    /// The questionnaire suggests the loader's default, and that default is one its own endpoint
-    /// rule accepts: plain HTTP to the loopback literal, where a Server on the same machine listens
-    /// without a proxy — never plaintext to a host name.
+    /// A fresh host is suggested no endpoint: left empty, the file names none, loads, and connects
+    /// to the Server the host enrols at. An edit that empties it takes the key out of the file.
     #[test]
-    fn the_suggested_endpoint_is_plaintext_on_the_loopback_literal() {
-        let suggested = ClientConfig::default().endpoint;
-        assert_eq!(suggested, "ws://127.0.0.1:4320/v1/opamp");
-        assert!(!is_tls_endpoint(&suggested));
-        validate_endpoint(&suggested).expect("the suggestion passes the questionnaire's rule");
+    fn an_empty_endpoint_names_none_and_the_file_loads() {
+        assert_eq!(ClientConfig::default().endpoint, "");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(FILE_NAME);
+        let unnamed = Answers {
+            endpoint: String::new(),
+            ..answers()
+        };
+        write_new(&path, &render(&unnamed)).expect("write");
+        let mut loaded = ClientConfig::load(&path).expect("the written file loads");
+        assert_eq!(loaded.endpoint_as_written, "");
+        loaded
+            .resolve_endpoint("https://fleet.example")
+            .expect("resolves");
+        assert_eq!(loaded.endpoint, "wss://fleet.example/v1/opamp");
+
+        let edited = edit(&render(&answers()), &unnamed).expect("edit");
+        let reloaded: ClientConfig = toml::from_str(&edited).expect("parse");
+        assert_eq!(reloaded.endpoint, "", "{edited}");
     }
 
     /// The endpoint rule is the startup rule: plaintext only to a loopback literal, and the name

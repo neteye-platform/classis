@@ -454,6 +454,12 @@ fn load_effective_config(spec: &RunSpec) -> Result<ClientConfig, String> {
     if let Some(state_dir) = &spec.state_dir {
         config.state_dir = state_dir.clone();
     }
+    // An endpoint the file does not name is the enrolment Server's, resolved before a persisted
+    // offer is weighed against it. A `state.json` that is missing or unreadable resolves nothing
+    // here: `enrolled` refuses that host, naming why.
+    if let Ok(Some(credentials)) = crate::enrolment::load(&config.state_dir) {
+        let _unresolved_until_enrolled = config.resolve_endpoint(&credentials.endpoint);
+    }
     if let Some(stored) = connection::load(&config.state_dir) {
         connection::apply(&mut config, &stored);
     }
@@ -469,7 +475,13 @@ fn load_effective_config(spec: &RunSpec) -> Result<ClientConfig, String> {
 /// endpoint is plaintext.
 fn enrolled(mut config: ClientConfig) -> Result<ClientConfig, String> {
     let credentials = crate::enrolment::required(&config.state_dir)?;
-    crate::enrolment::check_endpoint_matches_enrolment(&credentials, &config.endpoint)?;
+    config.resolve_endpoint(&credentials.endpoint)?;
+    crate::enrolment::check_endpoint_matches_enrolment(&credentials.endpoint, &config.endpoint)?;
+    if let Some(warning) =
+        crate::enrolment::endpoint_elsewhere(&credentials.endpoint, &config.endpoint_as_written)
+    {
+        tracing::warn!("{warning}");
+    }
     config.credentials = Some(credentials);
     Ok(config)
 }

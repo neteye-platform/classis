@@ -86,8 +86,9 @@ anything. Two steps remain:
   classis service install --interactive
   classis enrol https://<server> <key>
 
-The first asks for the endpoint and the Server's CA, and writes supervisor.toml.
-`classis service config` asks again later.
+The first asks for the endpoint and the Server's CA, and writes supervisor.toml. Leave the
+endpoint empty: the Client then connects to the Server it enrols at, over wss://. Name one only
+where OpAMP is served elsewhere. `classis service config` asks again later.
 
 The second registers this host with the Server using the key of its Space, and then starts the
 service and lets it start at boot. Without a terminal, put the fleet's files in a directory and
@@ -95,9 +96,11 @@ name it:
 
   classis service install --endpoint wss://<server>/v1/opamp --fleet-files /root/fleet
 
-To write the file yourself instead, give it at least the endpoint:
+To write the file yourself instead, a Server whose certificate a public CA did not sign needs its
+CA, and nothing else:
 
-  endpoint = "wss://<server>/v1/opamp"
+  [tls]
+  ca_file = "/etc/classis/server-ca.pem"
 
 The configuration lets the Server update this Client itself, from signed packages only
 — the fleet then patches its own agent like any other program. Write `self_update = false` under

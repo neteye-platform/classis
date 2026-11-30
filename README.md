@@ -303,8 +303,9 @@ A minimal closed control loop on one machine:
    has no command that creates a Space or shows its key. Then
    `cargo run -p classis-agent -- --config config/supervisor.toml` — it
    connects over WebSocket with its access token, reports its description and
-   health, and appears in the fleet. On one machine the endpoint is
-   `ws://127.0.0.1:4320/v1/opamp`: the Server speaks plain HTTP, and the Client
+   health, and appears in the fleet. With no `endpoint` in the file it connects
+   to the Server it enrolled at: `ws://127.0.0.1:4320/v1/opamp` for an
+   `http://127.0.0.1:4320` base. The Server speaks plain HTTP, and the Client
    accepts plaintext to the loopback alone. Point `endpoint` at an `http://` or,
    through a proxy, `https://` URL to use the polling transport instead.
 3. **Open the UI** at <http://127.0.0.1:4321/> — the Agent is listed as

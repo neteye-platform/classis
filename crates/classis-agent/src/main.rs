@@ -180,7 +180,16 @@ fn enrol_command(
     state_dir_named: Option<&Path>,
     args: &EnrolArgs,
 ) -> Result<(), String> {
-    let config = host_config(config_path, config_named, state_dir_named)?;
+    let mut config = host_config(config_path, config_named, state_dir_named)?;
+    // Held to what the run will require before anything is registered: a host the run would refuse
+    // would leave the Server a client that nothing ever connects as.
+    config.resolve_endpoint(&args.base_url)?;
+    enrolment::check_endpoint_matches_enrolment(&args.base_url, &config.endpoint)?;
+    if let Some(warning) =
+        enrolment::endpoint_elsewhere(&args.base_url, &config.endpoint_as_written)
+    {
+        println!("warning: {warning}");
+    }
     let tls = classis_agent::tls::trust(&config)?;
     let enrolled = runtime::daemon_runtime()?.block_on(enrolment::enrol(
         &args.base_url,
@@ -197,6 +206,7 @@ fn enrol_command(
         enrolled.space, enrolled.client_id
     );
     println!("  state file: {}", enrolled.state_file.display());
+    println!("  endpoint: {}", config.endpoint);
     if enrolled.service_started {
         println!("  the service is started, and starts at boot");
     } else {
@@ -559,10 +569,11 @@ fn install(
         copies = config_init::run_with_endpoint(&config_path, endpoint, self_update, &beside)?;
     } else if !config_path.exists() {
         // Not an error — automation must not break — but never silent: without this file the
-        // service runs on the development defaults.
+        // service runs on the defaults, which trust the public roots alone.
         println!(
-            "warning: no configuration at {} — the Client runs on its defaults until it exists \
-             (write it, or re-run with --interactive)",
+            "warning: no configuration at {} — the Client runs on its defaults until it exists: \
+             the Server it enrols at, trusted by the public roots (write it, or re-run with \
+             --interactive)",
             config_path.display()
         );
     }

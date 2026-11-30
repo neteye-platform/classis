@@ -24,10 +24,12 @@ its tag exists.
   `token_lifetime_secs` (default `0`, a token never expires). New
   `supervisor reset [--force] [--keep-cache]` deletes a host's state
   directory locally.
-- **The Client's default endpoint is `ws://127.0.0.1:4320/v1/opamp`**, plain
-  HTTP to a Server on the same machine. A Server on another machine is reached
-  through the reverse proxy in front of it: set `endpoint` to its `wss://` or
-  `https://` URL.
+- **The Client's default endpoint is the Server it enrolled at**: `/v1/opamp`
+  beneath the base URL in `state.json`, over `wss://` (`ws://` for a loopback
+  `http://` base). `endpoint` is set only where OpAMP is served elsewhere; set
+  to a plaintext URL on a host enrolled over `https://`, `enrol` refuses it
+  before registering, and a host other than the enrolment Server's is warned
+  about. The MSI no longer prefills the endpoint.
 
 ### Removed
 

@@ -27,7 +27,7 @@
                  Text="Which Server this Client reports to." />
 
         <Control Id="EndpointLabel" Type="Text" X="20" Y="52" Width="320" Height="32" NoPrefix="yes"
-                 Text="OpAMP endpoint — the scheme selects the transport. The prefilled value is the local development Server; replace it with your Server's endpoint, for example wss://fleet.example.com/v1/opamp, or clear it to configure the Client after the install." />
+                 Text="OpAMP endpoint. Leave it empty to connect to the Server this host enrols at, over wss://. Name one, for example wss://opamp.example.com/v1/opamp, only where OpAMP is served elsewhere." />
         <Control Id="EndpointEdit" Type="Edit" X="20" Y="86" Width="320" Height="18" Property="ENDPOINT" />
 
         <!--

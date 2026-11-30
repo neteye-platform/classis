@@ -877,17 +877,17 @@ scope (`--user`) the line says to start the service yourself after `enrol`, with
 ### The questionnaire: `--interactive` and `service config`
 
 A release artifact is the bare binary, so a freshly downloaded Client has no
-`supervisor.toml` to edit, and without one it would dial the development
-default, `ws://127.0.0.1:4320/v1/opamp`. `--interactive` asks for the few
-settings a fresh host cannot guess and writes the file before it registers the
-service. It needs a terminal, and it does not contact the Server:
+`supervisor.toml` to edit. Without one it connects to the Server it enrols at
+and trusts the public roots alone. `--interactive` asks for the few settings a
+fresh host cannot guess and writes the file before it registers the service. It
+needs a terminal, and it does not contact the Server:
 
 ```console
 $ classis service install --interactive        # root / Administrator
 No configuration at /var/lib/classis/supervisor.toml — answering these writes it (everything else keeps its default).
-Server OpAMP endpoint [ws://127.0.0.1:4320/v1/opamp]: wss://fleet.example.com/v1/opamp
+Server OpAMP endpoint (empty: the Server this host enrols at):
 This Agent's name (service.instance.name) [Supervisor Agent]: host-01
-CA certificate of the Server — the CA that signed its certificate (PEM path): /etc/opamp/ca.pem
+CA certificate of the Server — the CA that signed its certificate (PEM path), empty for the public roots: /etc/opamp/ca.pem
 copied /var/lib/classis/server-ca.pem
 wrote /var/lib/classis/supervisor.toml
 installed classis
@@ -902,9 +902,9 @@ it; afterwards restart the service to apply what changed:
 ```console
 $ classis service config                       # root / Administrator
 Editing /var/lib/classis/supervisor.toml — Enter keeps the value shown (everything not asked stays as it is).
-Server OpAMP endpoint [wss://fleet.example.com/v1/opamp]:
+Server OpAMP endpoint (empty: the Server this host enrols at):
 This Agent's name (service.instance.name) [host-01]: web-01
-CA certificate of the Server — the CA that signed its certificate (PEM path) [/var/lib/classis/server-ca.pem]:
+CA certificate of the Server — the CA that signed its certificate (PEM path), empty for the public roots [/var/lib/classis/server-ca.pem]:
 copied /var/lib/classis/server-ca.pem
 wrote /var/lib/classis/supervisor.toml
 restart the service to apply: supervisor service stop && supervisor service start
@@ -919,15 +919,18 @@ error names it.
 What the questionnaire asks about is only what has no useful default on a fresh
 host:
 
-- **the endpoint**, suggesting `ws://127.0.0.1:4320/v1/opamp`. A `ws://` or
-  `http://` endpoint is refused unless its host is `127.0.0.1` or `::1`, and the
-  question is asked again;
+- **the endpoint**, suggesting none. Left empty, the file names none and the
+  Client connects to the Server it enrols at; name one only where OpAMP is
+  served elsewhere. A `ws://` or `http://` endpoint is refused unless its host
+  is `127.0.0.1` or `::1`, and the question is asked again;
 - **the Agent's name**;
 - **the CA certificate of the Server**, the CA that signed the certificate the
   reverse proxy in front of it presents, whenever the endpoint is `wss://` or
-  `https://` ([`[tls]`](#tls)). It is copied beside `supervisor.toml` as
-  `server-ca.pem`, owner-only, and the file names the copy; the original can be
-  removed afterwards. A path that names no readable file is asked for again.
+  `https://`, or is left empty ([`[tls]`](#tls)); for an empty endpoint the
+  answer may be empty too, for the public roots. It is copied beside
+  `supervisor.toml` as `server-ca.pem`, owner-only, and the file names the copy;
+  the original can be removed afterwards. A path that names no readable file is
+  asked for again.
 
 The questionnaire asks for no package key: every package is verified up to the
 Package Roots compiled into the Client. A new file is written with
@@ -1027,8 +1030,8 @@ $ sudo classis enrol https://fleet.example.com:4320 cle1_lab_…
 The last step starts the service. Remove the directory afterwards.
 
 On Windows the `.msi` asks for the installation folder, the endpoint, and the
-self-update consent. The endpoint field is prefilled with
-`ws://127.0.0.1:4320/v1/opamp` in the interactive install only. The folder
+self-update consent. The endpoint field starts empty, which connects the Client
+to the Server it enrols at. The folder
 holds only the delivered program; `service install` puts the layout,
 `supervisor.toml` and the state under `%ProgramData%\classis`. The same file
 installs unattended with the same answers, which is how Intune, Group Policy and
@@ -1583,7 +1586,7 @@ leftover [`[auth]`](#a-leftover-auth) is ignored with a notice.
 
 | Key                       | Default                           | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `endpoint`                | `"ws://127.0.0.1:4320/v1/opamp"`  | The Server's OpAMP endpoint. The scheme selects the transport: `wss://` for WebSocket, `https://` for polling, both TLS 1.3. `ws://` and `http://` are accepted only when the host is the IP literal `127.0.0.1` or `::1`; to any other host, the name `localhost` included, the Client refuses to start.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `endpoint`                | none                              | The Server's OpAMP endpoint. Unset, the Server this host enrolled at: `/v1/opamp` beneath the base URL in `state.json`, over `wss://` (`ws://` for a loopback `http://` base). Name one only where OpAMP is served elsewhere: it receives the access token, so a host other than the enrolment Server's is warned about. The scheme selects the transport: `wss://` for WebSocket, `https://` for polling, both TLS 1.3. `ws://` and `http://` are accepted only when the host is the IP literal `127.0.0.1` or `::1`; to any other host, the name `localhost` included, the Client refuses to start. After an `https://` enrolment, `enrol` refuses both.                                            |
 | `name`                    | `"Supervisor Agent"`              | The Agent's `service.instance.name` — your name for _this_ Client, shown in the fleet view and matchable by a Selector. Its `service.name` is the constant type `supervisor`, the same on every host.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `poll_interval_secs`      | `30`                              | How often the plain-HTTP transport polls. Ignored on WebSocket.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `heartbeat_interval_secs` | `30`                              | Heartbeat interval on WebSocket. `0` disables heartbeats and undeclares the capability; on plain HTTP every poll already is the periodic report.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |

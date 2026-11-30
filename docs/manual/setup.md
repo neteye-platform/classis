@@ -295,9 +295,9 @@ Then let it write its configuration by asking you:
 
 ```console
 $ sudo classis service install --interactive
-Server OpAMP endpoint [ws://127.0.0.1:4320/v1/opamp]: wss://fleet.example.com:4320/v1/opamp
+Server OpAMP endpoint (empty: the Server this host enrols at):
 This Agent's name (service.instance.name) [Supervisor Agent]: host-01
-CA certificate of the Server — the CA that signed its certificate (PEM path): /etc/opamp/server-ca.pem
+CA certificate of the Server — the CA that signed its certificate (PEM path), empty for the public roots: /etc/opamp/server-ca.pem
 copied /var/lib/classis/server-ca.pem
 wrote /var/lib/classis/supervisor.toml
 ```

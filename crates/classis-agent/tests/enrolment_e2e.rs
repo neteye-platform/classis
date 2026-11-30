@@ -395,6 +395,49 @@ async fn a_wrong_key_leaves_no_state_json() {
     assert!(!state_dir.join("state.json").exists());
 }
 
+/// An `https://` enrolment beside a plaintext endpoint is refused before the Server hears of it:
+/// the run would refuse to send the token there, and the Server would keep a client nothing ever
+/// connects as. Nothing is registered, and no `state.json` is written.
+/// Verifies: Q-1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enrol_refuses_a_plaintext_endpoint_before_it_registers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base = format!("https://{}", listener.local_addr().expect("addr"));
+    let dialled = Arc::new(AtomicUsize::new(0));
+    let counting = dialled.clone();
+    tokio::spawn(async move {
+        while listener.accept().await.is_ok() {
+            counting.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let state_dir = dir.path().join("host");
+    let config = write_config(dir.path(), "ws://127.0.0.1:4320/v1/opamp", &state_dir, "");
+
+    let refused = supervisor(&[
+        "--config",
+        &config.to_string_lossy(),
+        "enrol",
+        &base,
+        "cle1_lab_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ])
+    .await;
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("endpoint ws://127.0.0.1:4320/v1/opamp is plaintext"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(
+        dialled.load(Ordering::SeqCst),
+        0,
+        "the Server was contacted"
+    );
+    assert!(!state_dir.join("state.json").exists());
+}
+
 /// `enrol` writes `state.json` before it lets the service start at boot and starts it, and a host
 /// that refuses (a second `enrol`) asks the service for nothing. That an install starts and
 /// enables nothing is decided by `an_install_starts_nothing_and_enrol_and_reset_ask_the_manager`.
@@ -462,6 +505,33 @@ async fn the_client_sends_its_token_on_opamp_over_both_transports() {
             "{scheme}: {sent:?}"
         );
     }
+}
+
+/// A configuration that names no endpoint connects to the Server the host enrolled at, over the
+/// WebSocket beneath its base URL.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_whose_file_names_no_endpoint_reports_where_it_enrolled() {
+    let server = server().await;
+    let state_dir = server.host("client-state").await;
+    let config = server.dir.path().join("supervisor.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "state_dir = {:?}\nheartbeat_interval_secs = 1\n",
+            state_dir.to_string_lossy()
+        ),
+    )
+    .expect("write supervisor.toml");
+    let _client = run_client(&config);
+    wait_until("the Agent to connect", || {
+        server
+            .state
+            .snapshot()
+            .iter()
+            .any(|a| a.connected && a.transport == "websocket")
+            .then_some(())
+    })
+    .await;
 }
 
 /// A download carries the token, and a header the offer names `Authorization` cannot replace it;
