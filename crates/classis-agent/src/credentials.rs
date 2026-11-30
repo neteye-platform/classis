@@ -14,8 +14,8 @@ pub struct Credentials {
     pub endpoint: String,
     /// The Space the enrolment key named, as the Server returned it.
     pub space: String,
-    /// The host's `client_id`: its Device ID.
-    pub device_id: String,
+    /// The host's `client_id`, which the Server assigned at enrolment.
+    pub client_id: String,
     /// What replaces the token without losing the host's identity.
     pub client_secret: Zeroizing<String>,
     /// The host's main credential, which every upstream request carries.
@@ -35,7 +35,7 @@ impl std::fmt::Debug for Credentials {
         f.debug_struct("Credentials")
             .field("endpoint", &self.endpoint)
             .field("space", &self.space)
-            .field("device_id", &self.device_id)
+            .field("client_id", &self.client_id)
             .field("client_secret", &"<redacted>")
             .field("access_token", &"<redacted>")
             .finish()
@@ -50,7 +50,7 @@ mod tests {
         Credentials {
             endpoint: "https://fleet.example".to_string(),
             space: "lab".to_string(),
-            device_id: "0193a6f0-0000-7000-8000-000000000000".to_string(),
+            client_id: "0193a6f0-0000-7000-8000-000000000000".to_string(),
             client_secret: Zeroizing::new("the-client-secret".to_string()),
             access_token: Zeroizing::new("the-access-token".to_string()),
         }

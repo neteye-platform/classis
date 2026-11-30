@@ -36,7 +36,7 @@ three steps, and the credentials of each are the ones in this table:
 | Credential             | What it is                                                                                       | Where it lives                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
 | **Enrolment key**      | `cle1_<space>_<secret>`: one per Space, reusable without limit, the proof that a host may enrol. | on the Server's disk, so it can be read again; you give it to `enrol` once per host                 |
-| **Client credentials** | the host's `client_id`, its Device ID, and a `client_secret` the Server makes when it enrols.    | in the host's `state.json`; the Server keeps only the SHA-256 of the secret                         |
+| **Client credentials** | the host's `client_id`, its identity, and a `client_secret` the Server makes when it enrols.     | in the host's `state.json`; the Server keeps only the SHA-256 of the secret                         |
 | **Access token**       | an opaque bearer token, from the `client_id` and `client_secret`; one per host.                  | in the host's `state.json`; the Server keeps only its SHA-256, and a new token replaces the old one |
 
 1. A Space is a named group of hosts on one Server. Its key names it:
@@ -379,7 +379,7 @@ the service runs as, lets the service start at boot, and starts it. The host
 appears on the **Agents** tab as connected within seconds.
 
 `enrol` is refused on a host that holds a `state.json`: the message says the
-host is enrolled already and names `revoke` as what ends the enrolment. A host
+host is enrolled already and names `reset` as what ends the enrolment. A host
 without a `state.json` runs nothing: the Client, as a service or in the
 foreground, refuses to start and names `enrol`.
 
@@ -409,7 +409,7 @@ token, so neither can be read back from it; the enrolment key it does keep in a
 form it can return, so protect the Server's `data_dir` and its backups as you
 would the keys themselves.
 
-**To take a host out of the fleet**, run `revoke` on it. It is local: it never
+**To take a host out of the fleet**, run `reset` on it. It is local: it never
 contacts the Server, refuses while the service runs, asks for a confirmation
 (`--force` skips it), keeps the service from starting at boot again, and deletes
 everything in the state directory, `state.json` with it — the Agents'
@@ -419,11 +419,11 @@ again.
 
 ```console
 $ sudo classis service stop
-$ sudo classis revoke
-Revoke this host? Everything in /var/lib/classis/state is deleted: its enrolment, its Agents' identities and its logs. The Server is not told, and a host enrolled again is a new one.
+$ sudo classis reset
+Reset this host? Everything in /var/lib/classis/state is deleted: its enrolment, its Agents' identities and its logs. The Server is not told, and a host enrolled again is a new one.
 ```
 
-A host enrolled again is a new one: a new Device ID, and new `instance_uid`s for
+A host enrolled again is a new one: a new `client_id`, and new `instance_uid`s for
 its Agents. The Server keeps what it recorded for the old one. This build has no
 command to remove an enrolled host from the Server or to disable its client
 there; a host without its `state.json` is gone, and what the Server stored for
@@ -477,7 +477,7 @@ CA means giving every host the new `ca_file`.
 | The Client refuses to start and names `supervisor enrol`                                    | Client | The host has no `state.json`. Enrol it.                                                                                                                           |
 | `cannot enrol at <base-url>: registration refused with 401 Unauthorized`                    | Client | The key is not any Space's current key: it is mistyped, or its Space's key has been replaced.                                                                     |
 | `cannot enrol at <base-url>: registration refused with 429 Too Many Requests`               | Client | The host's address failed too often, and the Server is backing it off. The back-off ends by itself.                                                               |
-| `this host is enrolled already: … exists`                                                   | Client | A `state.json` is there. `revoke` ends the enrolment first.                                                                                                       |
+| `this host is enrolled already: … exists`                                                   | Client | A `state.json` is there. `reset` ends the enrolment first.                                                                                                        |
 | `cannot enrol at <base-url>: registration request failed: …`                                | Client | The Server could not be reached, or its certificate was refused: check the base URL and `ca_file`.                                                                |
 | `admission failed: the server refused this client (HTTP 401)`                               | Client | A `401` that does not say `invalid_token`: the Client does not ask for a new token for it, and keeps trying after a back-off.                                     |
 | `the Server refused the access token (invalid_token); requesting a new one`                 | Client | The token expired or was replaced. The Client asks for a new one by itself; `cannot get a new access token` follows if the Server refuses its client credentials. |

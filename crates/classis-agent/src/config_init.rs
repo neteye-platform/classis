@@ -603,7 +603,7 @@ mod tests {
         std::fs::create_dir_all(&loaded.state_dir).expect("state dir");
         std::fs::write(
             crate::enrolment::state_path(&loaded.state_dir),
-            r#"{"endpoint":"https://fleet.example","space":"lab","device_id":"d",
+            r#"{"endpoint":"https://fleet.example","space":"lab","client_id":"d",
                "client_secret":"s","access_token":"t"}"#,
         )
         .expect("state.json");

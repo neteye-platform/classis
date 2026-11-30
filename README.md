@@ -385,7 +385,7 @@ supervisor service status
 supervisor service stop
 supervisor service start                                       # after a stop
 supervisor service uninstall                                   # never deletes layout or state
-supervisor revoke                                              # leaves the fleet: deletes the state directory
+supervisor reset                                               # leaves the fleet: deletes the state directory
 ```
 
 - **A host runs nothing until it is enrolled.** `service install` registers the
@@ -393,7 +393,7 @@ supervisor revoke                                              # leaves the flee
   Server's base URL and the Space's enrolment key, writes `state.json` in the
   state directory (owner-only), hands it to the account the service runs as,
   and starts the service and lets it start at boot. A Client without
-  `state.json` refuses to start and names `enrol`. `revoke` is local, refuses
+  `state.json` refuses to start and names `enrol`. `reset` is local, refuses
   while the service runs, and never contacts the Server.
 - **One service per build:** the service is named after the product,
   `classis`, with no suffix and nothing to look up — so the verbs above take

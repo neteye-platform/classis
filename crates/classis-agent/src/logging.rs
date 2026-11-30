@@ -211,7 +211,7 @@ pub fn default_dir(state_dir: &Path) -> PathBuf {
 /// [`default_dir`] when it names none. Written as it is, a relative `dir` means what it does to
 /// the process that opens it — the service manager's working directory for the service, which no
 /// other process can know — so only an absolute one is the same place everywhere. The service and
-/// `revoke` both take the directory from here.
+/// `reset` both take the directory from here.
 #[must_use]
 pub fn configured_dir(config: &crate::config::ClientConfig) -> PathBuf {
     config

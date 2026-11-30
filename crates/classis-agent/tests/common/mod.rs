@@ -94,7 +94,7 @@ pub fn write_state_json(state_dir: &Path, base_url: &str) {
     let state = serde_json::json!({
         "endpoint": base_url,
         "space": SPACE,
-        "device_id": "0193a6f0-0000-7000-8000-000000000000",
+        "client_id": "0193a6f0-0000-7000-8000-000000000000",
         "client_secret": "a-client-secret-nobody-issued",
         "access_token": "a-token-nobody-issued",
     });

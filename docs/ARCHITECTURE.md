@@ -225,7 +225,7 @@ module has no role.
   platform. It answers each Server message in `handle` and leaves three channels
   and its description each to a submodule: `packages`, `remote_config`,
   `connection_settings`, and `description`, what the Agent reports about itself.
-  `storage`, `enrolment`, `revoke`, `connection`, `tls`, the staging in
+  `storage`, `enrolment`, `reset`, `connection`, `tls`, the staging in
   `service::layout` and the re-owning in `service::run_as` reach the state
   directory and the layout root through the adapter `nofollow`: a directory held
   open without following a link at its name, read from and written to by name,
@@ -242,7 +242,7 @@ module has no role.
   directory, and, where the service is registered for that directory, hands the
   file to the service's account, lets the service start at boot and starts it;
   it also rewrites `access_token` there when the Server has refused the token.
-  `revoke` is `supervisor revoke`: local, never contacting the Server, it
+  `reset` is `supervisor reset`: local, never contacting the Server, it
   deletes the state directory. Both reach the machine's service manager through
   the `ServiceHost` trait of `enrolment`, which a test replaces. `credentials`
   is the value the rest of the Client carries, the five fields of `state.json`;
@@ -343,7 +343,7 @@ writes `state.json` and starts the service. From then on every OpAMP exchange
 and every download carries the token, and `transport::admit` finds its client by
 the hash. Only a refusal with `error="invalid_token"` makes the Client post to
 `/v1/token` again with its client secret; it never renews ahead of time.
-`supervisor revoke` deletes the host's state directory and does not contact the
+`supervisor reset` deletes the host's state directory and does not contact the
 Server, which keeps the client's record.
 
 **A Supervisor starts its program.** Without a process account the runner starts

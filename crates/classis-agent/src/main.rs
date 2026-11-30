@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use classis_agent::cli::{
-    self, Command, ConfigArgs, EnrolArgs, InstallArgs, RevokeArgs, ServiceAction,
+    self, Command, ConfigArgs, EnrolArgs, InstallArgs, ResetArgs, ServiceAction,
 };
 use classis_agent::config::ClientConfig;
 use classis_agent::config_init;
 use classis_agent::enrolment;
-use classis_agent::revoke;
+use classis_agent::reset;
 use classis_agent::service::runtime::{self, RunSpec};
 use classis_agent::service::{
     layout, manager, run_as, windows_rights, ServiceControl, ServiceLevel,
@@ -91,8 +91,8 @@ fn main() {
         Some(Command::Enrol(args)) => {
             enrol_command(&cli.config, config_named, cli.state_dir.as_deref(), &args)
         }
-        Some(Command::Revoke(args)) => {
-            revoke_command(&cli.config, config_named, cli.state_dir.as_deref(), &args)
+        Some(Command::Reset(args)) => {
+            reset_command(&cli.config, config_named, cli.state_dir.as_deref(), &args)
         }
         // Answer for this executable so a self-update can prove it before pointing at it.
         // Deliberately does nothing else: it must work on a binary that has no configuration, no
@@ -147,7 +147,7 @@ fn agents_service(pipe: &Path, client: classis_agent::win32::Sid) -> Result<(), 
     classis_agent::service::windows::run_agents_as_service(pipe, client)
 }
 
-/// The configuration `enrol` and `revoke` act under, and with it the state directory: the state
+/// The configuration `enrol` and `reset` act under, and with it the state directory: the state
 /// directory `--state-dir` names; otherwise, where no configuration is named
 /// and a system service is registered, the one that registration carries and the configuration an
 /// install lays out for it; otherwise the configuration file's, as a foreground run reads it.
@@ -194,7 +194,7 @@ fn enrol_command(
     }
     println!(
         "enrolled in the space {} as {}",
-        enrolled.space, enrolled.device_id
+        enrolled.space, enrolled.client_id
     );
     println!("  state file: {}", enrolled.state_file.display());
     if enrolled.service_started {
@@ -208,27 +208,27 @@ fn enrol_command(
     Ok(())
 }
 
-/// `revoke [--force] [--keep-cache]`.
-fn revoke_command(
+/// `reset [--force] [--keep-cache]`.
+fn reset_command(
     config_path: &Path,
     config_named: bool,
     state_dir_named: Option<&Path>,
-    args: &RevokeArgs,
+    args: &ResetArgs,
 ) -> Result<(), String> {
     let config = host_config(config_path, config_named, state_dir_named)?;
-    let revoked = revoke::revoke(
+    let outcome = reset::reset(
         &config.state_dir,
-        &revoke::Outside::of(&config),
+        &reset::Outside::of(&config),
         args.force,
         args.keep_cache,
         &enrolment::NativeHost,
-        &mut revoke::confirm_on_terminal,
+        &mut reset::confirm_on_terminal,
     )?;
     println!(
-        "revoked: everything in {} is deleted",
+        "reset: everything in {} is deleted",
         config.state_dir.display()
     );
-    for dir in &revoked.outside {
+    for dir in &outcome.outside {
         println!(
             "  also deleted, outside it: what the Client kept in {}",
             dir.display()
@@ -241,15 +241,15 @@ fn revoke_command(
             classis_agent::logging::configured_dir(&config).display()
         );
     }
-    if !revoked.kept.is_empty() {
-        let kept: Vec<String> = revoked
+    if !outcome.kept.is_empty() {
+        let kept: Vec<String> = outcome
             .kept
             .iter()
             .map(|name| name.to_string_lossy().into_owned())
             .collect();
         println!("  kept (--keep-cache): {}", kept.join(", "));
     }
-    if revoked.service_disabled {
+    if outcome.service_disabled {
         println!("  the service will not start at boot until this host is enrolled again");
     }
     Ok(())

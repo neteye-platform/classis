@@ -673,7 +673,7 @@ mod tests {
             config.credentials = Some(crate::credentials::Credentials {
                 endpoint: "https://fleet.example".to_string(),
                 space: "lab".to_string(),
-                device_id: "device".to_string(),
+                client_id: "device".to_string(),
                 client_secret: zeroize::Zeroizing::new("secret".to_string()),
                 access_token: zeroize::Zeroizing::new("the-hosts-token".to_string()),
             });
@@ -763,7 +763,7 @@ mod tests {
             config.credentials = Some(crate::credentials::Credentials {
                 endpoint: "https://fleet.example".to_string(),
                 space: "lab".to_string(),
-                device_id: "device".to_string(),
+                client_id: "device".to_string(),
                 client_secret: zeroize::Zeroizing::new("secret".to_string()),
                 access_token: zeroize::Zeroizing::new(token.to_string()),
             });

@@ -547,7 +547,7 @@ async fn the_bearer_token_goes_to_the_servers_origin_alone_over_tls() {
         credentials: Some(classis_agent::credentials::Credentials {
             endpoint: format!("https://{server}"),
             space: "lab".to_string(),
-            device_id: "device".to_string(),
+            client_id: "device".to_string(),
             client_secret: zeroize::Zeroizing::new("secret".to_string()),
             access_token: zeroize::Zeroizing::new("the-hosts-token".to_string()),
         }),

@@ -22,7 +22,7 @@ its tag exists.
   `service install` registers the service but starts nothing, and a Client
   without `state.json` refuses to start. New `server.toml` key:
   `token_lifetime_secs` (default `0`, a token never expires). New
-  `supervisor revoke [--force] [--keep-cache]` deletes a host's state
+  `supervisor reset [--force] [--keep-cache]` deletes a host's state
   directory locally.
 - **The Client's default endpoint is `ws://127.0.0.1:4320/v1/opamp`**, plain
   HTTP to a Server on the same machine. A Server on another machine is reached
