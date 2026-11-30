@@ -506,15 +506,31 @@ pub async fn enrol(
 /// admitted with the old one, which is why a renewal is a decision of the caller's and not a
 /// precaution.
 ///
+/// `state.json` is read first: a token there other than the one refused was written by another
+/// process on this state directory, which renewed already. That token is taken instead of asking
+/// for another, which would end that process's sessions in turn and have the two replace each
+/// other's tokens for as long as both run.
+///
 /// # Errors
 /// Returns why no new token was kept: the host is not enrolled, the Server refused its client
-/// credentials or could not be reached, or the file cannot be rewritten. The old token stays in
-/// `config` and in the file until a new one has been written to both.
+/// credentials or could not be reached, or the file cannot be read or rewritten. The old token
+/// stays in `config` and in the file until a new one has been written to both.
 pub async fn renew(config: &mut ClientConfig) -> Result<(), String> {
     let credentials = config
         .credentials
         .as_ref()
         .ok_or_else(|| "this host is not enrolled".to_string())?;
+    let on_file = required(&config.state_dir)?;
+    if on_file.access_token != credentials.access_token {
+        tracing::warn!(
+            state_dir = %config.state_dir.display(),
+            "state.json holds another token than the one refused: another Client process on \
+             this state directory renewed it, and this one takes it. Two processes on one state \
+             directory also share its instance-uid; run one"
+        );
+        config.credentials = Some(on_file);
+        return Ok(());
+    }
     let token_url = route(&credentials.endpoint, TOKEN_PATH)?;
     let http = http(crate::tls::trust(config)?)?;
     let issued = oauth_token::client::request_token(
@@ -591,6 +607,70 @@ mod tests {
             "ws://127.0.0.1:4320/v1/opamp"
         );
         assert!(opamp_endpoint("ftp://fleet.example").is_err());
+    }
+
+    /// A configuration enrolled in `state_dir` at a token endpoint nothing listens on, holding
+    /// `token`, with `state.json` holding `on_file`.
+    fn enrolled_with(state_dir: &Path, token: &str, on_file: &str) -> ClientConfig {
+        std::fs::create_dir_all(state_dir).expect("state dir");
+        let written = Credentials {
+            endpoint: "http://127.0.0.1:1".to_string(),
+            access_token: Zeroizing::new(on_file.to_string()),
+            ..credentials()
+        };
+        std::fs::write(state_path(state_dir), &*encode(&written).expect("encode")).expect("write");
+        ClientConfig {
+            state_dir: state_dir.to_path_buf(),
+            credentials: Some(Credentials {
+                access_token: Zeroizing::new(token.to_string()),
+                ..written
+            }),
+            ..ClientConfig::default()
+        }
+    }
+
+    /// A token another process on the state directory renewed to is taken, and the Server is not
+    /// asked for another: its token endpoint here answers nothing, so asking would fail.
+    #[tokio::test]
+    async fn a_renewal_takes_the_token_another_process_already_renewed_to() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = enrolled_with(dir.path(), "refused", "renewed-elsewhere");
+        renew(&mut config).await.expect("taken from the file");
+        assert_eq!(
+            config
+                .credentials
+                .expect("credentials")
+                .access_token
+                .as_str(),
+            "renewed-elsewhere"
+        );
+        assert_eq!(
+            load(dir.path())
+                .expect("read")
+                .expect("enrolled")
+                .access_token
+                .as_str(),
+            "renewed-elsewhere",
+            "the file is left as it was"
+        );
+    }
+
+    /// The refused token still on file is renewed by asking the Server.
+    #[tokio::test]
+    async fn a_renewal_of_the_token_on_file_asks_the_server() {
+        opamp::tls::install_ring_provider();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = enrolled_with(dir.path(), "refused", "refused");
+        let err = renew(&mut config).await.expect_err("nothing answers");
+        assert!(err.contains("get a new token"), "{err}");
+        assert_eq!(
+            config
+                .credentials
+                .expect("credentials")
+                .access_token
+                .as_str(),
+            "refused"
+        );
     }
 
     fn credentials() -> Credentials {
