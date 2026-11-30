@@ -649,11 +649,6 @@
         if (a.ambiguous) {
           chips.push(`<span class="pill amber" title="more than one client agent arrives over this host for this machine, so no agent of it inherits labels">client: ambiguous</span>`);
         }
-        // The values of the host's certificate: matched by selectors, and no
-        // agent can report them.
-        for (const [key, value] of Object.entries(a.host_attributes || {})) {
-          chips.push(`<span class="chip" title="from the certificate of host ${esc(a.host)} — selectors match it, and no agent can claim it">🔒 ${esc(key)}=${esc(value)}</span>`);
-        }
         for (const key of a.ignored_attributes || []) {
           chips.push(`<span class="pill amber" title="the agent reports this, but fleet.* is the Server's own, so it is left out of what selectors match">⚠ ignored ${esc(key)}</span>`);
         }
@@ -738,7 +733,6 @@
         const attrs = Object.entries(a.non_identifying_attributes || {}).concat(Object.entries(a.identifying_attributes || {}))
           .concat(Object.entries(a.labels || {}))
           .concat(Object.entries(a.inherited_labels || {}))
-          .concat(Object.entries(a.host_attributes || {}))
           .map(([k, v]) => `${k}=${v}`);
         const pkgs = (a.packages || []).flatMap((p) => [p.name, p.version, p.status]);
         const hay = [a.service_name, a.service_instance_name, a.instance_uid, a.os, platformOf(a), a.service_version, a.service_build, a.remote_config_status, a.connected ? "connected" : "disconnected", a.stale ? "stale" : "", a.health_status, a.health_error, a.healthy ? "healthy" : "", a.transport]
