@@ -174,8 +174,9 @@ segment. A new token cuts the old one off, but the client secret in the same
 a new client and leaves the old one valid: its client credentials still obtain
 tokens, and the Server has no command to remove or disable them. Remediating a
 leaked `state.json` is manual incident response, outside what the product
-supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked enrolment key is replaced with `classis-cli space rotate-key <name>` on the
-Server's operator socket. That socket serves the Server's account and root
+supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked enrolment key is
+replaced with `classis-cli space rotate-key <name>` on the Server's operator
+socket. That socket serves the Server's account and root
 alone — the peer's account is read from the connection before a byte of its
 request — so either can create Spaces and obtain or rotate their keys. The
 Server refuses an unprotected socket directory, as described in

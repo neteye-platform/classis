@@ -450,8 +450,10 @@ mod the_one_liner {
 
     /// One thin path through the real Server's install routes: fetch the script, fetch the signed
     /// archive of this release, unpack it, and run the Client it holds — which reports the
-    /// `service install` endpoint the script derived and the `enrol` of the base URL and key —
-    /// while the package download beside the install routes stays token-guarded.
+    /// `service install` and the `enrol` of the base URL and key — while the package download
+    /// beside the install routes stays token-guarded.
+    ///
+    /// Verifies: G-11
     #[tokio::test(flavor = "multi_thread")]
     async fn the_pasted_one_liner_installs_from_the_server_that_served_it() {
         let (machine, build) = ("x86_64", "amd64");
@@ -518,16 +520,12 @@ mod the_one_liner {
             .collect();
         // The Client installed by its own two commands against this Server — and the only copy of
         // its bytes left on disk is the one that came over the wire.
-        let endpoint = format!("ws://{}/v1/opamp", served.addr);
         let client: Vec<&str> = log
             .iter()
             .filter_map(|l| l.strip_prefix("supervisor "))
             .collect();
         assert_eq!(client.len(), 2, "expected install and enrol commands");
-        assert_eq!(
-            client[0],
-            format!("service install --endpoint {endpoint} --run-as classis")
-        );
+        assert_eq!(client[0], "service install --run-as classis");
         assert!(
             client[1] == format!("enrol {base} {key}"),
             "incorrect enrol arguments"

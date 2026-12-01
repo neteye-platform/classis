@@ -287,14 +287,19 @@ fn both_scripts_pick_the_build_of_their_own_machine() {
     );
 }
 
-/// The Client is installed by the Client: `service install --endpoint` and `enrol`, the two commands
-/// every other install path uses, and no service registration of their own.
+/// The Client is installed by the Client: `service install` and `enrol`, the two commands every
+/// other install path uses, and no service registration of their own. No script names an endpoint:
+/// an unnamed one is the Server the host enrolled at.
 #[test]
 fn both_scripts_install_through_the_client_itself() {
     for (name, script) in [("install.sh", shell()), ("install.ps1", powershell())] {
         assert!(
-            script.contains("service install --endpoint"),
+            script.contains("service install"),
             "{name} registers nothing through the Client"
+        );
+        assert!(
+            !script.contains("--endpoint"),
+            "{name} names an endpoint the Client resolves by itself"
         );
         assert!(script.contains(" enrol "), "{name} does not enrol");
         for second_path in ["systemctl", "sc.exe", "launchctl", "reg add"] {
@@ -479,23 +484,11 @@ mod the_shell_script_run {
         }
     }
 
-    /// The value that follows `name` in a recorded command line.
-    fn flag<'a>(line: &'a str, name: &str) -> &'a str {
-        let mut next = false;
-        for word in line.split_whitespace() {
-            if next {
-                return word;
-            }
-            if word == name {
-                next = true;
-            }
-        }
-        panic!("{name} is not in {line}");
-    }
-
     /// One thin path through every layer of the script: fetch, unpack, account, registration,
     /// `PATH` link, enrolment — in that order, with the arguments the Client's own install expects,
-    /// and with the reverse-proxy prefix kept in both the download and the written endpoint.
+    /// and with the reverse-proxy prefix kept in the download.
+    ///
+    /// Verifies: G-11
     #[test]
     fn it_installs_and_enrols_in_the_order_the_packages_use() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -523,26 +516,18 @@ mod the_shell_script_run {
                 .any(|l| l.starts_with("curl ") && l.contains(secret.as_str())),
             "the key reached a URL"
         );
-        let wanted_endpoint = "wss://fleet.example.test/neteye/classis/v1/opamp";
         let client: Vec<String> = run.client().iter().map(|l| l.to_string()).collect();
         assert_eq!(
             client,
             [
-                format!("service install --endpoint {wanted_endpoint} --run-as classis"),
+                "service install --run-as classis".to_string(),
                 format!("enrol {BASE} {secret}"),
             ]
         );
         // Written by the script, read back by the real parser: a command line the Client would
         // refuse is an install that dies on the host.
-        let endpoint = flag(&client[0], "--endpoint");
-        classis_agent::cli::parse_from([
-            "supervisor",
-            "service",
-            "install",
-            "--endpoint",
-            endpoint,
-        ])
-        .expect("the script writes an endpoint the Client refuses");
+        classis_agent::cli::parse_from(["supervisor", "service", "install", "--run-as", "classis"])
+            .expect("the script's service install command line does not parse");
         classis_agent::cli::parse_from(["supervisor", "enrol", BASE, secret.as_str()])
             .expect("the script's enrol command line does not parse");
         let link = "ln -sfn /opt/classis/current/supervisor /usr/bin/classis";
@@ -748,7 +733,7 @@ mod the_windows_download_run {
 
     /// The text of `function <name>` through the brace that closes it at column 0. The script indents
     /// every inner brace, so that brace belongs to the function alone.
-    fn function_text(script: &str, name: &str) -> &str {
+    fn function_text<'a>(script: &'a str, name: &str) -> &'a str {
         let open = format!("function {name} {{\n");
         let start = script
             .find(&open)

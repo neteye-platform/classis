@@ -17,6 +17,9 @@ impl Drop for ServerUnderTest {
     }
 }
 
+/// A rotated key replaces the old one: the old key enrols nothing, the new one enrols.
+///
+/// Verifies: G-17
 #[tokio::test]
 async fn the_running_server_administers_spaces_and_enrols_over_plain_http() {
     opamp::tls::install_ring_provider();

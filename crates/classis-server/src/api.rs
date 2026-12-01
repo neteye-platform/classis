@@ -382,7 +382,7 @@ pub fn install_router(state: Arc<AppState>) -> Router {
 }
 
 /// The install script of a POSIX host, compiled into the Server: reaching it costs a host nothing
-/// but the Server's URL, and its bytes are the same for every host — no key, no Device ID, nothing
+/// but the Server's URL, and its bytes are the same for every host — no key, no `client_id`, nothing
 /// the requester states enters them.
 async fn install_sh() -> Response {
     script(include_str!("../install/install.sh"))

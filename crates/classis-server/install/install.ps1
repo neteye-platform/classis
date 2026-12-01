@@ -27,7 +27,6 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Base = ''
-$Endpoint = ''
 
 function Stop-Install {
     param([string]$Message)
@@ -72,9 +71,6 @@ function Assert-Url {
         Stop-Install "${Url}: plaintext is for 127.0.0.1 and ::1 alone - use https://"
     }
     $script:Base = $Url.TrimEnd('/')
-    # `https` becomes `wss` and `http` becomes `ws` under one anchored rule, and the OpAMP path is
-    # what `service install` writes into `supervisor.toml`.
-    $script:Endpoint = ($script:Base -replace '^http', 'ws') + '/v1/opamp'
 }
 
 # The key's own alphabet: `cle1_<space>_<secret>`, letters, digits, `-` and `_`
@@ -158,7 +154,9 @@ try {
     Get-Archive -Uri "$Base/v1/install/windows/$arch" -Destination $archive
     Expand-Client -Archive $archive -Destination $tmp
     $program = Join-Path $tmp 'supervisor.exe'
-    & $program service install --endpoint $Endpoint
+    # No endpoint is named: the Client connects to the Server `enrol` is given, as it does after
+    # an MSI install without one.
+    & $program service install
     if ($LASTEXITCODE -ne 0) { Stop-Install "service install failed with exit code $LASTEXITCODE" }
     & $program enrol $Base $Key
     if ($LASTEXITCODE -ne 0) { Stop-Install "enrol failed with exit code $LASTEXITCODE" }

@@ -27,7 +27,6 @@ umask 077
 url=''
 key=''
 base=''
-endpoint=''
 scheme=''
 arch=''
 tmp=''
@@ -117,11 +116,6 @@ check_args() {
 	while [ "${base%/}" != "$base" ]; do
 		base=${base%/}
 	done
-	if [ "$scheme" = https ]; then
-		endpoint="wss://${base#https://}/v1/opamp"
-	else
-		endpoint="ws://${base#http://}/v1/opamp"
-	fi
 }
 
 require_tools() {
@@ -197,8 +191,9 @@ main() {
 	unpack
 	create_account
 	# A first registration every time, since an existing unit was refused above — so the account is
-	# named, as the post-install names it in that same case.
-	"$tmp/supervisor" service install --endpoint "$endpoint" --run-as classis
+	# named, as the post-install names it in that same case. No endpoint is named: the Client
+	# connects to the Server `enrol` is given, as it does after a package install.
+	"$tmp/supervisor" service install --run-as classis
 	# `-n`: without it, ln would place the link *inside* the directory an existing link resolves to.
 	ln -sfn /opt/classis/current/supervisor /usr/bin/classis
 	"$tmp/supervisor" enrol "$base" "$key"
