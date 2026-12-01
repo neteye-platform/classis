@@ -148,7 +148,7 @@ data_dir = "/var/lib/classis-server/data"
 # ends only when its host is issued a new one.
 token_lifetime_secs = 0
 
-# Optional. The base URL hosts reach the Server at through its proxy; classis-cli's
+# Optional. The base URL hosts reach the Server at through its proxy; classis-server-cli's
 # enrol-command prints its install command against it. Without it, enrol-command refuses and
 # every host is enrolled by hand. https:// anywhere, http:// only to 127.0.0.1 or ::1.
 # public_url = "https://fleet.example.com"
@@ -355,7 +355,7 @@ The service is installed but not running. It starts when the host is enrolled.
 operator CLI, which asks the running Server over its admin socket:
 
 ```console
-$ sudo classis-cli space create lab
+$ sudo classis-server-cli space create lab
 cle1_lab_…
 ```
 
@@ -366,11 +366,12 @@ the socket admits. No REST route does any of this. Whoever runs
 the CLI must be able to open the socket, so root or the Server's own account
 ([The operator's socket](server.md#the-operators-socket)); the CLI ships inside
 the Server's image on Linux (`docker exec classis-server
-/usr/local/bin/classis-cli …`), and from a checkout build it with `cargo build
---release -p classis-admin`. `enrol-command` prints the one command that installs
-a host and enrols it, but only when `public_url` names the address hosts reach
-the Server at (see [step 2](#2-configure-and-start-the-server)); without it the
-command refuses. The rest of this step enrols by hand, which needs neither.
+/usr/local/bin/classis-server-cli …`), and from a checkout build it with `cargo
+build --release -p classis-admin`. `enrol-command` prints the one command that
+installs a host and enrols it, but only when `public_url` names the address
+hosts reach the Server at (see [step 2](#2-configure-and-start-the-server));
+without it the command refuses. The rest of this step enrols by hand, which
+needs neither.
 
 A key reads `cle1_<space>_<secret>`: the prefix, the Space's name, and a secret
 of 43 characters. The name is 1 to 32 letters, digits and underscores, starting

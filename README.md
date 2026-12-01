@@ -145,11 +145,11 @@ TLS and listener behind the `client` and `server` features),
 `classis-core` (what both ends share beyond the protocol), `classis-server` (the
 Server), `classis-agent` (the Client, in all its modes), `classis-tools` (the
 operator command-line tools), `classis-admin` (the operator's commands for
-Spaces, the program `classis-cli`, answered by the Server over its local admin
-socket), `oauth-token` (the client-credentials grant and bearer parsing), and
-`oauth-registration` (dynamic registration). This section is the single source
-for build/test/run commands — both humans and agents rely on it (AGENTS.md links
-here).
+Spaces, the program `classis-server-cli`, answered by the Server over its local
+admin socket), `oauth-token` (the client-credentials grant and bearer parsing),
+and `oauth-registration` (dynamic registration). This section is the single
+source for build/test/run commands — both humans and agents rely on it
+(AGENTS.md links here).
 
 - **Build:** `cargo build --workspace`
 - **Test:** `cargo test --workspace`
@@ -269,13 +269,14 @@ The **Server** ships as a container image and nowhere else:
 `ghcr.io/neteye-platform/classis-server:<version>` for `linux/amd64` and
 `linux/arm64`, built by
 [`packaging/container/Containerfile`](packaging/container/Containerfile) from
-the Server binary and the operator's `classis-cli` the release built and checked,
-on a distroless base pinned by digest, with no shell, running as UID 65532. The
-release pushes it by digest, attests the digest, verifies it, and only then tags
-it with the version; there is no `latest` tag, and the release notes name the
-digest to deploy. Its SBOMs — `server_<version>_linux_<arch>.cdx.json` and
-`classis-cli_<version>_linux_<arch>.cdx.json` — sit beside the other assets.
-Check an image with `gh attestation verify
+the Server binary and the operator's `classis-server-cli` the release built and
+checked, on a distroless base pinned by digest, with no shell, running as UID
+65532. The release pushes it by digest, attests the digest, verifies it, and
+only then tags it with the version; there is no `latest` tag, and the release
+notes name the digest to deploy. Its SBOMs —
+`server_<version>_linux_<arch>.cdx.json` and
+`classis-server-cli_<version>_linux_<arch>.cdx.json` — sit beside the other
+assets. Check an image with `gh attestation verify
 oci://ghcr.io/neteye-platform/classis-server@<digest> --repo
 neteye-platform/classis --signer-workflow
 neteye-platform/classis/.github/workflows/release.yml`; running it is in [the
@@ -475,7 +476,7 @@ docs/ARCHITECTURE.md  # the system as it currently stands
 docs/CONFORMANCE.md   # OpAMP Protocol Baseline + capability conformance matrix
 docs/SECURITY-MODEL.md # the Dev Container, secrets, pinned actions, the fleet trust model, supported versions
 docs/HARDENING.md     # candidate hardening measures for the Client-Server link (a backlog, not decisions)
-crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (operator CLIs) · classis-admin (operator's Spaces commands, the program classis-cli, over the Server's admin socket)
+crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (operator CLIs) · classis-admin (operator's Spaces commands, the program classis-server-cli, over the Server's admin socket)
 config/               # annotated example configuration files (server.toml, supervisor.toml)
 packaging/            # what release.yml packs with: Linux maintainer scripts, the WiX sources, the Server's Containerfile
 scripts/              # consistency checks and sensors (check-all.sh runs them all), run in CI

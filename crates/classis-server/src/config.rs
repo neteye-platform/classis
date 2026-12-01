@@ -72,7 +72,7 @@ pub struct ServerConfig {
     /// endpoint, and a Client downloads from no other host. Read only so that a leftover
     /// key can be named.
     pub advertised_url: Option<IgnoredAny>,
-    /// The URL hosts reach the Server at from outside its proxy — the base `classis-cli
+    /// The URL hosts reach the Server at from outside its proxy — the base `classis-server-cli
     /// enrol-command` prints its install command against, and what an operator types into
     /// `classis enrol <url> <key>`. Absent, that command refuses: no Server guesses the domain its
     /// proxy answers for.
@@ -129,7 +129,7 @@ pub struct ServerConfig {
     /// The Package Signers the Server refuses.
     #[serde(default)]
     pub packages: PackagesConfig,
-    /// The path of the Unix socket `classis-cli` administers the Spaces over. The Server creates it
+    /// The path of the Unix socket `classis-server-cli` administers the Spaces over. The Server creates it
     /// owner-only, and its directory too when that is missing.
     #[serde(default = "default_admin_socket")]
     pub admin_socket: PathBuf,
@@ -1025,7 +1025,7 @@ fn listeners_collide(a: SocketAddr, b: SocketAddr) -> bool {
 /// is what the Client itself refuses on the URL an operator types there. A path prefix is kept:
 /// a proxy may mount the Server under one, and the Client resolves its routes against the base.
 ///
-/// Nothing the printed command line cannot carry gets through: `classis-cli enrol-command` puts this
+/// Nothing the printed command line cannot carry gets through: `classis-server-cli enrol-command` puts this
 /// URL into a single-quoted argument of a `curl` line and a PowerShell line, and a quote or a
 /// control character there ends the argument early.
 fn check_public_url(url: &str) -> Result<(), String> {
@@ -1034,7 +1034,7 @@ fn check_public_url(url: &str) -> Result<(), String> {
     if let Some(c) = url.chars().find(|c| c.is_control() || *c == '\'') {
         return Err(format!(
             "public_url {url:?} holds {c:?} — the URL of the public endpoint carries no quote and \
-             no control character; the command line classis-cli prints would break on it"
+             no control character; the command line classis-server-cli prints would break on it"
         ));
     }
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
@@ -1830,7 +1830,7 @@ mod tests {
         assert!(err.to_string().contains("token_lifetime_secs"), "{err}");
     }
 
-    /// The operator's socket defaults to the path `classis-cli` looks at, and the file and the
+    /// The operator's socket defaults to the path `classis-server-cli` looks at, and the file and the
     /// environment set it like any other key.
     #[test]
     fn the_admin_socket_defaults_to_the_clis_path_and_is_configurable() {
@@ -1862,7 +1862,7 @@ mod tests {
 
     /// What `public_url` takes: an `https://` URL with a proxy's path prefix kept whole, and an
     /// `http://` URL to a loopback IP literal alone. Absent it stays absent, which is what makes
-    /// `enrol-command` refuse. What it refuses is what the command line `classis-cli` prints could
+    /// `enrol-command` refuse. What it refuses is what the command line `classis-server-cli` prints could
     /// not carry, or what the Client itself refuses on the URL an operator types there.
     /// Verifies: Q-1
     #[test]

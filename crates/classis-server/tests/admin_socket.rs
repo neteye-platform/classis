@@ -1,4 +1,4 @@
-//! `classis-cli` against the Server's own Spaces: the real command tree, over the real
+//! `classis-server-cli` against the Server's own Spaces: the real command tree, over the real
 //! socket of `classis_server::admin::bind`, answered through the `Enrolment` the running Server
 //! would hold, on the filesystem records.
 #![cfg(unix)]
@@ -14,7 +14,7 @@ use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
 const NO_ENDPOINT: &str =
-    "classis-cli: the public endpoint hosts reach the Server at is not configured yet\n";
+    "classis-server-cli: the public endpoint hosts reach the Server at is not configured yet\n";
 
 /// What `public_url` holds in a Server configured with one, path prefix and all.
 const PUBLIC_URL: &str = "https://neteye.example/neteye/classis";
@@ -77,11 +77,11 @@ fn rig_at_endpoint(public_url: Option<&str>) -> Rig {
 }
 
 impl Rig {
-    /// Runs `classis-cli --socket <socket> <args…>` off the async runtime, so the socket server
+    /// Runs `classis-server-cli --socket <socket> <args…>` off the async runtime, so the socket server
     /// can answer it.
     async fn cli(&self, args: &[&str]) -> Outcome {
         let mut argv = vec![
-            "classis-cli".to_owned(),
+            "classis-server-cli".to_owned(),
             "--socket".to_owned(),
             self.socket.to_str().expect("utf-8").to_owned(),
         ];
@@ -165,13 +165,13 @@ async fn a_refusal_of_the_spaces_reaches_the_cli_as_exit_1() {
     assert_eq!(existing.out, "");
     assert_eq!(
         existing.err,
-        "classis-cli: a space of that name exists, ignoring case\n"
+        "classis-server-cli: a space of that name exists, ignoring case\n"
     );
 
     let unknown = rig.cli(&["space", "rotate-key", "ghost"]).await;
     assert_eq!(unknown.code, 1);
     assert_eq!(unknown.out, "");
-    assert_eq!(unknown.err, "classis-cli: no such space\n");
+    assert_eq!(unknown.err, "classis-server-cli: no such space\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]

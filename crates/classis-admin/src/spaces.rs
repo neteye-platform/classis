@@ -12,7 +12,7 @@ impl fmt::Display for Refusal {
     }
 }
 
-/// What `classis-cli` can ask of the Server's Spaces.
+/// What `classis-server-cli` can ask of the Server's Spaces.
 ///
 /// This trait is the CLI's own port. The enrolment store may implement it through an adapter, but
 /// it is not the storage interface of the enrolment key and must not become it. The methods are

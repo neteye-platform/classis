@@ -13,7 +13,7 @@ its tag exists.
 
 ### Added
 
-- **`classis-cli`, the operator's commands for Spaces**, which the Server
+- **`classis-server-cli`, the operator's commands for Spaces**, which the Server
   answers over a local Unix socket: `space create`, `space list` and
   `space rotate-key`, and `enrol-command`, which prints the one command that
   installs a host and enrols it (against `public_url`; it refuses while that key
@@ -22,8 +22,8 @@ its tag exists.
   `admin_socket`, default `/run/classis/admin.sock`. **Before upgrading:** where
   the Server does not run as root, set `admin_socket` to a path its account can
   write or provision that directory, or the Server exits at startup naming the
-  socket. `classis-cli` ships inside the Server's image on Linux
-  (`/usr/local/bin/classis-cli`, run with `docker exec`); it is in no release
+  socket. `classis-server-cli` ships inside the Server's image on Linux
+  (`/usr/local/bin/classis-server-cli`, run with `docker exec`); it is in no release
   asset.
 - **`server.toml` key `public_url`** — the base URL hosts reach the Server at
   through its proxy, which `enrol-command` prints its install command against.

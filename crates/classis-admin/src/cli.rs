@@ -1,4 +1,4 @@
-//! The command tree of `classis-cli` and what each command prints. Results go
+//! The command tree of `classis-server-cli` and what each command prints. Results go
 //! to `out` and everything else to `err`.
 
 use std::ffi::OsString;
@@ -13,7 +13,7 @@ use crate::render::{self, Os};
 
 #[derive(Parser)]
 #[command(
-    name = "classis-cli",
+    name = "classis-server-cli",
     about = "Administer the Spaces of a running Classis Server",
     // Never clap's default, which reports the static crate version.
     version = classis_core::version::current()
@@ -124,14 +124,14 @@ where
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
             let _ = writeln!(
                 err,
-                "classis-cli: the Server's answer is not understood: {e}"
+                "classis-server-cli: the Server's answer is not understood: {e}"
             );
             return 1;
         }
         Err(e) => {
             let _ = writeln!(
                 err,
-                "classis-cli: cannot reach the Server at {}: {e}",
+                "classis-server-cli: cannot reach the Server at {}: {e}",
                 cli.socket.display()
             );
             return 1;
@@ -139,7 +139,7 @@ where
     };
     let shown = match (shows, response) {
         (_, Response::Refused { message }) => {
-            let _ = writeln!(err, "classis-cli: {message}");
+            let _ = writeln!(err, "classis-server-cli: {message}");
             return 1;
         }
         (Shows::Key, Response::Key { key }) => writeln!(out, "{key}"),
@@ -155,14 +155,17 @@ where
             }
         }
         _ => {
-            let _ = writeln!(err, "classis-cli: the Server gave an unexpected answer");
+            let _ = writeln!(
+                err,
+                "classis-server-cli: the Server gave an unexpected answer"
+            );
             return 1;
         }
     };
     match shown {
         Ok(()) => 0,
         Err(e) => {
-            let _ = writeln!(err, "classis-cli: cannot write the result: {e}");
+            let _ = writeln!(err, "classis-server-cli: cannot write the result: {e}");
             1
         }
     }

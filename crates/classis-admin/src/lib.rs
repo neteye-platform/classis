@@ -1,4 +1,4 @@
-//! `classis-admin` — the operator's commands for Spaces: the program `classis-cli`, and
+//! `classis-admin` — the operator's commands for Spaces: the program `classis-server-cli`, and
 //! the socket server the Server answers its requests on. Its only other Classis dependency is
 //! `classis-core`, for the version this build reports; the Server reaches it through the `Spaces`
 //! port.

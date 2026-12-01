@@ -43,9 +43,13 @@ terms below are the ones it uses without defining.
   keeps all of its state, one subdirectory per domain. _Avoid:_ config
   directory, package directory, state directory (that is the Client's).
 - **Operator's socket** — the Server's local Unix socket through which
-  `classis-cli` administers Spaces and their enrolment keys.
+  `classis-server-cli` administers Spaces and their enrolment keys.
+- **Server CLI** — `classis-server-cli`, the program an operator runs on the
+  Server's host to talk to the running Server over its operator's socket. It is
+  not `classisctl`, which works on files, offline, for packages and the
+  certificate authority. _Avoid:_ `classis-cli`, admin CLI.
 - **Public URL** — the Server's optional `public_url`: the base URL hosts reach
-  it at through its proxy, which `classis-cli enrol-command` prints its install
+  it at through its proxy, which `classis-server-cli enrol-command` prints its install
   command against and an operator types into `classis enrol`. Absent, that command
   refuses; the Server never guesses the address its proxy answers for. _Avoid:_
   advertised URL, endpoint (the Client's own `supervisor.toml` key).

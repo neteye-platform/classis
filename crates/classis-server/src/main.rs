@@ -478,7 +478,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    // The operator's socket: `classis-cli` administers the Spaces through the Server's own
+    // The operator's socket: `classis-server-cli` administers the Spaces through the Server's own
     // enrolment, so a key it replaces holds in this process at once, and prints its command against
     // the public URL this Server was configured with.
     #[cfg(unix)]

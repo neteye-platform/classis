@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// The most bytes a request or an answer may hold. A reader stops one byte past it.
 pub const MAX_MESSAGE_BYTES: u64 = 64 * 1024;
 
-/// Where `classis-cli` looks for the Server's socket unless told otherwise.
+/// Where `classis-server-cli` looks for the Server's socket unless told otherwise.
 pub const DEFAULT_SOCKET: &str = "/run/classis/admin.sock";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! `classis-cli --version` states the version this build actually is, with no Server in front of
+//! `classis-server-cli --version` states the version this build actually is, with no Server in front of
 //! it.
 
 #![cfg(unix)]
@@ -6,7 +6,7 @@
 use classis_admin::cli;
 
 fn run(args: &[&str]) -> (u8, String, String) {
-    let mut argv = vec!["classis-cli".to_owned()];
+    let mut argv = vec!["classis-server-cli".to_owned()];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = cli::run(argv, &mut out, &mut err);
@@ -18,7 +18,7 @@ fn run(args: &[&str]) -> (u8, String, String) {
 }
 
 fn printed() -> String {
-    format!("classis-cli {}\n", classis_core::version::current())
+    format!("classis-server-cli {}\n", classis_core::version::current())
 }
 
 #[test]

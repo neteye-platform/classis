@@ -63,8 +63,8 @@ foreground process — unlike the Client, it does not install itself as a servic
 - **Serves two listeners over plain HTTP**, behind a proxy that terminates TLS:
   OpAMP over both transports, the package download and the enrolment routes on
   one, the REST API, the OpenAPI document and its docs page, and a rudimentary
-  UI on the other. Beside them it answers the operator's `classis-cli` on a
-  Unix socket ([The operator's socket](#the-operators-socket)).
+  UI on the other. Beside them it answers the operator's `classis-server-cli` on
+  a Unix socket ([The operator's socket](#the-operators-socket)).
 
 ## Running it
 
@@ -159,18 +159,18 @@ $ gh attestation verify oci://ghcr.io/neteye-platform/classis-server@sha256:<dig
 ```
 
 The image holds the binaries the release built and checked for its version — the
-Server and the operator's `classis-cli`, Linux only — on
+Server and the operator's `classis-server-cli`, Linux only — on
 `gcr.io/distroless/cc-debian13:nonroot` pinned by digest: glibc, CA certificates
 and time zone data, and no shell and no package manager. Its SBOMs are the
 release assets `server_<version>_linux_<arch>.cdx.json` and
-`classis-cli_<version>_linux_<arch>.cdx.json` for the image's architecture; the
-base's own packages are not in them and are named by the
+`classis-server-cli_<version>_linux_<arch>.cdx.json` for the image's
+architecture; the base's own packages are not in them and are named by the
 `org.opencontainers.image.base.digest` annotation.
 
 | Property                     | Value                                                                                                                                             |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Entrypoint                   | `/usr/local/bin/server`; arguments after the image name are the Server's, such as `--config`                                                      |
-| Operator CLI                 | `/usr/local/bin/classis-cli`, the same release build, Linux only; run it with `docker exec`                                                       |
+| Operator CLI                 | `/usr/local/bin/classis-server-cli`, the same release build, Linux only; run it with `docker exec`                                                |
 | User                         | UID and GID `65532`, numeric; no capability is needed, both ports are above 1024                                                                  |
 | Data directory               | `/var/lib/classis`, a volume owned by `65532`                                                                                                     |
 | Operator's socket            | `/run/classis/admin.sock`, the default `admin_socket`; on a read-only root filesystem its directory must be a writable mount owned by `65532`     |
@@ -204,14 +204,14 @@ $ docker run -d --name classis-server --read-only \
 A bind mount for the data directory must be writable by UID `65532`; so must the
 one at `/run/classis`. The example assumes rootful Docker without user-namespace
 remapping. With a rootless or remapped runtime, create the socket directory with
-the mapped UID and GID instead. The image carries `classis-cli` beside the
-Server, at `/usr/local/bin/classis-cli` (Linux only). Because the socket mount
-puts the socket at the path the CLI looks for by default, run it inside the
-container, where it speaks as UID `65532`, the Server's own account and the
+the mapped UID and GID instead. The image carries `classis-server-cli` beside the
+Server, at `/usr/local/bin/classis-server-cli` (Linux only). Because the socket
+mount puts the socket at the path the CLI looks for by default, run it inside
+the container, where it speaks as UID `65532`, the Server's own account and the
 socket's owner:
 
 ```sh
-docker exec classis-server /usr/local/bin/classis-cli space create lab
+docker exec classis-server /usr/local/bin/classis-server-cli space create lab
 ```
 
 To reach the socket from the host instead, build the CLI from a checkout and name
@@ -219,7 +219,7 @@ the host path:
 
 ```sh
 cargo build --release -p classis-admin
-sudo ./target/release/classis-cli --socket /var/lib/classis-run/admin.sock space create lab
+sudo ./target/release/classis-server-cli --socket /var/lib/classis-run/admin.sock space create lab
 ```
 
 The caller must be root or the account that owns the socket.
@@ -237,10 +237,10 @@ than Debian 13's, copy both binaries under the names the Containerfile expects:
 
 ```console
 $ cargo build --release -p classis-server --bin server
-$ cargo build --release -p classis-admin --bin classis-cli
+$ cargo build --release -p classis-admin --bin classis-server-cli
 $ mkdir -p image
 $ cp target/release/server image/server-linux-amd64
-$ cp target/release/classis-cli image/classis-cli-linux-amd64
+$ cp target/release/classis-server-cli image/classis-server-cli-linux-amd64
 $ docker buildx build --platform linux/amd64 --load -t classis-server:dev \
     -f packaging/container/Containerfile image
 ```
@@ -301,10 +301,10 @@ other variable configures the Server.
 | `max_agents`              | `100000`               | The most Agent records the fleet holds at once. A report bearing a **new** `instance_uid` past this ceiling is answered `Unavailable` rather than admitted, so an admitted peer minting fresh self-asserted UIDs cannot exhaust memory and disk; Agents already known keep reporting. The defence against an anonymous flood is [admission](#authentication) by client certificate; this is the backstop behind it. `0` is refused at startup.                                                                   |
 | `stale_after_secs`        | `90`                   | How long an Agent that declares `ReportsHeartbeat` may be silent before the fleet view marks it **stale**. Ignored when `[connection_offer]` names a heartbeat interval — then the budget is three of those. Only heartbeating Agents can go stale: one that promised no periodic report is never late.                                                                                                                                                                                                          |
 | `token_lifetime_secs`     | `0`                    | How long an access token is accepted after it is issued, in seconds. `0` — the default — means it never expires. A token ends when its client is issued a new one all the same ([How a host joins the fleet](#how-a-host-joins-the-fleet)).                                                                                                                                                                                                                                                                      |
-| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; without it `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                                     |
+| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; without it `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                              |
 
 **`admin_socket`** defaults to `/run/classis/admin.sock`. It names the Unix
-socket used by `classis-cli`; a relative path resolves against the Server's
+socket used by `classis-server-cli`; a relative path resolves against the Server's
 working directory. See [The operator's socket](#the-operators-socket) for its
 permissions and startup behavior.
 
@@ -802,14 +802,14 @@ the host states which Space it joins: the key names it.
 
 ### The install one-liner
 
-`classis-cli enrol-command --space <name> --os <linux|windows>` prints a single
-command that installs the Client on a host and enrols it, so an operator pastes
-one line instead of fetching a package by hand. It prints the host's `curl`
-(Linux) or PowerShell one-liner that fetches `/v1/install.sh` or `/v1/install.ps1`
-from the Server's public endpoint and runs it with `--url <base>` and `--key
-<enrolment-key>`; the key is passed as an argument to `enrol`, never part of a
-URL, so it reaches no access log. `--with-key` prints the key alone on the line
-before the command.
+`classis-server-cli enrol-command --space <name> --os <linux|windows>` prints a
+single command that installs the Client on a host and enrols it, so an operator
+pastes one line instead of fetching a package by hand. It prints the host's
+`curl` (Linux) or PowerShell one-liner that fetches `/v1/install.sh` or
+`/v1/install.ps1` from the Server's public endpoint and runs it with
+`--url <base>` and `--key <enrolment-key>`; the key is passed as an argument to
+`enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
+the key alone on the line before the command.
 
 Two things stand behind it:
 
@@ -857,12 +857,12 @@ enrolled at once.
 - **Reading the key, enrolling a host and restarting the Server never change
   it.** Only a rotation does. The old key then enrols nothing, and the hosts
   already enrolled keep their client and their token.
-- **`classis-cli` creates a Space, lists them, and rotates a key**, over the
-  operator's socket ([The operator's socket](#the-operators-socket)). No REST
-  route does any of it. `create` and `rotate-key` print a new key, and
+- **`classis-server-cli` creates a Space, lists them, and rotates a key**, over
+  the operator's socket ([The operator's socket](#the-operators-socket)). No
+  REST route does any of it. `create` and `rotate-key` print a new key, and
   `enrol-command` prints the current key of an existing Space (alone with
-  `--with-key`), so whoever the socket admits can read it again. The
-  Server enrols a host only into a Space that exists in its records.
+  `--with-key`), so whoever the socket admits can read it again. The Server
+  enrols a host only into a Space that exists in its records.
 
 ### `/v1/enrol`
 
@@ -1824,9 +1824,9 @@ clear, and `server.toml` holds only its Argon2id hash.
 
 ## The operator's socket
 
-Beside the two listeners the Server answers the operator's `classis-cli` on a
-Unix domain socket: `admin_socket`, `/run/classis/admin.sock` by default, bound
-on every start. The Server targets Linux; a Windows build binds no socket.
+Beside the two listeners the Server answers the operator's `classis-server-cli`
+on a Unix domain socket: `admin_socket`, `/run/classis/admin.sock` by default,
+bound on every start. The Server targets Linux; a Windows build binds no socket.
 
 The Server sets the socket to `0600`, owned by its own account, and creates
 missing parent directories `0700`. An existing directory keeps its mode, and the
@@ -1837,13 +1837,13 @@ as it is.
 
 **Outside Kubernetes this is unsafe.** On a host with other local accounts, an
 account that can write the socket's directory can replace the socket and answer
-`classis-cli` in the Server's place, for instance with an install command that
-names its own address. There, keep the directory closed to every account but the
-Server's, as the default `/run/classis` created by the Server is.
+`classis-server-cli` in the Server's place, for instance with an install command
+that names its own address. There, keep the directory closed to every account
+but the Server's, as the default `/run/classis` created by the Server is.
 
 Before a byte of a request is read, the peer's account is taken from the
 connection's credentials and must be the Server's account or root — whose
-`sudo classis-cli` is how an operator who is not the Server's account reaches
+`sudo classis-server-cli` is how an operator who is not the Server's account reaches
 it; any other account is refused. The socket has no password of its own.
 
 The socket is created before its mode is set, so binding and `chmod` are not one
@@ -1864,12 +1864,12 @@ neither ends the loop nor leaves the operator without a socket while both planes
 run.
 
 ```console
-$ classis-cli space create lab
+$ classis-server-cli space create lab
 cle1_lab_…
-$ classis-cli space list
+$ classis-server-cli space list
 lab
 prod
-$ classis-cli space rotate-key lab
+$ classis-server-cli space rotate-key lab
 cle1_lab_…
 ```
 
@@ -1893,8 +1893,8 @@ answer regardless.
 None of this is on the Operator plane: no REST route creates a Space or touches
 its key, `[rest.auth]` does not reach the socket, and the socket answers no
 HTTP. The CLI ships inside the Server's image on Linux
-(`/usr/local/bin/classis-cli`, run with `docker exec`); from a checkout, build it
-with `cargo build --release -p classis-admin`.
+(`/usr/local/bin/classis-server-cli`, run with `docker exec`); from a checkout,
+build it with `cargo build --release -p classis-admin`.
 
 ## Plain HTTP behind a reverse proxy
 

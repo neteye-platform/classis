@@ -60,7 +60,7 @@ pub async fn serve(listener: Listener, spaces: Arc<dyn Spaces>) -> io::Result<()
     }
 }
 
-/// Whether a peer's account is served: the socket's owner, or root, whose `sudo classis-cli` is how
+/// Whether a peer's account is served: the socket's owner, or root, whose `sudo classis-server-cli` is how
 /// an operator who is not the Server's account reaches it.
 ///
 /// # Errors

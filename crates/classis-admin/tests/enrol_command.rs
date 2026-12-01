@@ -1,4 +1,4 @@
-//! `classis-cli enrol-command` end to end, over a Unix socket in a temporary directory, against an
+//! `classis-server-cli enrol-command` end to end, over a Unix socket in a temporary directory, against an
 //! in-memory `Spaces`.
 
 #![cfg(unix)]
@@ -105,5 +105,8 @@ async fn enrol_command_of_an_unknown_space_is_a_refusal() {
 
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.out, "");
-    assert_eq!(outcome.err, "classis-cli: the space ghost does not exist\n");
+    assert_eq!(
+        outcome.err,
+        "classis-server-cli: the space ghost does not exist\n"
+    );
 }

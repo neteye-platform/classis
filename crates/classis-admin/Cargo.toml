@@ -1,6 +1,6 @@
 [package]
 name = "classis-admin"
-description = "classis-cli, the operator's commands for Spaces, and the socket server the Server answers them on"
+description = "classis-server-cli, the operator's commands for Spaces, and the socket server the Server answers them on"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "classis-cli"
+name = "classis-server-cli"
 path = "src/main.rs"
 
 [dependencies]

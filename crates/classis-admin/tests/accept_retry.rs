@@ -32,7 +32,7 @@ const STARVED: Duration = Duration::from_millis(500);
 /// retrying spends all of it before the test fails.
 const RECOVERY: Duration = Duration::from_secs(5);
 
-/// The socket serves its owner and root — the account `sudo classis-cli` runs as — and no other.
+/// The socket serves its owner and root — the account `sudo classis-server-cli` runs as — and no other.
 #[test]
 fn the_socket_serves_its_owner_and_root() {
     // SAFETY: geteuid(2) cannot fail and touches no memory.

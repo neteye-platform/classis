@@ -1,4 +1,4 @@
-//! `classis-cli space create` end to end: the real command tree, client and socket server over a
+//! `classis-server-cli space create` end to end: the real command tree, client and socket server over a
 //! Unix socket in a temporary directory, against an in-memory `Spaces`.
 
 #![cfg(unix)]
@@ -57,7 +57,7 @@ async fn no_server_on_the_socket_is_a_non_zero_exit() {
     assert!(
         outcome
             .err
-            .starts_with("classis-cli: cannot reach the Server at"),
+            .starts_with("classis-server-cli: cannot reach the Server at"),
         "{}",
         outcome.err
     );
@@ -120,7 +120,7 @@ async fn an_answer_the_command_does_not_expect_is_a_non_zero_exit() {
     assert_eq!(outcome.out, "");
     assert_eq!(
         outcome.err,
-        "classis-cli: the Server gave an unexpected answer\n"
+        "classis-server-cli: the Server gave an unexpected answer\n"
     );
 }
 
@@ -146,7 +146,7 @@ async fn an_answer_the_cli_cannot_parse_is_a_non_zero_exit() {
     assert!(
         outcome
             .err
-            .starts_with("classis-cli: the Server's answer is not understood:"),
+            .starts_with("classis-server-cli: the Server's answer is not understood:"),
         "{}",
         outcome.err
     );

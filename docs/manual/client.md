@@ -1193,7 +1193,7 @@ with that Space's **enrolment key**, `cle1_<space>_<secret>`. The key names the
 Space, so no command takes the Space a second time. It is reusable and admits
 the host at once: no operator approves a request. Treat it as a secret. The
 Server's operator makes a Space and prints its key with
-`classis-cli space create <name>`, over the Server's admin socket
+`classis-server-cli space create <name>`, over the Server's admin socket
 ([The operator's socket](server.md#the-operators-socket)); this page takes the
 key as given.
 

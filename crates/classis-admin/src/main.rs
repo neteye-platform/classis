@@ -1,4 +1,4 @@
-//! `classis-cli` — the operator's commands for Spaces.
+//! `classis-server-cli` — the operator's commands for Spaces.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +17,6 @@ fn main() -> ExitCode {
 
 #[cfg(not(unix))]
 fn main() {
-    eprintln!("classis-cli: Unix domain sockets are required");
+    eprintln!("classis-server-cli: Unix domain sockets are required");
     std::process::exit(1);
 }

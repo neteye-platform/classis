@@ -105,7 +105,7 @@ Eight crates in one workspace:
   certificate the reverse proxy in front of the Server presents, and the package
   signing key.
 - **`classis-admin`** — the operator's commands for Spaces, the program
-  `classis-cli`, whose only other Classis crate is `classis-core` (for the
+  `classis-server-cli`, whose only other Classis crate is `classis-core` (for the
   version `--version` reports): `protocol`, the portable wire — one bounded JSON
   object each way per connection, with the socket path both ends default to;
   `spaces`, the `Spaces` port those commands ask through, which the Server
@@ -513,7 +513,7 @@ that alters one edits its line here ([`AGENTS.md`
 - The REST API is described by OpenAPI, and the bundled UI uses it alone; the UI
   colours configurations with a vendored Shiki whose hash is pinned.
 - `classisctl` is the operator's program for packages and for the server CA and
-  the certificate the reverse proxy presents; `classis-cli` is the operator's
+  the certificate the reverse proxy presents; `classis-server-cli` is the operator's
   program for Spaces, answered over the Server's always-on local admin socket,
   `admin_socket`, default `/run/classis/admin.sock`. Its `enrol-command`
   prints a host's install-and-enrol one-liner against `public_url`, refusing
@@ -525,7 +525,7 @@ that alters one edits its line here ([`AGENTS.md`
   a reviewed `v<version>` tag reaches. Every release asset carries a
   build-provenance attestation, and every program a CycloneDX SBOM.
 - The Server ships as a container image built from its attested release binary,
-  carrying `classis-cli` beside it on Linux.
+  carrying `classis-server-cli` beside it on Linux.
 - Every GitHub Action is pinned to a commit SHA, and Renovate keeps it and every
   Cargo dependency current.
 - The Dev Container mounts no host Docker socket, and its Features are locked.

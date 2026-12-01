@@ -458,7 +458,7 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
         "keep crates/classis-agent supervisor \"${ARTIFACT}_${v}_${os}_${arch}\"",
         "if [ \"$tool\" = true ]; then\n              \
          keep crates/classis-tools classisctl \"${OPERATOR_TOOL}_${v}_${os}_${arch}\"",
-        "keep crates/classis-admin classis-cli \"classis-cli_${v}_${os}_${arch}\"",
+        "keep crates/classis-admin classis-server-cli \"classis-server-cli_${v}_${os}_${arch}\"",
         "git diff --exit-code Cargo.lock",
     ] {
         assert!(write.contains(line), "{line} in {write}");
@@ -610,7 +610,7 @@ fn the_containerfile_copies_the_release_binary_onto_a_pinned_distroless_base_and
         all(&instructions, "COPY"),
         [
             "--chmod=0755 server-linux-${TARGETARCH} /usr/local/bin/server",
-            "--chmod=0755 classis-cli-linux-${TARGETARCH} /usr/local/bin/classis-cli",
+            "--chmod=0755 classis-server-cli-linux-${TARGETARCH} /usr/local/bin/classis-server-cli",
         ]
     );
     assert_eq!(
@@ -748,7 +748,7 @@ fn the_cli_ships_in_the_server_image_beside_the_server() {
     assert!(build.contains("if: matrix.os == 'linux'"), "{build}");
     assert!(
         build.contains(
-            "cargo build --release -p classis-admin --bin classis-cli --target ${{ matrix.target }} --locked"
+            "cargo build --release -p classis-admin --bin classis-server-cli --target ${{ matrix.target }} --locked"
         ),
         "{build}"
     );
@@ -756,7 +756,7 @@ fn the_cli_ships_in_the_server_image_beside_the_server() {
     let agrees = step(&workflow, "The CLI agrees with the release");
     assert!(agrees.contains("if: matrix.os == 'linux'"), "{agrees}");
     assert!(
-        agrees.contains("./target/${{ matrix.target }}/release/classis-cli --version"),
+        agrees.contains("./target/${{ matrix.target }}/release/classis-server-cli --version"),
         "{agrees}"
     );
     assert!(
@@ -768,7 +768,7 @@ fn the_cli_ships_in_the_server_image_beside_the_server() {
     let stage = step(&workflow, "Stage the Server and the CLI for the image");
     assert!(
         stage.contains(
-            "cp \"target/${{ matrix.target }}/release/classis-cli\" \"classis-cli-linux-${{ matrix.arch }}\""
+            "cp \"target/${{ matrix.target }}/release/classis-server-cli\" \"classis-server-cli-linux-${{ matrix.arch }}\""
         ),
         "{stage}"
     );
@@ -778,7 +778,7 @@ fn the_cli_ships_in_the_server_image_beside_the_server() {
         .and_then(|block| block.split("\n      - ").next())
         .expect("an upload of the Server");
     assert!(
-        upload.contains("            classis-cli-linux-${{ matrix.arch }}\n"),
+        upload.contains("            classis-server-cli-linux-${{ matrix.arch }}\n"),
         "{upload}"
     );
 
@@ -786,13 +786,13 @@ fn the_cli_ships_in_the_server_image_beside_the_server() {
     let instructions = instructions(&text);
     assert!(
         all(&instructions, "COPY")
-            .contains(&"--chmod=0755 classis-cli-linux-${TARGETARCH} /usr/local/bin/classis-cli"),
+            .contains(&"--chmod=0755 classis-server-cli-linux-${TARGETARCH} /usr/local/bin/classis-server-cli"),
         "{text}"
     );
 
     // The image's own CLI, at the release's version, with no Server in front of it.
     let check = step(job(&workflow, "image"), "The image checks out");
-    let run = "docker run --rm --entrypoint /usr/local/bin/classis-cli \"$img\" --version";
+    let run = "docker run --rm --entrypoint /usr/local/bin/classis-server-cli \"$img\" --version";
     assert!(check.contains(run), "{check}");
     assert!(
         check.contains("if [ \"$cli\" != \"$expected\" ]"),
@@ -815,7 +815,7 @@ fn the_sbom_job_describes_the_server_and_the_cli_for_both_linux_targets() {
     assert!(
         write.contains(
             "keep crates/classis-server server \"server_${v}_${os}_${arch}\"\n              \
-             keep crates/classis-admin classis-cli \"classis-cli_${v}_${os}_${arch}\""
+             keep crates/classis-admin classis-server-cli \"classis-server-cli_${v}_${os}_${arch}\""
         ),
         "{write}"
     );
@@ -1049,10 +1049,12 @@ fn the_notes_provision_the_operator_socket_and_terminate_tls_at_the_proxy() {
     // The CLI ships inside the image, so the notes run it there, on the socket mounted above: no
     // host build and no host path.
     assert!(notes.contains("ships in the image beside the Server"));
+    assert!(notes
+        .contains("docker exec classis-server /usr/local/bin/classis-server-cli space create lab"));
     assert!(
-        notes.contains("docker exec classis-server /usr/local/bin/classis-cli space create lab")
+        !notes.contains("./target/release/classis-server-cli"),
+        "{notes}"
     );
-    assert!(!notes.contains("./target/release/classis-cli"), "{notes}");
     assert!(notes.contains("user-namespace remapping"));
 }
 

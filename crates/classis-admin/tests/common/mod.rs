@@ -71,10 +71,10 @@ pub fn start(socket: &Path) -> Arc<Fake> {
     fake
 }
 
-/// Runs `classis-cli --socket <socket> <args…>` off the async runtime, so the socket server can
+/// Runs `classis-server-cli --socket <socket> <args…>` off the async runtime, so the socket server can
 /// answer it.
 pub async fn run_cli(socket: &Path, args: &[&str]) -> Outcome {
-    let mut argv = vec!["classis-cli".to_owned()];
+    let mut argv = vec!["classis-server-cli".to_owned()];
     argv.push("--socket".to_owned());
     argv.push(socket.to_str().unwrap().to_owned());
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));

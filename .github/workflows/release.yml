@@ -28,7 +28,7 @@ name: Release
 #
 # The Server ships as a multi-architecture image, `ghcr.io/neteye-platform/classis-server:<version>`,
 # built from packaging/container/Containerfile by copying the Server binary and the operator's
-# `classis-cli` that the Linux rows built and checked. `image` pushes it untagged; `publish` attests
+# `classis-server-cli` that the Linux rows built and checked. `image` pushes it untagged; `publish` attests
 # it, verifies it, and only then tags it with the version.
 
 on:
@@ -244,7 +244,7 @@ jobs:
           # writes `<bin>_bin.cdx.json` beside the Cargo.toml of every workspace member, one per
           # binary, with the default features the release builds with; the ones that ship are kept
           # and the rest (the test stubs) are removed before the next target. The Server and the
-          # operator's `classis-cli` ship on Linux alone, side by side in the image, and each SBOM
+          # operator's `classis-server-cli` ship on Linux alone, side by side in the image, and each SBOM
           # is named after the binary it describes.
           while read -r triple os arch tool; do
             cargo cyclonedx --describe binaries --target "$triple" --format json --spec-version 1.5
@@ -254,7 +254,7 @@ jobs:
             fi
             if [ "$os" = linux ]; then
               keep crates/classis-server server "server_${v}_${os}_${arch}"
-              keep crates/classis-admin classis-cli "classis-cli_${v}_${os}_${arch}"
+              keep crates/classis-admin classis-server-cli "classis-server-cli_${v}_${os}_${arch}"
             fi
             rm -f crates/*/*_bin.cdx.json
           done <<'EOF'
@@ -326,7 +326,7 @@ jobs:
       # else.
       - name: Build the CLI
         if: matrix.os == 'linux'
-        run: cargo build --release -p classis-admin --bin classis-cli --target ${{ matrix.target }} --locked
+        run: cargo build --release -p classis-admin --bin classis-server-cli --target ${{ matrix.target }} --locked
       - name: The binary agrees with the name it will be given
         if: matrix.native
         run: |
@@ -358,27 +358,27 @@ jobs:
       - name: The CLI agrees with the release
         if: matrix.os == 'linux'
         run: |
-          reported=$(./target/${{ matrix.target }}/release/classis-cli --version | awk '{print $NF}')
+          reported=$(./target/${{ matrix.target }}/release/classis-server-cli --version | awk '{print $NF}')
           expected='${{ needs.version.outputs.full }}'
           if [ "$reported" != "$expected" ]; then
             echo "::error::this target's CLI reports $reported, the release is $expected"
             exit 1
           fi
-      # Named as the Containerfile copies them, `server-linux-<arch>` and `classis-cli-linux-<arch>`.
+      # Named as the Containerfile copies them, `server-linux-<arch>` and `classis-server-cli-linux-<arch>`.
       # Not release assets: no checksum joins SHA256SUMS, and the image is how they ship. One
       # artifact per architecture, so the image job's download puts both binaries in its context.
       - name: Stage the Server and the CLI for the image
         if: matrix.os == 'linux'
         run: |
           cp "target/${{ matrix.target }}/release/server" "server-linux-${{ matrix.arch }}"
-          cp "target/${{ matrix.target }}/release/classis-cli" "classis-cli-linux-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/classis-server-cli" "classis-server-cli-linux-${{ matrix.arch }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.os == 'linux'
         with:
           name: server-linux-${{ matrix.arch }}
           path: |
             server-linux-${{ matrix.arch }}
-            classis-cli-linux-${{ matrix.arch }}
+            classis-server-cli-linux-${{ matrix.arch }}
           if-no-files-found: error
       - name: Pack
         id: pack
@@ -547,7 +547,7 @@ jobs:
           path: ${{ env.STEM }}.tar.gz.sha256
           if-no-files-found: error
 
-  # The Server's image, built from the Server binary and the operator's `classis-cli` that each
+  # The Server's image, built from the Server binary and the operator's `classis-server-cli` that each
   # Linux row built and checked, by the Containerfile, which runs nothing — so neither platform
   # needs emulation. The `amd64` image is checked here, on its own architecture; the `arm64`
   # binaries' versions were asserted on their native runner, and the image copies them unchanged.
@@ -613,9 +613,9 @@ jobs:
           fi
 
           # The operator's CLI ships beside the Server, the same version and no Server needed.
-          cli=$(docker run --rm --entrypoint /usr/local/bin/classis-cli "$img" --version | awk '{print $NF}')
+          cli=$(docker run --rm --entrypoint /usr/local/bin/classis-server-cli "$img" --version | awk '{print $NF}')
           if [ "$cli" != "$expected" ]; then
-            echo "::error::the image's classis-cli reports $cli, the release is $expected"
+            echo "::error::the image's classis-server-cli reports $cli, the release is $expected"
             exit 1
           fi
 
@@ -646,7 +646,7 @@ jobs:
             echo "::error::/var/lib/classis is not owned by 65532"
             exit 1
           fi
-          echo "the image runs the Server ${reported} and classis-cli ${cli} as 65532, with no shell"
+          echo "the image runs the Server ${reported} and classis-server-cli ${cli} as 65532, with no shell"
       - name: Push the image by digest
         id: push
         if: needs.version.outputs.publish == 'true'
@@ -950,7 +950,7 @@ jobs:
           ## The Server
 
           The Server ships as an image and nowhere else: the binary the release built and checked for
-          this version and the operator's \`classis-cli\` beside it, on
+          this version and the operator's \`classis-server-cli\` beside it, on
           \`gcr.io/distroless/cc-debian13:nonroot\`, with no shell, running as UID and GID 65532.
           Deploy it by its digest, not by its tag:
 
@@ -973,17 +973,17 @@ jobs:
           \`HEALTHCHECK\`: probe \`4320\` over TCP. \`<stem>.cdx.json\` for
           \`server_${{ needs.version.outputs.version }}_linux_<arch>\` is the SBOM of the binary in
           the image of that architecture, and
-          \`classis-cli_${{ needs.version.outputs.version }}_linux_<arch>\` that of the CLI beside it;
+          \`classis-server-cli_${{ needs.version.outputs.version }}_linux_<arch>\` that of the CLI beside it;
           the base is named by its digest in the image's
           \`org.opencontainers.image.base.digest\` annotation.
 
           The mount example assumes rootful Docker without user-namespace remapping. With a rootless
           or remapped runtime, create the socket directory with the mapped UID and GID instead.
-          \`classis-cli\` ships in the image beside the Server, and the socket mount above puts the
+          \`classis-server-cli\` ships in the image beside the Server, and the socket mount above puts the
           socket at the path it looks for by default, so run it inside the container:
 
           \`\`\`console
-          docker exec classis-server /usr/local/bin/classis-cli space create lab
+          docker exec classis-server /usr/local/bin/classis-server-cli space create lab
           \`\`\`
 
           ## Verifying a download

@@ -1,4 +1,4 @@
-//! The Server's answer to `classis-cli`: the adapter that lets the socket server of
+//! The Server's answer to `classis-server-cli`: the adapter that lets the socket server of
 //! `classis-admin` reach the Spaces, and the binding of the socket itself.
 //!
 //! The adapter holds the running Server's [`Enrolment`] and asks it for its [`Spaces`] on every
