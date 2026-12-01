@@ -77,16 +77,18 @@ pub fn admit(peer_uid: u32, owner: u32) -> Result<(), String> {
 
 async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> io::Result<()> {
     // Security: the peer's account decides before a byte of its request is read.
-    let admission = stream
+    let peer = stream
         .peer_cred()
-        .map_err(|e| format!("cannot read the peer's credentials: {e}"))
-        .and_then(|cred| admit(cred.uid(), owner));
+        .map(|cred| cred.uid())
+        .map_err(|e| format!("cannot read the peer's credentials: {e}"));
+    let admission = peer.clone().and_then(|uid| admit(uid, owner));
     let response = match admission {
         Err(reason) => {
             tracing::warn!(reason = %reason, "refused a connection to the operator's socket");
             refused("the operator's socket serves its owner and root only")
         }
         Ok(()) => {
+            let uid = peer.unwrap_or_default();
             let mut bytes = Vec::new();
             (&mut stream)
                 .take(MAX_MESSAGE_BYTES + 1)
@@ -96,7 +98,7 @@ async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> 
                 refused("the request is too large")
             } else {
                 match serde_json::from_slice::<Request>(&bytes) {
-                    Ok(request) => handle(request, spaces).await,
+                    Ok(request) => handle(request, spaces, uid).await,
                     Err(_) => refused("the request is not understood"),
                 }
             }
@@ -107,7 +109,44 @@ async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> 
     stream.shutdown().await
 }
 
-async fn handle(request: Request, spaces: Arc<dyn Spaces>) -> Response {
+/// Carries out one request and logs it, which is every request, whether it gives a key out or not:
+/// who asked (the peer's uid), for what, about which Space, and whether it was done. Never the key,
+/// and never the refusal's text.
+async fn handle(request: Request, spaces: Arc<dyn Spaces>, uid: u32) -> Response {
+    let (event, space) = describe(&request);
+    let response = carry_out(request, spaces).await;
+    let done = !matches!(response, Response::Refused { .. });
+    if done {
+        tracing::info!(
+            event,
+            uid,
+            space,
+            outcome = "done",
+            "the operator's socket answered"
+        );
+    } else {
+        tracing::warn!(
+            event,
+            uid,
+            space,
+            outcome = "refused",
+            "the operator's socket refused"
+        );
+    }
+    response
+}
+
+/// The event name of a request and the Space it names, if any.
+fn describe(request: &Request) -> (&'static str, Option<String>) {
+    match request {
+        Request::SpaceCreate { name } => ("admin.space_create", Some(name.clone())),
+        Request::SpaceList => ("admin.space_list", None),
+        Request::SpaceRotateKey { name } => ("admin.space_rotate_key", Some(name.clone())),
+        Request::EnrolCommand { space } => ("admin.enrol_command", Some(space.clone())),
+    }
+}
+
+async fn carry_out(request: Request, spaces: Arc<dyn Spaces>) -> Response {
     let outcome = tokio::task::spawn_blocking(move || match request {
         Request::SpaceCreate { name } => spaces.create(&name).map(|key| Response::Key { key }),
         Request::SpaceList => spaces.list().map(|names| Response::Names { names }),

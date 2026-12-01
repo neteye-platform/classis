@@ -999,10 +999,16 @@ likes stays out of the default `info`:
 - **`info`** — every decision taken: a host enrolled (`enrolment.registered`), a
   token issued (`token.issued`), a WebSocket session started or ended
   (`session.started`, `session.ended` with the reason `token replaced`), an
-  operator act (`operator.act`), a package outcome (`package.outcome`).
+  operator act (`operator.act`), a package outcome (`package.outcome`), and
+  every request on the operator's socket (`admin.space_create`,
+  `admin.space_list`, `admin.space_rotate_key`, `admin.enrol_command`), each
+  with the peer's `uid`, the `space` it names and `outcome=done`. The key itself
+  is never logged, though three of the four give one out.
 - **`warn`** — what an admitted host should never ask for: a report that claims
   an `instance_uid` recorded under another host (`identity.claimed`), or that
-  would make a host speak for more Agents than it may (`identity.limit`).
+  would make a host speak for more Agents than it may (`identity.limit`), or a
+  request on the operator's socket that is refused (the same `admin.*` events
+  with `outcome=refused`).
 - **`error`** — a store that failed under a request: `admission.failed`,
   `enrolment.failed`, `token.failed`.
 

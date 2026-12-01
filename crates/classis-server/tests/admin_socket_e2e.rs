@@ -110,10 +110,33 @@ async fn the_running_server_administers_spaces_and_enrols_over_plain_http() {
         .await
         .expect("enrol with the rotated key");
 
+    // `public_url` is unset here, so the command is refused: a refusal is logged as well.
+    let enrol = Request::EnrolCommand {
+        space: "lab".into(),
+    };
+    classis_admin::client::request(&socket, &enrol).expect("enrol-command is answered");
+
     drop(server);
     reader.join().expect("read Server log");
     log.extend(logged.try_iter());
     let log = log.join("\n");
+    // Every request is logged with the peer's uid and the Space it names, the refused one too.
+    let uid = format!(
+        "uid={}",
+        classis_admin::server::effective_uid().expect("uid")
+    );
+    for (event, outcome) in [
+        ("admin.space_create", "done"),
+        ("admin.space_list", "done"),
+        ("admin.space_rotate_key", "done"),
+        ("admin.enrol_command", "refused"),
+    ] {
+        assert!(
+            log.lines()
+                .any(|l| l.contains(event) && l.contains(outcome) && l.contains(&uid)),
+            "no {event} ({outcome}) event for {uid} in the Server log:\n{log}"
+        );
+    }
     assert!(
         !log.contains(&original),
         "original key reached the Server log"
