@@ -8,7 +8,7 @@
 //! [`Spaces`]: crate::spaces::Spaces
 
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, MetadataExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,21 +78,7 @@ impl Spaces for AdminSpaces {
     }
 }
 
-fn protected_directory(path: &Path, owner: u32, socket_parent: bool) -> io::Result<()> {
-    let found = std::fs::symlink_metadata(path)?;
-    let mode = found.mode();
-    let trusted_owner = found.uid() == owner || found.uid() == 0;
-    let protected = mode & 0o022 == 0 || (!socket_parent && mode & 0o1000 != 0);
-    if !found.is_dir() || !trusted_owner || !protected {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} is not a protected socket directory", path.display()),
-        ));
-    }
-    Ok(())
-}
-
-fn prepare_parent(parent: &Path, owner: u32) -> io::Result<PathBuf> {
+fn prepare_parent(parent: &Path) -> io::Result<PathBuf> {
     let mut existing = if parent.is_absolute() {
         parent.to_path_buf()
     } else {
@@ -110,18 +96,10 @@ fn prepare_parent(parent: &Path, owner: u32) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     };
-    for directory in canonical.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        protected_directory(
-            directory,
-            owner,
-            missing.is_empty() && directory == canonical,
-        )?;
-    }
     let mut directory = canonical;
     for name in missing.into_iter().rev() {
         directory.push(name);
         std::fs::DirBuilder::new().mode(0o700).create(&directory)?;
-        protected_directory(&directory, owner, true)?;
     }
     Ok(directory)
 }
@@ -129,11 +107,18 @@ fn prepare_parent(parent: &Path, owner: u32) -> io::Result<PathBuf> {
 /// Binds the operator's socket at `path`.
 ///
 /// A missing parent and its ancestors are created owner-only. Existing directories are left as
-/// they are and must be protected from replacement by other accounts. A stale socket is replaced;
-/// a live socket and anything else at the path are left untouched.
+/// they are. A stale socket is replaced; a live socket and anything else at the path are left
+/// untouched.
+///
+/// The directory is **not** checked for who else can write to it, because the Server targets a pod
+/// of its own, where the only account that could replace the socket is the Server's own, and the
+/// socket's owner-only mode and the peer check of `classis-admin` still hold. Outside Kubernetes,
+/// on a host with other local accounts, that is unsafe: an account that can write the directory
+/// can replace the socket and answer the CLI in the Server's place, so there the directory must be
+/// closed to other accounts.
 ///
 /// # Errors
-/// Returns an error when the directory is unsafe or the socket cannot be bound.
+/// Returns an error when a missing directory cannot be created or the socket cannot be bound.
 pub fn bind(path: &Path) -> io::Result<classis_admin::server::Listener> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "the socket needs a file name")
@@ -142,7 +127,7 @@ pub fn bind(path: &Path) -> io::Result<classis_admin::server::Listener> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let parent = prepare_parent(parent, classis_admin::server::effective_uid()?)?;
+    let parent = prepare_parent(parent)?;
     let socket = parent.join(name);
     match std::fs::symlink_metadata(&socket) {
         Ok(found) if found.file_type().is_socket() => {

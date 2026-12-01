@@ -169,10 +169,12 @@ module has no role.
   connection cap each.
 - **Server operator socket** — `admin` binds, on every Unix start, the socket
   `admin_socket` names, `/run/classis/admin.sock` by default, owner-only and
-  beside the two planes: it creates missing parents owner-only, refuses an
-  unprotected directory path, replaces the socket an earlier run left, and the
-  Server exits when the bind fails. A Server that does not run as root needs a
-  path its account can write, and two Servers must not share a socket.
+  beside the two planes: it creates missing parents owner-only, does not check
+  who else can write an existing directory (the Server targets a pod of its own;
+  on a host with other accounts the directory must be closed to them), replaces
+  the socket an earlier run left, and the Server exits when the bind fails. A
+  Server that does not run as root needs a path its account can write, and two
+  Servers must not share a socket.
   `classis-admin`'s socket server admits a peer by the account read from its
   connection (the Server's account, or root) before a byte of its request, and
   retries a failed accept rather than ending.

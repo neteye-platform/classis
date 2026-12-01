@@ -232,45 +232,18 @@ async fn bind_leaves_an_existing_directory_as_it_is() {
     assert_eq!(mode(dir.path()), 0o755);
 }
 
+/// An `emptyDir` is created 0777 and a PVC with `fsGroup` is group-writable: the Server runs in a
+/// pod of its own there, so a directory other accounts can write to is not refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn bind_refuses_a_directory_writable_by_other_accounts() {
+async fn bind_accepts_a_directory_writable_by_other_accounts() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).expect("chmod");
     let socket = dir.path().join("admin.sock");
 
-    let error = bind(&socket).expect_err("an untrusted account can replace the socket");
+    let _listener = bind(&socket).expect("binds");
 
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(!socket.exists());
-    assert_eq!(mode(dir.path()), 0o777);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn bind_refuses_a_private_directory_under_an_untrusted_ancestor() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).expect("chmod");
-    let parent = dir.path().join("private");
-    std::fs::create_dir(&parent).expect("mkdir");
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    let socket = parent.join("admin.sock");
-
-    let error = bind(&socket).expect_err("an untrusted account can replace the directory");
-
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(!socket.exists());
-    assert_eq!(mode(&parent), 0o700);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn bind_does_not_create_directories_beneath_an_untrusted_parent() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).expect("chmod");
-    let parent = dir.path().join("missing");
-
-    let error = bind(&parent.join("admin.sock")).expect_err("the ancestor is untrusted");
-
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(!parent.exists());
+    assert!(socket.exists());
+    assert_eq!(mode(&socket), 0o600);
 }
 
 #[tokio::test(flavor = "multi_thread")]

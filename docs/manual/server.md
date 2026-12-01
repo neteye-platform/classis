@@ -1829,11 +1829,17 @@ Unix domain socket: `admin_socket`, `/run/classis/admin.sock` by default, bound
 on every start. The Server targets Linux; a Windows build binds no socket.
 
 The Server sets the socket to `0600`, owned by its own account, and creates
-missing parent directories `0700`. An existing directory keeps its mode: the
-socket's parent must be owned by the Server's account or root and not writable
-by group or others. Its ancestors must also be owned by one of those accounts
-and not writable by group or others, except for sticky directories such as
-`/tmp`. Unsafe paths refuse startup rather than changing an existing directory.
+missing parent directories `0700`. An existing directory keeps its mode, and the
+Server does not check who else can write to it: in a pod of its own, which is
+what the Server is built for, the only account that could replace the socket is
+the Server's. A Kubernetes `emptyDir` (`0777`) or a volume with `fsGroup` works
+as it is.
+
+**Outside Kubernetes this is unsafe.** On a host with other local accounts, an
+account that can write the socket's directory can replace the socket and answer
+`classis-cli` in the Server's place, for instance with an install command that
+names its own address. There, keep the directory closed to every account but the
+Server's, as the default `/run/classis` created by the Server is.
 
 Before a byte of a request is read, the peer's account is taken from the
 connection's credentials and must be the Server's account or root — whose
@@ -1841,8 +1847,8 @@ connection's credentials and must be the Server's account or root — whose
 it; any other account is refused. The socket has no password of its own.
 
 The socket is created before its mode is set, so binding and `chmod` are not one
-atomic step. The protected directory prevents another account replacing the
-path, and the peer check refuses any connection from an unauthorized account.
+atomic step. The peer check closes that window: it refuses any connection from
+an unauthorized account, whatever the socket's mode is at that moment.
 
 A socket an earlier run left at the path is replaced; a live socket is refused.
 Anything else standing there — a file, a directory, a symlink — is not the

@@ -187,7 +187,8 @@ is replaced with `classis-cli space rotate-key <name>` on the Server's operator
 socket. That socket serves the Server's account and root
 alone — the peer's account is read from the connection before a byte of its
 request — so either can create Spaces and obtain or rotate their keys. The
-Server refuses an unprotected socket directory, as described in
+Server does not check who can write the socket's directory, which is safe in a
+pod of its own and not on a host with other accounts, as described in
 [The operator's socket](manual/server.md#the-operators-socket).
 
 ## Supported versions
