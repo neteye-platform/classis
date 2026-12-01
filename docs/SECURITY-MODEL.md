@@ -166,6 +166,14 @@ serves that archive only after verifying its signature up to the compiled-in
 Package Roots. A Client's later self-updates are checked client-side against
 those same Package Roots, as always.
 
+The script does not check the archive against a digest either, and that is
+deliberate. A digest would come from the same Server that serves the archive, so
+a host that trusts the Server's certificate to authenticate the archive gains
+nothing by also trusting it to name the archive's hash; and an operator who does
+not trust that certificate cannot be helped by a digest the Server supplies.
+The certificate chain to a CA the host already trusts is the whole of what
+authenticates the Server on a first install.
+
 **What this means for operators:** treat one fleet (one Server, one shared
 set of Spaces) as a single trust domain, and do not place mutually distrusting
 hosts in one fleet; isolate them by separate Server instance or network
