@@ -54,13 +54,14 @@ terms below are the ones it uses without defining.
   and run, installing the Client and enrolling it in one step — the same
   install a native package does, not a second one. _Avoid:_ bootstrap script,
   installer (that is the `.deb`, `.rpm` or `.msi`).
-- **Space** — a named grouping of Hosts on one Server, into which an enrolment
-  key admits new Hosts. A Space is not a separate Fleet or a tenant-isolation
-  boundary. _Avoid:_ tenant, fleet (for a Space).
-- **Enrolment key** — the one reusable initial registration key current to a
-  Space. Replacing it invalidates the old key for new registrations while
-  enrolled Hosts keep their client credentials and tokens. _Avoid:_ bootstrap
-  certificate, access token (for the enrolment key).
+- **Space** — a named grouping of Hosts on one Server, into which its Space
+  enrolment key admits new Hosts. A Space is not a separate Fleet or a
+  tenant-isolation boundary. _Avoid:_ tenant, fleet (for a Space).
+- **Space enrolment key** — the reusable initial registration key of one Space:
+  each Space has its own, and exactly one is current at a time. Replacing it
+  invalidates the old key for new registrations while enrolled Hosts keep their
+  client credentials and tokens. _Avoid:_ enrolment key (alone), bootstrap
+  certificate, access token (for the Space enrolment key).
 - **Enrolment** — the exchange in which a host uses its Space's enrolment key
   to register as an OAuth client and obtain client credentials and an access
   token, without individual operator approval. _Avoid:_ enrollment, onboarding.
@@ -68,10 +69,11 @@ terms below are the ones it uses without defining.
   Host rather than one Agent. _Avoid:_ instance UID (for a Host's identity).
 - **Client credentials** — the Host's `client_id` and `client_secret` pair, used
   to obtain or replace an access token without changing the Host's identity.
-  _Avoid:_ enrolment key, access token (for the pair).
+  _Avoid:_ Space enrolment key, access token (for the pair).
 - **Access token** — the opaque bearer credential with which a Host's Agents
-  authenticate to the Server's Agent plane. It is distinct from the enrolment
-  key and client secret. _Avoid:_ enrolment key, client secret (for the token).
+  authenticate to the Server's Agent plane. It is distinct from the Space
+  enrolment key and client secret. _Avoid:_ Space enrolment key, client secret
+  (for the token).
 - **State file** (`state.json`) — the file in the Client's state directory that
   `enrol` creates and token replacement updates: the Server's base URL, the
   Space, the `client_id`, the client secret and the access token. A Host without

@@ -109,8 +109,8 @@ Eight crates in one workspace:
   version `--version` reports): `protocol`, the portable wire — one bounded JSON
   object each way per connection, with the socket path both ends default to;
   `spaces`, the `Spaces` port those commands ask through, which the Server
-  implements through an adapter and which must not become the enrolment key's
-  storage interface; `cli`, `client` and `render`, the CLI adapter — the
+  implements through an adapter and which must not become the Space enrolment
+  key's storage interface; `cli`, `client` and `render`, the CLI adapter — the
   arguments, the one request, the answer printed, and the install command
   `enrol-command` prints against the Server's public URL; `server`, the socket
   server that answers one request per connection through the port, its blocking

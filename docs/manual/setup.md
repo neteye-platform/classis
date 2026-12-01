@@ -33,11 +33,11 @@ bearer token, sent as an `Authorization` header on every OpAMP exchange and
 every package download. A host presents no certificate. It gets the token in
 three steps, and the credentials of each are the ones in this table:
 
-| Credential             | What it is                                                                                       | Where it lives                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| **Enrolment key**      | `cle1_<space>_<secret>`: one per Space, reusable without limit, the proof that a host may enrol. | on the Server's disk, so it can be read again; you give it to `enrol` once per host                 |
-| **Client credentials** | the host's `client_id`, its identity, and a `client_secret` the Server makes when it enrols.     | in the host's `state.json`; the Server keeps only the SHA-256 of the secret                         |
-| **Access token**       | an opaque bearer token, from the `client_id` and `client_secret`; one per host.                  | in the host's `state.json`; the Server keeps only its SHA-256, and a new token replaces the old one |
+| Credential              | What it is                                                                                       | Where it lives                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| **Space enrolment key** | `cle1_<space>_<secret>`: one per Space, reusable without limit, the proof that a host may enrol. | on the Server's disk, so it can be read again; you give it to `enrol` once per host                 |
+| **Client credentials**  | the host's `client_id`, its identity, and a `client_secret` the Server makes when it enrols.     | in the host's `state.json`; the Server keeps only the SHA-256 of the secret                         |
+| **Access token**        | an opaque bearer token, from the `client_id` and `client_secret`; one per host.                  | in the host's `state.json`; the Server keeps only its SHA-256, and a new token replaces the old one |
 
 1. A Space is a named group of hosts on one Server. Its key names it:
    `cle1_lab_…` enrols into the Space `lab`. A valid key enrols a host at once,
@@ -429,9 +429,9 @@ token_lifetime_secs = 86400    # a day; 0, the default, is for ever
 **A token is good until it is replaced.** The host is the boundary: whoever
 holds its `state.json` can act as the host, and the file holds the client secret
 as well as the token. The Server keeps only the SHA-256 of the secret and of the
-token, so neither can be read back from it; the enrolment key it does keep in a
-form it can return, so protect the Server's `data_dir` and its backups as you
-would the keys themselves.
+token, so neither can be read back from it; the Space enrolment key it does keep
+in a form it can return, so protect the Server's `data_dir` and its backups as
+you would the keys themselves.
 
 **To take a host out of the fleet**, run `reset` on it. It is local: it never
 contacts the Server, refuses while the service runs, asks for a confirmation

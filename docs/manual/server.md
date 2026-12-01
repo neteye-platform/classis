@@ -56,9 +56,9 @@ foreground process — unlike the Client, it does not install itself as a servic
   different endpoint, which each Agent verifies by connecting before it
   switches.
 - **Enrols a host with its Space's key and admits it by a bearer token**: a host
-  that presents a valid enrolment key registers itself as a client and receives
-  credentials, with no operator approval; every request an Agent then sends
-  carries an access token
+  that presents a valid Space enrolment key registers itself as a client and
+  receives credentials, with no operator approval; every request an Agent then
+  sends carries an access token
   ([How a host joins the fleet](#how-a-host-joins-the-fleet)).
 - **Serves two listeners over plain HTTP**, behind a proxy that terminates TLS:
   OpAMP over both transports, the package download and the enrolment routes on
@@ -113,7 +113,7 @@ is one deliberate line, `listen = "0.0.0.0:4320"`.
 
 The Agent plane asks no peer for a client certificate. `/v1/enrol`, `/v1/token`
 and the install routes stand outside bearer admission — a host that has not
-enrolled has nothing to present — and authenticate by what they carry (an
+enrolled has nothing to present — and authenticate by what they carry (a Space
 enrolment key, a client secret) or by nothing at all; `/v1/opamp` and the
 download route admit a request by its access token, and answer one without a
 valid token `401` ([How a host joins the
@@ -787,8 +787,8 @@ token**.
 Each step is one request on the Agent plane, through the reverse proxy in front
 of it:
 
-1. **Enrol** — `POST /v1/enrol`, with the enrolment key as a bearer token. The
-   host registers itself as an OAuth 2.0 client (RFC 7591) and receives a
+1. **Enrol** — `POST /v1/enrol`, with the Space enrolment key as a bearer token.
+   The host registers itself as an OAuth 2.0 client (RFC 7591) and receives a
    `client_id` and a `client_secret`.
 2. **Get a token** — `POST /v1/token`, with those client credentials (RFC 6749
    §4.4). The host receives its access token.
@@ -834,7 +834,7 @@ not a second delivery. The Client's later self-updates are verified by their
 signature against the compiled-in Package Roots, as always
 ([Updating the Client itself](client.md#updating-the-client-itself)).
 
-### The enrolment key
+### The Space enrolment key
 
 A Space's name is 1 to 32 letters, digits and underscores, starting and ending
 with a letter or a digit. It keeps the case it was created with, and two Spaces
@@ -979,10 +979,10 @@ Each event names itself in its `event` field — `admission.refused`,
 apply, the peer address, the `client_id` of the client, the Space and the Agent's
 `instance_uid`. `admission.refused` says in `check` which check refused:
 `absent`, `scheme`, `malformed`, `invalid_request`, `unknown` or `expired`. No
-event holds a secret in any form: an enrolment key, a client secret, an access
-token or an `Authorization` value is never logged, not even as a hash. A text a
-peer chose, such as a user name, a path or the error an Agent reports, is cut at
-256 bytes.
+event holds a secret in any form: a Space enrolment key, a client secret, an
+access token or an `Authorization` value is never logged, not even as a hash. A
+text a peer chose, such as a user name, a path or the error an Agent reports, is
+cut at 256 bytes.
 
 The level says whether a peer can repeat it at will. Nothing aggregates the
 events and the log has no rate limit, so what a peer can cause as often as it
@@ -1899,7 +1899,7 @@ forwards the request, and what protects the hop between them is the network they
 share — a NetworkPolicy that lets only the proxy reach the Server's ports.
 
 - **The operator's password crosses that hop in the clear.** So does every
-  enrolment key, client secret and access token, and every package.
+  Space enrolment key, client secret and access token, and every package.
 - **The peer is the address in `X-Forwarded-For`.** The right-most entry,
   when it is an address (`203.0.113.7`, `203.0.113.7:51000` or `[2001:db8::1]`),
   is the peer the admission throttle counts; without the header, the
