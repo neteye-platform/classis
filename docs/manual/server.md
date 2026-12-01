@@ -170,7 +170,7 @@ architecture; the base's own packages are not in them and are named by the
 | Property                     | Value                                                                                                                                             |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Entrypoint                   | `/usr/local/bin/server`; arguments after the image name are the Server's, such as `--config`                                                      |
-| Operator CLI                 | `/usr/local/bin/classis-server-cli`, the same release build, Linux only; run it with `docker exec`                                                |
+| Server CLI                   | `/usr/local/bin/classis-server-cli`, the same release build, Linux only; run it with `docker exec`                                                |
 | User                         | UID and GID `65532`, numeric; no capability is needed, both ports are above 1024                                                                  |
 | Data directory               | `/var/lib/classis`, a volume owned by `65532`                                                                                                     |
 | Operator's socket            | `/run/classis/admin.sock`, the default `admin_socket`; on a read-only root filesystem its directory must be a writable mount owned by `65532`     |

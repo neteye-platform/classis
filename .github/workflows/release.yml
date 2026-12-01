@@ -322,7 +322,7 @@ jobs:
       - name: Build the Server
         if: matrix.os == 'linux'
         run: cargo build --release -p classis-server --bin server --target ${{ matrix.target }} --locked
-      # A target build: the operator's CLI, which ships in the image beside the Server and nowhere
+      # A target build: the Server CLI, which ships in the image beside the Server and nowhere
       # else.
       - name: Build the CLI
         if: matrix.os == 'linux'
@@ -612,7 +612,7 @@ jobs:
             exit 1
           fi
 
-          # The operator's CLI ships beside the Server, the same version and no Server needed.
+          # The Server CLI ships beside the Server, the same version and no Server needed.
           cli=$(docker run --rm --entrypoint /usr/local/bin/classis-server-cli "$img" --version | awk '{print $NF}')
           if [ "$cli" != "$expected" ]; then
             echo "::error::the image's classis-server-cli reports $cli, the release is $expected"

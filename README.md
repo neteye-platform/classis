@@ -476,7 +476,7 @@ docs/ARCHITECTURE.md  # the system as it currently stands
 docs/CONFORMANCE.md   # OpAMP Protocol Baseline + capability conformance matrix
 docs/SECURITY-MODEL.md # the Dev Container, secrets, pinned actions, the fleet trust model, supported versions
 docs/HARDENING.md     # candidate hardening measures for the Client-Server link (a backlog, not decisions)
-crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (operator CLIs) · classis-admin (operator's Spaces commands, the program classis-server-cli, over the Server's admin socket)
+crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (the operator tool) · classis-admin (operator's Spaces commands, the program classis-server-cli, over the Server's admin socket)
 config/               # annotated example configuration files (server.toml, supervisor.toml)
 packaging/            # what release.yml packs with: Linux maintainer scripts, the WiX sources, the Server's Containerfile
 scripts/              # consistency checks and sensors (check-all.sh runs them all), run in CI

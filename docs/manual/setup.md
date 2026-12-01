@@ -352,7 +352,7 @@ The service is installed but not running. It starts when the host is enrolled.
 ## 5. Enrol the Client
 
 **You need the enrolment key of a Space.** Make one on the Server host with the
-operator CLI, which asks the running Server over its admin socket:
+Server CLI, which asks the running Server over its admin socket:
 
 ```console
 $ sudo classis-server-cli space create lab
