@@ -14,10 +14,10 @@ the command names the versions itself and does not ask the operating system for
 its defaults. `SecurityProtocol = SystemDefault` was tried and rejected: on the
 test VM, Windows Server 2019, the host then offered TLS 1.0 alone and the proxy
 refused it. Naming `Tls12` works there. Where the host offers TLS 1.3 (Windows
-11, Windows Server 2022 and 2025) the command names `Tls12, Tls13` and the
-handshake settles on TLS 1.3, which needs a check that the host offers it: the
-`Tls13` name exists from .NET Framework 4.8, and a Windows Server 2019 with
-.NET 4.8 has the name but no TLS 1.3 in its Schannel.
+11, Windows Server 2022 and 2025) the command names `Tls13`. The choice is made
+by the Windows build number, 20348 and above, not by the `Tls13` name, which
+exists from .NET Framework 4.8 even on a Windows Server 2019 whose Schannel has
+no TLS 1.3.
 
 ## 1. Security principle (SPECIFICATION.md, "Security before convenience")
 
@@ -60,8 +60,7 @@ New:
   on its connections is the Client's, and it is what keeps an installed host from
   downgrading.
 - The install script and the one-line command no longer assert TLS 1.3. They
-  name TLS 1.2 as the floor and add TLS 1.3 only where the host's Windows build
-  offers it.
+  name TLS 1.2 below build 20348 and TLS 1.3 from it.
 - Docs naming "TLS 1.3 only" (README, setup, server manual, ARCHITECTURE) get an
   exception sentence naming Windows Server 2019 alone, in the same change.
 
@@ -94,15 +93,27 @@ Not tested: the full install and enrolment, a certificate chain from a CA the
 host already trusts (the test accepted the proxy's certificate for the session),
 and Windows 10 and Windows Server 2022 or 2025.
 
-## Open
+- With `SecurityProtocol = SystemDefault`, the same VM offered TLS 1.0 alone
+  (the proxy logged "client offered only unsupported versions") and every
+  handshake failed. The VM has none of the settings that change this
+  (`SystemDefaultTlsVersions`, `SchUseStrongCrypto` and the Schannel `Protocols`
+  key are all absent), so it is a stock Windows Server 2019.
+- `[Environment]::OSVersion.Version.Build` and the CIM `BuildNumber` both report
+  17763.
+- The command the code now prints, which sets `Tls12` when the build is below
+  20348 and `Tls13` otherwise, ran on the VM: it took the `Tls12` branch,
+  fetched `install.ps1` and stopped at `classis install: run this from an
+  elevated PowerShell`.
 
-- How the command knows the host offers TLS 1.3. Proposed: the Windows build
-  number, 20348 (Windows Server 2022) or higher, together with the `Tls13` name
-  in the enum. The alternative, `Tls12` on every Windows version, makes the
-  exception cover the install on all of them, not Windows Server 2019 alone.
+## Decided
+
+- The pasted command and the script choose by build number: below 20348 (Windows
+  Server 2019 and any Windows 10) `Tls12`, from 20348 (Windows Server 2022 and
+  2025, Windows 11) `Tls13` alone. The exception therefore covers Windows Server
+  2019 only, in the sense of the builds that have no TLS 1.3.
 
 ## Still to verify
 
-- The build-number check on Windows Server 2019: it must choose `Tls12`.
-- That the same command negotiates TLS 1.3 on Windows Server 2022 or 2025 and
-  Windows 11.
+- That the command negotiates TLS 1.3 on Windows Server 2022 or 2025 and
+  Windows 11. The build gate was only exercised on Windows Server 2019.
+- The full install and enrolment on Windows Server 2019 over TLS 1.2.
