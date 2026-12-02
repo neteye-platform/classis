@@ -215,24 +215,19 @@ fn the_msi_names_no_root_so_no_directory_property_reaches_a_command_line() {
     assert_eq!(args.data_root, None);
 }
 
-/// The endpoint prefill: the development Server over TLS on the loopback literal, held
-/// to the loader's own endpoint rule so the dialog can never offer a value that `service install
-/// --endpoint` would then reject. And it must stay confined to the UI sequence: leaking it into a
-/// silent install would write the development default on every unattended host, the state
-/// the installer must never manufacture.
+/// Nothing prefills the endpoint, in the dialog or in a silent install: an empty one names none in
+/// the file, and the Client connects to the Server the host enrols at. A prefilled guess would be
+/// written on every host and outrank the enrolment there.
 #[test]
-fn endpoint_prefill_is_the_development_server_and_interactive_only() {
-    let element = set_property("ENDPOINT");
-    let element = element.as_str();
-    let value = attribute(element, "Value").expect("the prefill has no Value");
-    assert_eq!(value, "wss://127.0.0.1:4320/v1/opamp");
-    classis_agent::config::ClientConfig {
-        endpoint: value,
-        ..Default::default()
-    }
-    .transport()
-    .expect("the loader rejects the prefilled endpoint");
-    assert_eq!(attribute(element, "Sequence").as_deref(), Some("ui"));
+fn no_endpoint_is_prefilled() {
+    let prefills = package_source()
+        .split("<SetProperty")
+        .skip(1)
+        .filter(|block| {
+            attribute(&block[..block.find('>').unwrap_or(0)], "Id").as_deref() == Some("ENDPOINT")
+        })
+        .count();
+    assert_eq!(prefills, 0, "the package prefills ENDPOINT");
 }
 
 /// The consent stands unless the install was told otherwise, and the MSI's answer travels
@@ -370,12 +365,11 @@ fn the_msi_stops_and_unregisters_only_on_a_real_removal() {
     }
 }
 
-/// The endpoint dialog asks for no client identity and names where it goes instead: the client
-/// certificate and its key, as `cert_file` and `key_file`, in the configuration under
-/// `%ProgramData%` — not in the installation folder, which holds only the payload. It mentions no
-/// credential, since the Client reads none.
+/// The endpoint dialog names where the configuration lives: under `%ProgramData%` — not in the
+/// installation folder, which holds only the payload. It mentions no credential, since the Client
+/// reads none.
 #[test]
-fn the_endpoint_dialog_names_the_identity_and_no_credential() {
+fn the_endpoint_dialog_names_the_configuration_and_no_credential() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/windows/EndpointDlg.wxs");
     let source = std::fs::read_to_string(&path)
@@ -386,17 +380,10 @@ fn the_endpoint_dialog_names_the_identity_and_no_credential() {
         .filter_map(|block| attribute(&block[..block.find('>')?], "Text"))
         .collect();
     let shown = texts.join("\n");
-    for named in [
-        "client certificate",
-        "cert_file",
-        "key_file",
-        "%ProgramData%",
-    ] {
-        assert!(
-            shown.contains(named),
-            "the dialog does not name {named}: {shown}"
-        );
-    }
+    assert!(
+        shown.contains("%ProgramData%"),
+        "the dialog does not name %ProgramData%: {shown}"
+    );
     assert!(
         !shown.contains("installation folder"),
         "the configuration is not in the installation folder: {shown}"

@@ -1,5 +1,5 @@
 //! A test Package Root and Package Signers, for the tests of every crate. Compiled
-//! only with the `test-support` feature; nothing here is trusted unless a test passes it in.
+//! only with the `test-support` feature, and for this crate's own tests; nothing here is trusted unless a test passes it in.
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
