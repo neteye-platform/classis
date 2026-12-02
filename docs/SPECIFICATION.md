@@ -121,9 +121,15 @@ closes the loop and widens only as the protocol and its agents actually allow.
   software onto every host it reaches, so a flaw in it is a flaw on all of them
   at once. Where security and convenience conflict, security wins, and the
   operator meets a refusal that says what to fix, not a warning. Every
-  connection that leaves the host is TLS 1.3; plaintext is accepted on the
-  loopback alone, and the Client verifies the certificate of the reverse proxy
-  in front of the Server. Each Space has one current reusable enrolment key,
+  connection that leaves the host is TLS 1.3, with one exception: the first
+  installation of the Client on Windows Server 2019, whose operating system
+  offers no TLS 1.3, downloads the install script and the Client's archive over
+  TLS 1.2. Where the operating system offers TLS 1.3, the installation uses it.
+  The Server is verified against the trust the host already holds in either
+  case, and once installed the Client speaks TLS 1.3 alone. Plaintext is
+  accepted on the loopback alone, and the Client verifies the certificate of the
+  reverse proxy in front of the Server. Each Space has one current reusable
+  enrolment key,
   shared by the hosts enrolling into it, valid for a new registration only
   while it is that Space's current key; replacing it invalidates the old key
   for future registrations and leaves enrolled Hosts' client credentials and
@@ -435,8 +441,10 @@ Use these exact words in code, comments, and documentation.
 ## Quality Goals
 
 1. **Q-1** — **Secure by default.** The Server speaks plain HTTP and is reached
-   only through a reverse proxy that terminates TLS 1.3; a Server configuration
-   that carries TLS settings is refused at startup, naming the setting. The
+   only through a reverse proxy that terminates TLS 1.3, and TLS 1.2 as well
+   for the first installation of the Client on Windows Server 2019; a Server
+   configuration that carries TLS settings is refused at startup, naming the
+   setting. The
    Server admits an Agent only under the access token currently issued to its
    Host, unexpired where a lifetime was configured; a lifetime is optional
    and defaults to none. Whatever its configuration, a Client sends no
