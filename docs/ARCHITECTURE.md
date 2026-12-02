@@ -282,9 +282,10 @@ module has no role.
   `service::runtime` reads it before a run starts and refuses a host that has
   none.
 - **Client connection** — `tls` decides which CA is in force — the one trust
-  anchor `[tls] ca_file` replaces the built-in roots with — and `transport`
-  describes the upstream `Connection` from `supervisor.toml` and `state.json`,
-  with the token as its `Authorization` header, and runs the Engine over it; a
+  anchor `[tls] ca_file` replaces the system's trust store with — and
+  `transport` describes the upstream `Connection` from `supervisor.toml` and
+  `state.json`, with the token as its `Authorization` header, and runs the
+  Engine over it; a
   refusal that carries `error="invalid_token"` ends the run and `enrolment`
   asks for a new token. The settings verification in `connection` and the
   Supervisor Endpoint use the same `opamp` building blocks.

@@ -53,8 +53,8 @@ three steps, and the credentials of each are the ones in this table:
 The **server CA** is independent of all of this: it signs the certificate the
 proxy presents for the Server, which a host checks. If the Server's address has
 a certificate from a public CA, use that one instead and skip the server CA. The
-Client then trusts the built-in roots, and its `ca_file` stays unset. Keep the
-server CA's key off the Server host: whoever holds it can stand up a Server
+Client then trusts the system's trust store, and its `ca_file` stays unset. Keep
+the server CA's key off the Server host: whoever holds it can stand up a Server
 every host trusts.
 
 ## 1. Make the certificates
@@ -337,9 +337,9 @@ ca_file = "/etc/opamp/server-ca.pem"     # trust the server CA, and only it
 
 A few things worth knowing about these keys:
 
-- **`ca_file` replaces the built-in trust.** With it set, the Client trusts the
-  server CA and no other CA. Leave it out only when the proxy's certificate
-  comes from a public CA.
+- **`ca_file` replaces the system's trust.** With it set, the Client trusts the
+  server CA and no other CA. Leave it out when the proxy's certificate comes
+  from a CA the host's operating system already trusts.
 - **`name` is what the fleet view shows.** A host is told apart by its Device
   ID, which `enrol` prints and the Server assigns.
 - **The file holds no credential.** What a host presents to the Server is in

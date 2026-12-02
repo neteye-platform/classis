@@ -194,7 +194,7 @@ fn announce(config: &ClientConfig, config_path: &std::path::Path) {
 /// What the transports will trust — as the string the line above reports.
 fn tls_posture(config: &ClientConfig) -> String {
     config.ca_file().map_or_else(
-        || "the built-in roots".to_string(),
+        || "the system's trust store".to_string(),
         |ca| ca.display().to_string(),
     )
 }
@@ -850,7 +850,7 @@ mod tests {
             state_dir: dir.path().to_path_buf(),
             ..ClientConfig::default()
         };
-        assert_eq!(tls_posture(&config), "the built-in roots");
+        assert_eq!(tls_posture(&config), "the system's trust store");
     }
 
     /// And a configured CA is the trust the line names.

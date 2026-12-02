@@ -2051,11 +2051,11 @@ dependencies = [
  "reqwest",
  "ring",
  "rustls",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "uuid",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]

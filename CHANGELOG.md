@@ -45,6 +45,13 @@ its tag exists.
 
 ### Changed
 
+- **The Client's `wss://` connection trusts the operating system's trust store,
+  as its `https://` requests already did**, instead of the web roots compiled
+  into it. A proxy whose certificate comes from a CA the host already trusts, a
+  private one included, now works for `enrol` and for the connection that
+  follows it with no `[tls] ca_file`; a host that relied on the compiled-in
+  roots needs its operating system to trust that CA. `ca_file` still replaces
+  the store.
 - **A host is admitted by a bearer access token, not a client certificate**.
   A host enrols with the enrolment key of its Space
   (`supervisor enrol <base-url> <key>`), which writes `state.json` in its state

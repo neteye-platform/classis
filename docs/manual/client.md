@@ -1673,14 +1673,15 @@ is where the protocol puts it. Leave it out and nothing is reported.
 
 ```toml
 [tls]
-ca_file = "ca.pem"             # trust: replaces the built-in roots
+ca_file = "ca.pem"             # trust: replaces the system's trust store
 ```
 
 `ca_file` is the trust override for `wss://`/`https://` endpoints — the reverse
 proxy in front of the Server — whose certificate comes from a private CA, and it
 replaces the default trust. Without
-it the Client trusts the built-in web PKI roots on `wss://` and the system's
-trust store on `https://`. Trust is this file's, never a Server's instruction.
+it the Client trusts the operating system's trust store, on `wss://` and on
+`https://` alike: a CA the host already holds, public or private, needs no file.
+Trust is this file's, never a Server's instruction.
 `enrol`, the OpAMP connection, every download and the Client's own telemetry
 all use it.
 
