@@ -89,4 +89,3 @@ and Windows 10 and Windows Server 2022 or 2025.
   leaves support).
 - Whether `install.ps1` restores the session's previous `SecurityProtocol` when
   it finishes. The one-liner changes it before the script exists.
-
