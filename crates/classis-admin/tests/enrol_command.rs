@@ -21,7 +21,7 @@ fn linux() -> String {
 
 fn windows() -> String {
     format!(
-        "[Net.ServicePointManager]::SecurityProtocol = 12288; & ([scriptblock]::Create((Invoke-RestMethod -Uri '{ENDPOINT}/v1/install.ps1' -MaximumRedirection 0))) -Url '{ENDPOINT}' -Key '{}'",
+        "[Net.ServicePointManager]::SecurityProtocol = if ([Environment]::OSVersion.Version.Build -lt 20348) {{ [Net.SecurityProtocolType]::Tls12 }} else {{ [Net.SecurityProtocolType]::Tls13 }}; & ([scriptblock]::Create((Invoke-RestMethod -Uri '{ENDPOINT}/v1/install.ps1' -MaximumRedirection 0))) -Url '{ENDPOINT}' -Key '{}'",
         key()
     )
 }
