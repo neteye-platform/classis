@@ -9,12 +9,15 @@ starting in Windows 11 and Windows Server 2022). A PowerShell script on that
 host cannot make a TLS 1.3 connection, so its first install cannot be TLS 1.3.
 The Client itself uses rustls and is not affected.
 
-How the install chooses: it does not pin a version. The pasted command and the
-script ask the operating system for its default protocols
-(`SecurityProtocol = SystemDefault`), and the handshake settles on the highest
-version the host and the proxy both support: TLS 1.3 on Windows 11 and Windows
-Server 2022 and 2025, TLS 1.2 on Windows Server 2019. The proxy on the Server's
-hostname accepts both.
+How the install chooses: the host's TLS stack decides what can be offered, so
+the command names the versions itself and does not ask the operating system for
+its defaults. `SecurityProtocol = SystemDefault` was tried and rejected: on the
+test VM, Windows Server 2019, the host then offered TLS 1.0 alone and the proxy
+refused it. Naming `Tls12` works there. Where the host offers TLS 1.3 (Windows
+11, Windows Server 2022 and 2025) the command names `Tls12, Tls13` and the
+handshake settles on TLS 1.3, which needs a check that the host offers it: the
+`Tls13` name exists from .NET Framework 4.8, and a Windows Server 2019 with
+.NET 4.8 has the name but no TLS 1.3 in its Schannel.
 
 ## 1. Security principle (SPECIFICATION.md, "Security before convenience")
 
@@ -56,9 +59,9 @@ New:
   and the proxy is not a boundary for it. The Client's own requirement of TLS 1.3
   on its connections is the Client's, and it is what keeps an installed host from
   downgrading.
-- The install script and the one-line command no longer assert TLS 1.3. Offering
-  the operating system's defaults leaves the floor to the proxy, which should not
-  accept anything below TLS 1.2.
+- The install script and the one-line command no longer assert TLS 1.3. They
+  name TLS 1.2 as the floor and add TLS 1.3 only where the host's Windows build
+  offers it.
 - Docs naming "TLS 1.3 only" (README, setup, server manual, ARCHITECTURE) get an
   exception sentence naming Windows Server 2019 alone, in the same change.
 
@@ -91,14 +94,15 @@ Not tested: the full install and enrolment, a certificate chain from a CA the
 host already trusts (the test accepted the proxy's certificate for the session),
 and Windows 10 and Windows Server 2022 or 2025.
 
-## Open for the specification owner
+## Open
 
-- Nothing about the wording; the points above follow the decisions taken. What
-  is open is the test of the `SystemDefault` variant, below.
+- How the command knows the host offers TLS 1.3. Proposed: the Windows build
+  number, 20348 (Windows Server 2022) or higher, together with the `Tls13` name
+  in the enum. The alternative, `Tls12` on every Windows version, makes the
+  exception cover the install on all of them, not Windows Server 2019 alone.
 
 ## Still to verify
 
-- The `SystemDefault` command on Windows Server 2019 (the tests above ran with
-  `Tls12`).
+- The build-number check on Windows Server 2019: it must choose `Tls12`.
 - That the same command negotiates TLS 1.3 on Windows Server 2022 or 2025 and
   Windows 11.
