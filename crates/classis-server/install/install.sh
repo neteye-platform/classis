@@ -189,6 +189,10 @@ main() {
 	archive=$tmp/client.tar.gz
 	download
 	unpack
+	# The download above was private (077, and a 0700 directory). The install lays out
+	# /opt/classis for every account to read, as a package does under root's usual 022, so it
+	# must not inherit this script's 077.
+	umask 022
 	create_account
 	# A first registration every time, since an existing unit was refused above — so the account is
 	# named, as the post-install names it in that same case. No endpoint is named: the Client

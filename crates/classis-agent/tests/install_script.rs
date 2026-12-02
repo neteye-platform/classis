@@ -220,6 +220,22 @@ fn the_shell_script_downloads_privately_and_cleans_up() {
     assert!(sh.contains("trap 'rm -rf -- \"$tmp\"' EXIT"), "no cleanup");
 }
 
+/// The private umask is for the download alone: `service install` creates `/opt/classis`, and
+/// under 077 it would be unreadable to every other account, unlike a host a package installed.
+#[test]
+fn the_install_runs_under_the_umask_a_package_install_has() {
+    let sh = shell();
+    let umask = sh.find("umask 022").expect("no umask 022 for the install");
+    let install = sh
+        .find("\"$tmp/supervisor\" service install")
+        .expect("no service install");
+    assert!(
+        sh.find("umask 077").expect("no private umask") < umask,
+        "the private umask comes after the install's"
+    );
+    assert!(umask < install, "service install runs before umask 022");
+}
+
 /// Windows runs no process and looks away from a nonzero one: every program the script starts has
 /// its exit status checked, and elevation is asked for before anything is written.
 #[test]
