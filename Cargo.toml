@@ -4,7 +4,7 @@
 # resolve the same compiler and dependency versions and cannot drift apart on the wire format.
 [workspace]
 resolver = "2"
-members = ["crates/opamp", "crates/classis-core", "crates/classis-server", "crates/classis-agent", "crates/classis-tools", "crates/oauth-token", "crates/oauth-registration"]
+members = ["crates/opamp", "crates/classis-core", "crates/classis-server", "crates/classis-agent", "crates/classis-tools", "crates/classis-admin", "crates/oauth-token", "crates/oauth-registration"]
 
 [workspace.package]
 version = "0.2.0"
@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 opamp = { path = "crates/opamp", version = "0.20" }
 classis-core = { path = "crates/classis-core" }
+classis-admin = { path = "crates/classis-admin" }
 oauth-token = { path = "crates/oauth-token", version = "0.1" }
 oauth-registration = { path = "crates/oauth-registration", version = "0.1" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util", "process"] }
@@ -158,9 +159,14 @@ async-trait = "0.1"
 # Process CPU and memory for a pid on Linux, macOS, and Windows — the one gap the SDK leaves, and
 # three platform APIs not worth hand-rolling. Pure Rust over libc.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
-# The built-in root store, for the rustls configuration `opamp` builds by hand when the application
-# names no CA of its own. Data, not code — and already in the tree via the TLS stack.
+# The built-in root store, for the Server's S3 and PostgreSQL connections when no `ca_file` names one.
+# Data, not code — and already in the tree via the TLS stack.
 webpki-roots = "1"
+# The operating system's trust store, for the rustls configuration `opamp` builds by hand when the
+# application names no CA of its own: what reqwest already uses for `https://`, so `wss://` and
+# `https://` trust the same roots. Already in the tree through reqwest; declared here so `opamp`
+# names it.
+rustls-platform-verifier = "0.7"
 # Artifact bytes in an S3-compatible bucket. `aws-base`, `ring` and `reqwest` build the
 # S3 client on *ring*; the `aws` feature would pull `aws-lc-rs`, and so would the
 # default `fs`, which nothing here needs. The HTTP client is the Server's own, handed in.

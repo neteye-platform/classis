@@ -1,7 +1,7 @@
 //! Which TLS trust the Client uses, read from disk and handed to `opamp` as
 //! [`ClientTls`].
 //!
-//! The decision is the Client's: an optional CA file that *replaces* the built-in roots. Building a
+//! The decision is the Client's: an optional CA file that *replaces* the system's trust store. Building a
 //! rustls configuration or an HTTP client from that material is `opamp`'s.
 
 use std::path::Path;

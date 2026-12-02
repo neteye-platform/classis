@@ -447,6 +447,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "classis-admin"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "classis-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "classis-agent"
 version = "0.2.0"
 dependencies = [
@@ -474,6 +488,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "service-manager",
@@ -517,6 +532,7 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.23.1",
+ "classis-admin",
  "classis-core",
  "classis-server",
  "constant_time_eq",
@@ -2035,11 +2051,11 @@ dependencies = [
  "reqwest",
  "ring",
  "rustls",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "uuid",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]

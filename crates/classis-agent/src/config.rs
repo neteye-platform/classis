@@ -721,7 +721,7 @@ impl Default for UpdatesConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TlsConfig {
-    /// PEM CA bundle that *replaces* the built-in webpki roots — the self-signed-deployment case.
+    /// PEM CA bundle that *replaces* the system's trust store — the private-CA case.
     pub ca_file: Option<PathBuf>,
 }
 
@@ -896,7 +896,7 @@ impl ClientConfig {
         Ok(config)
     }
 
-    /// The CA bundle that replaces the built-in roots, when one is configured.
+    /// The CA bundle that replaces the system's trust store, when one is configured.
     pub fn ca_file(&self) -> Option<&Path> {
         self.tls.as_ref()?.ca_file.as_deref()
     }

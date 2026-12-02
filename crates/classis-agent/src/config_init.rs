@@ -500,7 +500,7 @@ pub fn render(answers: &Answers) -> String {
 
     if let Some(ca) = &answers.ca_file {
         out.push_str(
-            "\n# TLS toward the Server. ca_file *replaces* the built-in webpki roots.\n[tls]\n",
+            "\n# TLS toward the Server. ca_file *replaces* the system's trust store.\n[tls]\n",
         );
         out.push_str(&format!(
             "ca_file = {}\n",
