@@ -488,6 +488,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "service-manager",

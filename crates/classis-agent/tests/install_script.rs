@@ -738,7 +738,7 @@ mod the_windows_download_run {
 
     /// The text of `function <name>` through the brace that closes it at column 0. The script indents
     /// every inner brace, so that brace belongs to the function alone.
-    fn function_text<'a>(script: &'a str, name: &str) -> &'a str {
+    pub(super) fn function_text<'a>(script: &'a str, name: &str) -> &'a str {
         let open = format!("function {name} {{\n");
         let start = script
             .find(&open)
@@ -961,6 +961,200 @@ if ($errors.Count -gt 0) {
             script.display(),
             text(&out.stdout),
             text(&out.stderr)
+        );
+    }
+}
+
+/// `Set-Tls` run for real on Windows, against a TLS server of the test's own on `127.0.0.1` that
+/// speaks one protocol version and no other. The runner has TLS 1.3 (Windows Server 2022 or 2025),
+/// so its real build number must make PowerShell speak TLS 1.3; the same function with a build
+/// number below 20348 pasted over the real one stands in for Windows Server 2019 and must make it
+/// speak TLS 1.2, and a TLS 1.3-only server must then refuse it. The certificate is accepted for the
+/// process alone, by a compiled callback: PowerShell 5.1 runs a scriptblock callback on a thread with
+/// no runspace and the handshake fails.
+#[cfg(windows)]
+mod the_windows_tls_run {
+    use super::powershell;
+    use super::the_windows_download_run::function_text;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+    use rustls::SupportedProtocolVersion;
+
+    /// The build number a Windows Server 2019 reports.
+    const SERVER_2019: &str = "17763";
+    const BUILD: &str = "[Environment]::OSVersion.Version.Build";
+    const ACCEPT_ANY_CERTIFICATE: &str = "Add-Type -TypeDefinition 'using System.Net; public static class TrustAll { public static void Enable() { ServicePointManager.ServerCertificateValidationCallback = (s, c, ch, e) => true; } }'\n[TrustAll]::Enable()";
+
+    /// A TLS server that speaks `version` alone and records the version each connection settled on.
+    struct TlsServer {
+        addr: SocketAddr,
+        stop: Arc<AtomicBool>,
+        settled: Arc<Mutex<Vec<Option<String>>>>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl TlsServer {
+        fn start(version: &'static SupportedProtocolVersion) -> TlsServer {
+            let key = rcgen::KeyPair::generate().expect("key");
+            let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()])
+                .expect("params")
+                .self_signed(&key)
+                .expect("certificate");
+            let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_protocol_versions(&[version])
+            .expect("protocol version")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .expect("server certificate");
+            let config = Arc::new(config);
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+            listener.set_nonblocking(true).expect("nonblocking accept");
+            let addr = listener.local_addr().expect("the port it bound");
+            let stop = Arc::new(AtomicBool::new(false));
+            let settled = Arc::new(Mutex::new(Vec::new()));
+            let worker = {
+                let (stop, settled) = (stop.clone(), settled.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        let Ok((mut tcp, _)) = listener.accept() else {
+                            std::thread::sleep(Duration::from_millis(10));
+                            continue;
+                        };
+                        let _ = tcp.set_nonblocking(false);
+                        let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
+                        let mut conn =
+                            rustls::ServerConnection::new(config.clone()).expect("connection");
+                        {
+                            let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+                            let mut request = [0u8; 4096];
+                            if tls.read(&mut request).is_ok() {
+                                let _ = tls.write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                                );
+                                let _ = tls.flush();
+                            }
+                        }
+                        settled
+                            .lock()
+                            .expect("lock")
+                            .push(conn.protocol_version().map(|v| format!("{v:?}")));
+                        conn.send_close_notify();
+                        let _ = conn.complete_io(&mut tcp);
+                    }
+                })
+            };
+            TlsServer {
+                addr,
+                stop,
+                settled,
+                worker: Some(worker),
+            }
+        }
+
+        /// What every connection settled on, `None` for one whose handshake did not finish.
+        fn stop(&mut self) -> Vec<Option<String>> {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(worker) = self.worker.take() {
+                worker.join().expect("the test server thread ends");
+            }
+            self.settled.lock().expect("lock").clone()
+        }
+    }
+
+    impl Drop for TlsServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Runs the script's own `Set-Tls`, copied out of its text with `build` over the real build
+    /// number when one is given, and then fetches the server's page.
+    fn fetch(server: &TlsServer, build: Option<&str>) -> std::process::Output {
+        let script = powershell();
+        let set_tls = function_text(&script, "Set-Tls");
+        assert!(set_tls.contains(BUILD), "Set-Tls does not read the build");
+        let set_tls = match build {
+            Some(build) => set_tls.replace(BUILD, build),
+            None => set_tls.to_string(),
+        };
+        let harness = format!(
+            "$ErrorActionPreference = 'Stop'\n{}\n{}\n{}\nSet-Tls\n\
+             [Console]::Out.WriteLine('protocol=' + [Net.ServicePointManager]::SecurityProtocol)\n\
+             [Console]::Out.WriteLine('answer=' + (Invoke-RestMethod -Uri 'https://{}/'))\n",
+            function_text(&script, "Stop-Install"),
+            set_tls,
+            ACCEPT_ANY_CERTIFICATE,
+            server.addr,
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("set-tls.ps1");
+        std::fs::write(&path, harness).expect("write the harness");
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run powershell.exe")
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    /// The runner's real build has TLS 1.3, so the script speaks it, and the server sees it.
+    #[test]
+    fn a_build_with_tls_1_3_speaks_tls_1_3() {
+        let mut server = TlsServer::start(&rustls::version::TLS13);
+        let out = fetch(&server, None);
+        let settled = server.stop();
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+        assert!(stdout.contains("protocol=Tls13"), "{stdout}");
+        assert!(stdout.contains("answer=ok"), "{stdout}");
+        assert_eq!(settled, [Some("TLSv1_3".to_string())]);
+    }
+
+    /// A build below 20348 speaks TLS 1.2 to a server that offers it.
+    #[test]
+    fn a_build_without_tls_1_3_speaks_tls_1_2() {
+        let mut server = TlsServer::start(&rustls::version::TLS12);
+        let out = fetch(&server, Some(SERVER_2019));
+        let settled = server.stop();
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+        assert!(stdout.contains("protocol=Tls12"), "{stdout}");
+        assert!(stdout.contains("answer=ok"), "{stdout}");
+        assert_eq!(settled, [Some("TLSv1_2".to_string())]);
+    }
+
+    /// And it offers nothing above TLS 1.2: a server that speaks TLS 1.3 alone is refused.
+    #[test]
+    fn a_build_without_tls_1_3_offers_nothing_higher() {
+        let mut server = TlsServer::start(&rustls::version::TLS13);
+        let out = fetch(&server, Some(SERVER_2019));
+        let settled = server.stop();
+        assert!(!out.status.success(), "stdout: {}", text(&out.stdout));
+        assert!(
+            settled.iter().all(Option::is_none),
+            "a connection settled: {settled:?}"
         );
     }
 }
