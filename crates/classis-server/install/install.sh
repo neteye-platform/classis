@@ -88,12 +88,8 @@ check_args() {
 	http://*) scheme=http ;;
 	*) die "$url must start with https://" ;;
 	esac
-	# The rule `enrol` applies to its own base URL (`enrolment::route`): a scheme, a host and
-	# perhaps a path, with no credentials, query or fragment.
-	only "$url" 'A-Za-z0-9:/._~%[]-' || die "$url holds a character a URL may not hold"
-	case "$url" in
-	*'?'* | *'#'* | *'@'* | *'..'*) die "$url must be a scheme, a host and perhaps a path" ;;
-	esac
+	# The URL is the Server's own `public_url`, which it checks when it starts; `enrol` applies its
+	# rule for a base URL to it again.
 	authority=${url#*://}
 	authority=${authority%%/*}
 	case "$authority" in
@@ -189,14 +185,14 @@ main() {
 	archive=$tmp/client.tar.gz
 	download
 	unpack
-	# The download above was private (077, and a 0700 directory). The install lays out
-	# /opt/classis for every account to read, as a package does under root's usual 022, so it
-	# must not inherit this script's 077.
-	umask 022
 	create_account
 	# A first registration every time, since an existing unit was refused above — so the account is
 	# named, as the post-install names it in that same case. No endpoint is named: the Client
 	# connects to the Server `enrol` is given, as it does after a package install.
+	# The download above was private (077, and a 0700 directory). The install lays out
+	# /opt/classis for every account to read, as a package does under root's usual 022, so it
+	# must not inherit this script's 077.
+	umask 022
 	"$tmp/supervisor" service install --run-as classis
 	# `-n`: without it, ln would place the link *inside* the directory an existing link resolves to.
 	ln -sfn /opt/classis/current/supervisor /usr/bin/classis

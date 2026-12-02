@@ -1021,45 +1021,37 @@ fn listeners_collide(a: SocketAddr, b: SocketAddr) -> bool {
 }
 
 /// The rules on `public_url`. The same transport rule as every URL of this product (Q-1): `https://`
-/// anywhere, `http://` to a loopback IP literal alone — and no credential, query or fragment, which
-/// is what the Client itself refuses on the URL an operator types there. A path prefix is kept:
-/// a proxy may mount the Server under one, and the Client resolves its routes against the base.
+/// anywhere, `http://` to a loopback IP literal alone. A path prefix is kept: a proxy may mount
+/// the Server under one, and the Client resolves its routes against the base.
 ///
-/// Nothing the printed command line cannot carry gets through: `classis-server-cli enrol-command` puts this
-/// URL into a single-quoted argument of a `curl` line and a PowerShell line, and a quote or a
-/// control character there ends the argument early.
+/// The URL goes verbatim into the command `classis-server-cli enrol-command` prints and into the
+/// install scripts, so it must be one they accept: letters, digits and `: / . _ ~ % [ ] -` alone
+/// (which leaves out any credential, query or fragment), a lower-case `https://` or `http://`, and
+/// no `..`. A URL they would refuse stops the Server here, not on a host.
 fn check_public_url(url: &str) -> Result<(), String> {
-    // Checked on the raw text first: the URL parser drops tabs and newlines rather than refusing
-    // them, which would silently change the base an operator wrote.
-    if let Some(c) = url.chars().find(|c| c.is_control() || *c == '\'') {
-        return Err(format!(
-            "public_url {url:?} holds {c:?} — the URL of the public endpoint carries no quote and \
-             no control character; the command line classis-server-cli prints would break on it"
-        ));
-    }
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
-    match parsed.scheme() {
-        "https" => {}
-        "http" if opamp::endpoint::is_loopback_literal(parsed.host_str().unwrap_or("")) => {}
-        "http" => {
-            return Err(format!(
-                "public_url {url}: plaintext is for 127.0.0.1 and ::1 alone — use https://"
-            ))
-        }
-        _ => {
-            return Err(format!(
-                "public_url {url} must start with https:// (http:// only to 127.0.0.1 or ::1)"
-            ))
-        }
-    }
-    if !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
+    if let Some(c) = url
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || ":/._~%[]-".contains(*c)))
     {
         return Err(format!(
-            "public_url {url} must be a scheme, a host and perhaps a path prefix, and nothing \
-             else — no user, password, query or fragment"
+            "public_url {url:?} holds {c:?} — only letters, digits and : / . _ ~ % [ ] - are \
+             allowed, which is what the install scripts accept"
+        ));
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!(
+            "public_url {url} must start with https:// (http:// only to 127.0.0.1 or ::1)"
+        ));
+    }
+    if url.contains("..") {
+        return Err(format!("public_url {url} must not hold \"..\""));
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    if parsed.scheme() == "http"
+        && !opamp::endpoint::is_loopback_literal(parsed.host_str().unwrap_or(""))
+    {
+        return Err(format!(
+            "public_url {url}: plaintext is for 127.0.0.1 and ::1 alone — use https://"
         ));
     }
     Ok(())

@@ -9,9 +9,11 @@ pub enum Os {
 
 /// The one-liner that fetches the install script from `endpoint` and passes it `key`.
 ///
-/// Both come from the Server: `endpoint` from its validated public URL, HTTPS or a loopback HTTP
-/// origin and possibly behind a reverse-proxy path prefix, `key` from the characters its keys are
-/// generated from. Neither can hold a single quote, so every URL and argument is single-quoted.
+/// Both come from the Server: `endpoint` from its `public_url`, which it admits at startup only
+/// as letters, digits and `: / . _ ~ % [ ] -` (an HTTPS or a loopback HTTP origin, possibly behind
+/// a reverse-proxy path prefix), `key` from the characters its keys are generated from. Nothing
+/// in either ends a single-quoted argument, in a shell or in PowerShell, so every URL and argument
+/// is single-quoted.
 pub fn install_command(endpoint: &str, key: &str, os: Os) -> String {
     let endpoint = endpoint.trim_end_matches('/');
     match os {

@@ -309,9 +309,10 @@ working directory. See [The operator's socket](#the-operators-socket) for its
 permissions and startup behavior.
 
 **`public_url`** accepts `https://` anywhere, `http://` only to a loopback IP
-literal; a reverse-proxy path prefix is kept, and user, password, query and
-fragment are refused. The Server itself still speaks plain HTTP: the proxy at
-that address terminates TLS.
+literal; a reverse-proxy path prefix is kept. Only letters, digits and
+`: / . _ ~ % [ ] -` may appear in it, which refuses a user, password, query,
+fragment, space or `..`: the install scripts take it as it is. The Server itself
+still speaks plain HTTP: the proxy at that address terminates TLS.
 
 ### `[rest]`
 
