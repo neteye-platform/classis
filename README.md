@@ -375,7 +375,9 @@ $ curl -X POST http://127.0.0.1:4321/api/v1/deployments/linux/rollout
 The Server serves no TLS: put a reverse proxy that terminates TLS 1.3 in front
 of it, and give the Client the proxy's `wss://` or `https://` endpoint — plus
 `ca_file` under `[tls]` when the proxy's certificate comes from a private CA.
-`[tls]` and `[rest.tls]` in `server.toml` are refused at startup.
+`[tls]` and `[rest.tls]` in `server.toml` are refused at startup. A Windows
+Server 2019 host has no TLS 1.3 to install with, so for those the proxy also
+accepts TLS 1.2 ([the install one-liner](docs/manual/server.md#the-install-one-liner)).
 
 ### Running as an OS service
 

@@ -128,14 +128,15 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin classis-server
 ```
 
 The Server serves no TLS. Give `server.pem` and `server-key.pem` from
-`--server-dir` to the reverse proxy in front of it, which terminates TLS 1.3 and
-forwards to the Server's ports in plain HTTP ([Plain HTTP behind a reverse
+`--server-dir` to the reverse proxy in front of it, which terminates TLS 1.3
+(and TLS 1.2 too if Windows Server 2019 hosts install from it, [the install
+one-liner](server.md#the-install-one-liner)) and forwards to the Server's ports
+in plain HTTP ([Plain HTTP behind a reverse
 proxy](server.md#plain-http-behind-a-reverse-proxy)): the Server holds no
-certificate. Keep the
-Server's ports reachable by the proxy alone: the Server counts a peer by the
-right-most `X-Forwarded-For` entry, which the proxy must append (or write
-alone): every entry to its left is the client's.
-Then write `/etc/classis-server/server.toml`, giving every path absolutely:
+certificate. Keep the Server's ports reachable by the proxy alone: the Server
+counts a peer by the right-most `X-Forwarded-For` entry, which the proxy must
+append (or write alone): every entry to its left is the client's. Then write
+`/etc/classis-server/server.toml`, giving every path absolutely:
 
 ```toml
 # The Agent plane: where the fleet connects. 4320 is the protocol's default port.
