@@ -826,6 +826,11 @@ Two things stand behind it:
 TLS is settled before the script runs: the host fetched it over TLS, verifying
 the Server against the trust the host already holds (a preprovisioned CA or the
 system roots), and the script neither provisions a CA nor relaxes a check. The
+install speaks TLS 1.3 wherever the host's operating system offers it, and
+nothing lower. On Windows Server 2019, whose TLS stack has no TLS 1.3, the pasted
+command and the script use TLS 1.2 for the script and the Client's archive, so
+the proxy must accept TLS 1.2 on the Server's hostname for those hosts; the
+installed Client speaks TLS 1.3 alone. A Linux host uses TLS 1.3 only. The
 install itself is the Client's own `service install` and `enrol`, identical to a
 native-package install — a host installed from a URL and one installed from a
 `.deb`/`.rpm`/`.msi` end up the same. It refuses a host that already has the

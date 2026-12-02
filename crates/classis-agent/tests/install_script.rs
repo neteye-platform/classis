@@ -116,10 +116,10 @@ fn the_download_comes_from_the_server_the_script_was_given() {
     }
 }
 
-/// TLS 1.3 is the floor of the one off-host fetch, and no lower floor, no disabled verification and
-/// no pinned CA rides along with it.
+/// TLS 1.3 is the floor of the one off-host fetch wherever Windows offers it, TLS 1.2 only below
+/// the build that has it, and no lower floor, no disabled verification and no pinned CA rides along.
 #[test]
-fn the_fetch_pins_tls_1_3_and_relaxes_nothing() {
+fn the_fetch_pins_tls_1_3_where_windows_has_it_and_relaxes_nothing() {
     let sh = shell();
     assert!(sh.contains("--tlsv1.3"), "no TLS floor");
     for weaker in [
@@ -137,8 +137,13 @@ fn the_fetch_pins_tls_1_3_and_relaxes_nothing() {
         ps.contains("[Net.SecurityProtocolType]::Tls13"),
         "no TLS floor"
     );
-    assert!(ps.contains("if ($Base -like 'https://*') { Assert-Tls13 }"));
-    for weaker in ["Tls12", "Tls11", "SkipCertificateCheck"] {
+    assert!(ps.contains("if ($Base -like 'https://*') { Set-Tls }"));
+    assert!(
+        ps.contains("[Environment]::OSVersion.Version.Build -lt 20348"),
+        "TLS 1.2 is not gated on the build that lacks TLS 1.3"
+    );
+    assert_eq!(ps.matches("Tls12").count(), 1, "TLS 1.2 is named once");
+    for weaker in ["Tls11", "SkipCertificateCheck"] {
         assert!(!ps.contains(weaker), "{weaker}");
     }
 }

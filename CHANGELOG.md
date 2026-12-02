@@ -38,7 +38,10 @@ its tag exists.
   the release this Server is built from, served only when that signed `supervisor`
   package is in the store. **Before bootstrapping a host this way:** upload this
   release's Client archive and its verified `.sig` to
-  `supervisor@<server-version>`, or the archive route answers `404`.
+  `supervisor@<server-version>`, or the archive route answers `404`. A Windows
+  Server 2019 host installs over TLS 1.2, as its TLS stack has no TLS 1.3, so
+  the proxy must accept TLS 1.2 on the Server's hostname; every other host
+  installs over TLS 1.3.
 
 ### Changed
 

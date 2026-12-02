@@ -27,7 +27,7 @@ pub fn install_command(endpoint: &str, key: &str, os: Os) -> String {
         }
         Os::Windows => {
             let tls = if endpoint.starts_with("https://") {
-                "[Net.ServicePointManager]::SecurityProtocol = 12288; "
+                "[Net.ServicePointManager]::SecurityProtocol = if ([Environment]::OSVersion.Version.Build -lt 20348) { [Net.SecurityProtocolType]::Tls12 } else { [Net.SecurityProtocolType]::Tls13 }; "
             } else {
                 ""
             };
@@ -58,7 +58,7 @@ mod tests {
     fn windows_command_fetches_the_script_and_passes_the_key() {
         assert_eq!(
             install_command(BASE, KEY, Os::Windows),
-            "[Net.ServicePointManager]::SecurityProtocol = 12288; & ([scriptblock]::Create((Invoke-RestMethod -Uri 'https://neteye.example/neteye/classis/v1/install.ps1' -MaximumRedirection 0))) -Url 'https://neteye.example/neteye/classis' -Key 'cle1_acme_secret'"
+            "[Net.ServicePointManager]::SecurityProtocol = if ([Environment]::OSVersion.Version.Build -lt 20348) { [Net.SecurityProtocolType]::Tls12 } else { [Net.SecurityProtocolType]::Tls13 }; & ([scriptblock]::Create((Invoke-RestMethod -Uri 'https://neteye.example/neteye/classis/v1/install.ps1' -MaximumRedirection 0))) -Url 'https://neteye.example/neteye/classis' -Key 'cle1_acme_secret'"
         );
     }
 

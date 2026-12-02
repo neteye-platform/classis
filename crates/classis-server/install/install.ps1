@@ -8,8 +8,8 @@
   default, `%ProgramData%\classis`, and nothing is written into `Program Files`.
 
   TLS was settled before this ran: the host fetched this file over it. So nothing here provisions a
-  CA or relaxes a check - the Server is verified against the trust the host already has, at TLS 1.3,
-  with no redirect.
+  CA or relaxes a check - the Server is verified against the trust the host already has, at TLS 1.3
+  where Windows offers it and at TLS 1.2 where it does not, with no redirect.
 
   The enrolment key is an argument to `enrol` and never part of a URL, so it cannot reach a proxy's
   or the Server's access log. It does appear in that command's arguments, exactly as it does for an
@@ -41,13 +41,22 @@ function Assert-Elevated {
     }
 }
 
-# TLS 1.3 and nothing else, which is a floor rather than an extra option. The enum is checked first
-# because a host whose .NET has no Tls13 must refuse rather than quietly handshake at 1.2.
-function Assert-Tls13 {
-    if ('Tls13' -notin [Net.SecurityProtocolType].GetEnumNames()) {
-        Stop-Install 'this PowerShell offers no TLS 1.3 - install .NET Framework 4.8'
+# From build 20348 (Windows Server 2022, Windows 11 and later) Windows offers TLS 1.3, and then it is
+# the only version, a floor rather than an extra option; the enum is checked first because a host
+# whose .NET has no Tls13 must refuse rather than quietly handshake at 1.2. An older build, Windows
+# Server 2019 among them, has no TLS 1.3 in its Schannel, so TLS 1.2 is the version there. The build
+# decides, not the enum: .NET Framework 4.8 knows Tls13 on a Windows Server 2019 that cannot use it.
+function Set-Tls {
+    if ([Environment]::OSVersion.Version.Build -lt 20348) {
+        $protocol = [Net.SecurityProtocolType]::Tls12
     }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls13
+    else {
+        if ('Tls13' -notin [Net.SecurityProtocolType].GetEnumNames()) {
+            Stop-Install 'this PowerShell offers no TLS 1.3 - install .NET Framework 4.8'
+        }
+        $protocol = [Net.SecurityProtocolType]::Tls13
+    }
+    [Net.ServicePointManager]::SecurityProtocol = $protocol
 }
 
 function Assert-Url {
@@ -103,7 +112,7 @@ function Get-Arch {
 
 # `AllowAutoRedirect` off refuses a redirect and 200 says the answer is the Client. `HttpWebRequest`
 # because `-OutFile` writes the file but returns no status to check, while `-PassThru`, which does,
-# can leave that file empty. TLS stays where `Assert-Tls13` put it; the body is streamed to disk.
+# can leave that file empty. TLS stays where `Set-Tls` put it; the body is streamed to disk.
 function Get-Archive {
     param([string]$Uri, [string]$Destination)
     [Net.HttpWebRequest]$request = [Net.WebRequest]::Create($Uri)
@@ -139,7 +148,7 @@ Assert-Elevated
 Assert-Url
 Assert-Key
 Require-Tool 'tar.exe'
-if ($Base -like 'https://*') { Assert-Tls13 }
+if ($Base -like 'https://*') { Set-Tls }
 # Re-registration is `classis service install` and `classis enrol`, not a second delivery of the
 # program: refusing here is what keeps this script from swinging the `current` pointer of a host an
 # operator already manages.

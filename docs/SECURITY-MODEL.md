@@ -160,7 +160,8 @@ package — and never named by the caller, so the route leaks nothing of the
 fleet and every refusal is one identical `404`. On first install the trust is
 the transport: the host fetched the script over TLS, verifying the Server
 against the trust it already holds (a preprovisioned CA or the system roots),
-and the script runs the
+at TLS 1.3 or, on Windows Server 2019, which offers none, at TLS 1.2, and
+the script runs the
 Client's own install without re-checking the archive's signature — the Server
 serves that archive only after verifying its signature up to the compiled-in
 Package Roots. A Client's later self-updates are checked client-side against
