@@ -60,17 +60,12 @@
                 ENDPOINT="wss://fleet.example.com/v1/opamp" ^
                 SELFUPDATE=0
 
-      ENDPOINT is empty by default in the execute sequence: an empty one is a legal answer meaning
-      "configure later", and it selects the second custom action below. Only the interactive dialog
-      is prefilled with the development default — the SetProperty runs in the UI
-      sequence alone, so a silent deploy (`/qn`, Intune, Group Policy) that names no ENDPOINT still
-      defers configuration instead of pinning every host it touches to localhost, which is the
-      thousand-hosts state the installer refuses to manufacture. A value given on the command line
-      wins over the prefill, and a maintenance run never re-answers a question the first install
-      already settled. The value is the development Server in its `http://` form — deliberately not
-      the loader's own `ws://` default: the scheme selects the transport, and HTTP is the operator's
-      choice for the click-through install. `tests/msi_exe_command.rs` holds the value to the
-      loader's endpoint rule and to this string.
+      ENDPOINT is empty by default, in the dialog and in a silent deploy (`/qn`, Intune, Group
+      Policy) alike, and empty is the answer most hosts want: the file names no endpoint, so the
+      Client connects to the Server the host enrols at, over `wss://`. An empty ENDPOINT selects the
+      second custom action below. A value is for an OpAMP endpoint served apart from the enrolment
+      Server, and nothing prefills one: a guess written into the file would outrank the enrolment
+      on every host the package touches. `tests/msi_exe_command.rs` holds that no prefill exists.
     -->
     <Property Id="ENDPOINT" Secure="yes" />
 
@@ -113,11 +108,6 @@
                  Sequence="execute"
                  Before="InstallInitialize"
                  Condition="NOT SELFUPDATE OR SELFUPDATE=&quot;0&quot;" />
-    <SetProperty Id="ENDPOINT"
-                 Value="wss://127.0.0.1:4320/v1/opamp"
-                 Sequence="ui"
-                 After="LaunchConditions"
-                 Condition="NOT ENDPOINT AND NOT Installed" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" Secure="yes" />
 
     <!--
@@ -228,10 +218,8 @@
         so it has to exist first.
 
         The service is registered and left stopped, exactly as the `.deb` and `.rpm` post-install
-        does and for the same reason: a Client with no configuration
-        dials the development default and manages nothing, and an installer must not manufacture
-        that state on every host it touches. An install that was given an ENDPOINT still does not
-        start — the client identity is not in yet.
+        does and for the same reason: a host that is not enrolled runs nothing, and `enrol` is what
+        starts the service. An install that was given an ENDPOINT still does not start.
       -->
       <Custom Action="RegisterServiceWithEndpoint" After="InstallFiles"
               Condition="NOT REMOVE AND ENDPOINT&lt;&gt;&quot;&quot;" />
