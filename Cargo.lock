@@ -448,7 +448,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "classis-admin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "classis-core",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "classis-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "classis-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "git2",
  "hex",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "classis-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "axum",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "classis-tools"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "classis-agent",
