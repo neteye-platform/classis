@@ -11,6 +11,8 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.3.0]
+
 ### Added
 
 - **`classis-server-cli`, the operator's commands for Spaces**, which the Server
