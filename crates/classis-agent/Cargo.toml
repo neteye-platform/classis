@@ -168,6 +168,9 @@ plist = "1"
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 # The interop test makes the CA and the Server certificate it serves TLS with.
 rcgen.workspace = true
+# The Windows install test serves TLS 1.3 or TLS 1.2 alone, to see which one the script's
+# `Set-Tls` makes PowerShell speak.
+rustls.workspace = true
 # The end-to-end test runs the real Server in-process against the real Client binary,
 # which it admits by the bearer token the Server issued it: no test serves the Agent plane
 # without admission.

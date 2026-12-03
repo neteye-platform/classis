@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message as _;
+use rustls_platform_verifier::BuilderVerifierExt as _;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue};
 
@@ -25,28 +26,31 @@ pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Whom a client trusts, as PEM.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientTls {
-    /// The CA certificates to trust. They *replace* the built-in roots, so a private deployment
-    /// trusts its own CA and nobody else. `None` trusts the built-in web roots.
+    /// The CA certificates to trust. They *replace* the system's trust store, so a private deployment
+    /// trusts its own CA and nobody else. `None` trusts the operating system's trust store, as
+    /// the `https://` client does.
     pub ca_pem: Option<Vec<u8>>,
 }
 
 impl ClientTls {
     /// The rustls configuration for `wss://`, always built here — never the transport's default,
     /// which would take whatever provider the process happens to have, TLS 1.2 included. Nothing
-    /// configured means the web roots. Always `Some`; the `Option` keeps the callers' shape.
+    /// configured means the operating system's trust store. Always `Some`; the `Option` keeps the
+    /// callers' shape.
     ///
     /// # Errors
     /// Returns an error when the CA cannot be used.
     pub fn rustls_config(&self) -> Result<Option<Arc<rustls::ClientConfig>>, String> {
-        let roots = match &self.ca_pem {
-            Some(pem) => root_store(pem).map_err(|e| format!("the CA: {e}"))?,
-            None => rustls::RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-            },
+        let config = match &self.ca_pem {
+            Some(pem) => client_builder()
+                .with_root_certificates(root_store(pem).map_err(|e| format!("the CA: {e}"))?)
+                .with_no_client_auth(),
+            // The verifier takes the builder's provider and protocol versions, so TLS 1.3 holds.
+            None => client_builder()
+                .with_platform_verifier()
+                .map_err(|e| format!("the system's trust store: {e}"))?
+                .with_no_client_auth(),
         };
-        let config = client_builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
         Ok(Some(Arc::new(config)))
     }
 
@@ -66,7 +70,7 @@ impl ClientTls {
         if certs.is_empty() {
             return Err("the CA: no certificates".to_string());
         }
-        // `tls_certs_only`: the configured CA replaces the built-in roots, as for `wss://`.
+        // `tls_certs_only`: the configured CA replaces the system's trust store, as for `wss://`.
         Ok(builder.tls_certs_only(certs))
     }
 }

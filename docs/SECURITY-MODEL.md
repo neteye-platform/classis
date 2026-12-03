@@ -152,6 +152,29 @@ another partition's attributes under a fresh `instance_uid` is assigned by that
 partition's next rollout, and the fleet view shows such an Agent waiting before
 the press.
 
+**Installing the Client is a pre-enrolment surface, bounded by what the build
+fixes.** A host that holds no credential fetches the two install scripts and
+this build's Client archive on the Agent plane; what they serve is fixed by the
+Server's own build — two compiled-in scripts and one signed `supervisor`
+package — and never named by the caller, so the route leaks nothing of the
+fleet and every refusal is one identical `404`. On first install the trust is
+the transport: the host fetched the script over TLS, verifying the Server
+against the trust it already holds (a preprovisioned CA or the system roots),
+at TLS 1.3 or, on Windows Server 2019, which offers none, at TLS 1.2, and
+the script runs the
+Client's own install without re-checking the archive's signature — the Server
+serves that archive only after verifying its signature up to the compiled-in
+Package Roots. A Client's later self-updates are checked client-side against
+those same Package Roots, as always.
+
+The script does not check the archive against a digest either, and that is
+deliberate. A digest would come from the same Server that serves the archive, so
+a host that trusts the Server's certificate to authenticate the archive gains
+nothing by also trusting it to name the archive's hash; and an operator who does
+not trust that certificate cannot be helped by a digest the Server supplies.
+The certificate chain to a CA the host already trusts is the whole of what
+authenticates the Server on a first install.
+
 **What this means for operators:** treat one fleet (one Server, one shared
 set of Spaces) as a single trust domain, and do not place mutually distrusting
 hosts in one fleet; isolate them by separate Server instance or network
@@ -160,9 +183,14 @@ segment. A new token cuts the old one off, but the client secret in the same
 a new client and leaves the old one valid: its client credentials still obtain
 tokens, and the Server has no command to remove or disable them. Remediating a
 leaked `state.json` is manual incident response, outside what the product
-supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked enrolment key is
-replaced by rotating the Space's key, and this build has no operator command for
-that either.
+supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked Space enrolment key
+is replaced with `classis-server-cli space rotate-key <name>` on the Server's operator
+socket. That socket serves the Server's account and root
+alone — the peer's account is read from the connection before a byte of its
+request — so either can create Spaces and obtain or rotate their keys. The
+Server does not check who can write the socket's directory, which is safe in a
+pod of its own and not on a host with other accounts, as described in
+[The operator's socket](manual/server.md#the-operators-socket).
 
 ## Supported versions
 
