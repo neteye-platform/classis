@@ -478,9 +478,10 @@ struct Life {
 
 /// The package store: every Package, held in memory for the control loop to
 /// read, its metadata persisted through a [`PackageBackend`] and its artifacts through a
-/// [`BlobStore`].
+/// [`BlobStore`] — or both read from a Package Repository, which the store never writes.
 pub struct PackageStore {
-    backend: Box<dyn PackageBackend>,
+    /// Where the Packages come from, and so whether the store writes them.
+    source: Source,
     blobs: Box<dyn BlobStore>,
     sets: RwLock<BTreeMap<PackageId, Package>>,
     /// The blobs an upload or a deletion is working on while no lock on `sets` is held, so that
@@ -492,6 +493,41 @@ pub struct PackageStore {
     /// The path the Agent plane is published under, which every offered `download_url` starts
     /// with; empty at the root.
     base_path: String,
+}
+
+/// Where a [`PackageStore`]'s Packages come from. A store on a Package Repository holds no
+/// backend at all, so no write can reach one.
+enum Source {
+    /// Uploaded through the REST API, and persisted through this backend.
+    Uploaded(Box<dyn PackageBackend>),
+    /// Read from the Package Repository so named, which the store never writes.
+    Repository(String),
+}
+
+/// How every refusal of a write on a Package Repository begins: what the REST API answers with
+/// `409`.
+pub(crate) const READ_ONLY: &str = "this Server reads its Packages from the Package Repository";
+
+/// The refusal of every write to a Package, an entry or a signature on a Server that reads its
+/// Packages from the Package Repository `repository`, naming it.
+pub(crate) fn read_only(repository: &str) -> String {
+    format!(
+        "{READ_ONLY} {repository} and writes none — write the change into the repository, and \
+         restart the Server to read it"
+    )
+}
+
+/// Names a Package whose version is not SemVer: it is kept and read, never a candidate and never
+/// written to.
+fn warn_if_not_semver(package: &Package) {
+    if !package.id.is_semver() {
+        tracing::warn!(
+            package = %package.id,
+            "{} — the package is kept, but it is no candidate and nothing is written to \
+             it; republish its content under a SemVer version and sign it again",
+            not_semver(&package.id.version)
+        );
+    }
 }
 
 impl PackageStore {
@@ -534,19 +570,11 @@ impl PackageStore {
                     }
                 }
             }
-            // Kept and read, never a candidate and never written to.
-            if !package.id.is_semver() {
-                tracing::warn!(
-                    package = %package.id,
-                    "{} — the package is kept, but it is no candidate and nothing is written to \
-                     it; republish its content under a SemVer version and sign it again",
-                    not_semver(&package.id.version)
-                );
-            }
+            warn_if_not_semver(&package);
             sets.insert(package.id.clone(), package);
         }
         let store = PackageStore {
-            backend,
+            source: Source::Uploaded(backend),
             blobs,
             sets: RwLock::new(BTreeMap::new()),
             life: Mutex::new(Life::default()),
@@ -580,6 +608,52 @@ impl PackageStore {
         &self.base_path
     }
 
+    /// Opens the store on the Package Repository `repository` names: `packages`, what the
+    /// startup read of it found, and its Blobs, `blobs`. Every entry names a Blob the read found,
+    /// of its size. The store writes nothing and deletes nothing: every write is refused, naming
+    /// `repository`, and a Blob no entry names is not the store's business. As with a backend,
+    /// every signature is offered only once [`with_verifier`](Self::with_verifier) has checked it.
+    #[must_use]
+    pub fn from_repository(
+        repository: &str,
+        packages: Vec<Package>,
+        blobs: Box<dyn BlobStore>,
+    ) -> Self {
+        let mut sets = BTreeMap::new();
+        for package in packages {
+            warn_if_not_semver(&package);
+            sets.insert(package.id.clone(), package);
+        }
+        PackageStore {
+            source: Source::Repository(repository.to_string()),
+            blobs,
+            sets: RwLock::new(sets),
+            life: Mutex::new(Life::default()),
+            verifier: Box::new(Unarmed),
+            base_path: String::new(),
+        }
+    }
+
+    /// The gate every write to a Package, an entry or a signature passes first.
+    ///
+    /// # Errors
+    /// A refusal beginning with [`READ_ONLY`] and naming the repository when the Packages come
+    /// from a Package Repository.
+    pub(crate) fn refuse_write(&self) -> Result<(), String> {
+        self.backend().map(|_| ())
+    }
+
+    /// Where the Packages persist.
+    ///
+    /// # Errors
+    /// As [`refuse_write`](Self::refuse_write).
+    fn backend(&self) -> Result<&dyn PackageBackend, String> {
+        match &self.source {
+            Source::Uploaded(backend) => Ok(backend.as_ref()),
+            Source::Repository(repository) => Err(read_only(repository)),
+        }
+    }
+
     /// Replaces the Package Roots the signatures are checked against — tests pass a test Root —
     /// and checks every stored signature now, as at load.
     #[must_use]
@@ -593,6 +667,14 @@ impl PackageStore {
     /// — one whose Package Signer has expired among them — naming each. The store keeps a
     /// withheld one: only this Server's view of the entry turns unsigned. Run when the store is armed at load.
     fn drop_unverified(&self) {
+        let remedy = match &self.source {
+            Source::Uploaded(_) => {
+                "it stays in the store until a signature that verifies replaces it"
+            }
+            Source::Repository(_) => {
+                "write a signature that verifies into the Package Repository and restart the Server"
+            }
+        };
         let mut sets = self.sets.write().expect("sets lock");
         for set in sets.values_mut() {
             for entry in set.entries.values_mut() {
@@ -608,8 +690,7 @@ impl PackageStore {
                                 package = %set.id,
                                 platform = %entry.platform.tag(),
                                 "the stored signature does not verify, so the entry is offered to \
-                                 nobody — {why}; it stays in the store until a signature that \
-                                 verifies replaces it"
+                                 nobody — {why}; {remedy}"
                             );
                             Signature::Withheld(bytes)
                         }
@@ -696,6 +777,7 @@ impl PackageStore {
     /// a Package is its identity and its entries, so creating one that exists is the same request
     /// arriving twice.
     pub fn create(&self, id: &PackageId) -> Result<(), String> {
+        self.refuse_write()?;
         let mut sets = self.sets.write().expect("sets lock");
         if sets.contains_key(id) {
             return Ok(());
@@ -715,6 +797,7 @@ impl PackageStore {
     /// # Errors
     /// Returns an error when no Package of that identity exists.
     pub fn writable(&self, id: &PackageId) -> Result<(), String> {
+        self.refuse_write()?;
         if self.sets.read().expect("sets lock").contains_key(id) {
             Ok(())
         } else {
@@ -797,6 +880,7 @@ impl PackageStore {
         platform: &Platform,
         signature: Vec<u8>,
     ) -> Result<SignatureState, String> {
+        self.refuse_write()?;
         if signature.is_empty() {
             return Err(
                 "the signature is empty — it says nothing; delete the one held instead".to_string(),
@@ -814,7 +898,7 @@ impl PackageStore {
             .map_err(|why| format!("the signature is refused, nothing is stored — {why}"))?;
         let previous = entry.signature.replace(Signature::Offered(signature));
         let state = signature_state(entry);
-        if let Err(e) = self.backend.put(set) {
+        if let Err(e) = self.backend().and_then(|backend| backend.put(set)) {
             // What did not reach the disk did not happen.
             if let Some(entry) = set.entries.get_mut(platform) {
                 entry.signature = previous;
@@ -829,6 +913,7 @@ impl PackageStore {
     /// # Errors
     /// `no package set …` or `no entry …` when the entry does not exist (a `404`).
     pub fn remove_signature(&self, id: &PackageId, platform: &Platform) -> Result<bool, String> {
+        self.refuse_write()?;
         let mut sets = self.sets.write().expect("sets lock");
         let set = sets
             .get_mut(id)
@@ -840,7 +925,7 @@ impl PackageStore {
         let Some(previous) = entry.signature.take() else {
             return Ok(false);
         };
-        if let Err(e) = self.backend.put(set) {
+        if let Err(e) = self.backend().and_then(|backend| backend.put(set)) {
             if let Some(entry) = set.entries.get_mut(platform) {
                 entry.signature = Some(previous);
             }
@@ -864,7 +949,7 @@ impl PackageStore {
         // The metadata is written under the lock, as every write of a Package is: the store must
         // hold what memory holds, in the order it changed. A PostgreSQL call is bounded;
         // the blob store is not asked here.
-        if let Err(e) = self.backend.put(set) {
+        if let Err(e) = self.backend().and_then(|backend| backend.put(set)) {
             match previous {
                 Some(previous) => set.entries.insert(platform, previous),
                 None => set.entries.remove(&platform),
@@ -884,6 +969,7 @@ impl PackageStore {
     /// normal state, and deleting the Package is its own act. Its blob goes with the last entry
     /// that names it.
     pub fn delete_entry(&self, id: &PackageId, platform: &Platform) -> Result<bool, String> {
+        self.refuse_write()?;
         let mut sets = self.sets.write().expect("sets lock");
         let Some(set) = sets.get_mut(id) else {
             return Ok(false);
@@ -891,7 +977,7 @@ impl PackageStore {
         let Some(removed) = set.entries.remove(platform) else {
             return Ok(false);
         };
-        if let Err(e) = self.backend.put(set) {
+        if let Err(e) = self.backend().and_then(|backend| backend.put(set)) {
             set.entries.insert(platform.clone(), removed);
             return Err(e);
         }
@@ -905,11 +991,12 @@ impl PackageStore {
     /// `Ok(false)` when none of that identity exists. The fleet removes every assignment that
     /// referenced it, which withdraws the offer; Agents that installed it keep running it.
     pub fn delete_set(&self, id: &PackageId) -> Result<bool, String> {
+        self.refuse_write()?;
         let mut sets = self.sets.write().expect("sets lock");
         if !sets.contains_key(id) {
             return Ok(false);
         }
-        self.backend.remove(id)?;
+        self.backend()?.remove(id)?;
         let removed = sets.remove(id).expect("checked above");
         let doomed: Vec<String> = removed
             .entries
@@ -995,11 +1082,31 @@ impl PackageStore {
             .collect()
     }
 
+    /// Whether the store holds the Package `id`.
+    pub fn holds(&self, id: &PackageId) -> bool {
+        self.sets.read().expect("sets lock").contains_key(id)
+    }
+
+    /// Every Package `deployment` holds that the store does not, by display name: what a refused
+    /// rollout names. Only a store on a Package Repository lacks one: a Package an uploaded
+    /// store deletes leaves every Deployment, but a Package Repository the Server starts on may
+    /// no longer hold a Package that a Deployment in the records still holds.
+    pub fn missing_in(&self, deployment: &Deployment) -> Vec<String> {
+        let sets = self.sets.read().expect("sets lock");
+        deployment
+            .packages
+            .values()
+            .filter(|id| !sets.contains_key(*id))
+            .map(PackageId::display_name)
+            .collect()
+    }
+
     /// One Agent's offer, composed from its **assignment**: the entry [`offered_entry`]
     /// names, plus the `all_packages_hash` over it (the Baseline's per-Agent aggregate). `None`
     /// when the Agent is offered nothing — it keeps running what it runs. An assignment whose
-    /// Package is gone composes nothing rather than failing: a pinned Package cannot be deleted,
-    /// so the case is a race, not a state.
+    /// Package the store does not hold composes nothing rather than failing: a pinned Package
+    /// cannot be deleted, but a Package Repository the Server starts on may no longer hold it,
+    /// and the Agent then keeps what it runs.
     pub fn offer_for_assigned(
         &self,
         assigned: Option<&PackageId>,
@@ -1153,7 +1260,7 @@ impl PackageStore {
     }
 
     fn persist(&self, set: &Package) -> Result<(), String> {
-        self.backend.put(set)
+        self.backend()?.put(set)
     }
 }
 
@@ -1737,7 +1844,10 @@ mod tests {
             let mut old = store.sets.read().expect("sets lock")[&set].clone();
             old.entries.get_mut(&windows()).expect("entry").signature =
                 Some(Signature::Offered(vec![1u8; 64]));
-            store.backend.put(&old).expect("write the old form");
+            store
+                .backend()
+                .and_then(|backend| backend.put(&old))
+                .expect("write the old form");
         }
         let states = |store: &PackageStore| -> Vec<SignatureState> {
             store

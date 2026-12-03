@@ -21,6 +21,19 @@ its tag exists.
   root answers `404`. `public_url`, when set along with it, must have that same
   path, or the Server refuses to start. Nothing changes while it is empty, and
   the Operator plane does not move.
+- **`server.toml` section `[packages.repository]`, key `path`** — the Server
+  reads its Packages once, at startup, from a Package Repository in that
+  directory (`packages/<agent_type>@<version>.json` and `blobs/<sha256>`) and
+  writes none to it; every REST write or delete of a Package, an entry or a
+  signature then gets `409`. Optional; without it nothing changes. It stops the
+  start beside `[blobs]`, without `path`, on a directory that does not exist,
+  and beside records that hold an uploaded Package. **Before switching a Server
+  with uploaded Packages to it:** move them into the repository and out of the
+  records, as the Server manual's "Moving uploaded Packages into a Package
+  Repository" says.
+- **A Deployment's view gives each Package an `availability`**, `present` or
+  `missing`. `missing` is a Package the Package Repository the Server started
+  on does not hold; a rollout of that Deployment is refused with `409`.
 
 ### Removed
 

@@ -20,6 +20,7 @@ pub use clients::FsClientStore;
 pub use configs::FsConfigBackend;
 pub use deployments::FsDeploymentBackend;
 pub use packages::FsPackageBackend;
+pub(crate) use packages::{read_manifest, too_large, MAX_MANIFEST_BYTES};
 pub use spaces::FsSpaceStore;
 
 use std::ffi::OsString;

@@ -106,6 +106,7 @@ const ROLES: &[(&str, &[(&str, Role)])] = &[
             ("postgres::packages", Adapter),
             ("postgres::schema", Adapter),
             ("postgres::spaces", Adapter),
+            ("repository", Adapter),
             ("s3", Adapter),
             ("spaces", Adapter),
             ("tls", Adapter),

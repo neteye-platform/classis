@@ -195,8 +195,8 @@ Package Root compiled into the Client and the Server issued that certificate.
 Today the project's release run holds the only Package Signer, for the Client's
 own archives, so no other program can be delivered yet. The Server refuses a
 signature that does not verify, and offers no entry that carries no signature.
-Every artifact is uploaded to the Server, and a Client downloads from its own
-Server alone.
+Every artifact is uploaded to the Server, or read from the Package Repository it
+starts on, and a Client downloads from its own Server alone.
 
 **Transports.** The URL scheme in the Client's `endpoint` selects the transport:
 `wss://` for WebSocket, where the Server pushes changes within seconds, and
