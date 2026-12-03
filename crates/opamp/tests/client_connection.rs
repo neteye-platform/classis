@@ -161,6 +161,93 @@ async fn the_probe_connects_with_the_described_material_on_both_transports() {
     }
 }
 
+/// With no CA named, a server whose CA the system's trust store does not hold is refused on
+/// both transports: the built-in web roots are not a fallback, and the configured CA is the only
+/// other way to trust one.
+#[tokio::test]
+async fn without_a_ca_a_server_the_system_does_not_trust_is_refused() {
+    let pki = Pki::new();
+    let port = serve(&pki);
+    for scheme in ["wss", "https"] {
+        let unknown = Connection {
+            tls: ClientTls::default(),
+            ..connection(format!("{scheme}://localhost:{port}/v1/opamp"), &pki)
+        };
+        let error = opamp::client::connection::probe(&unknown, report)
+            .await
+            .expect_err("a CA the system does not hold");
+        assert!(!error.contains("secret"), "{scheme}: {error}");
+    }
+}
+
+/// The name of the variable that makes the test below run its body instead of spawning itself.
+const SYSTEM_STORE_CA: &str = "OPAMP_TEST_SYSTEM_STORE_CA";
+
+/// With no CA named, a CA the operating system's trust store holds is trusted on both transports —
+/// `wss://` as `https://`, which is what lets `enrol` and the connection that follows it agree.
+/// The store is made to hold the test CA through `SSL_CERT_FILE`, which the process reads when it
+/// builds its first verifier, so the body runs in a process of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_ca_both_transports_trust_what_the_system_store_holds() {
+    let pki = Pki::new();
+    let dir = std::env::temp_dir().join(format!("opamp-system-store-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let bundle = dir.join("ca.pem");
+    std::fs::write(&bundle, &pki.ca_pem).expect("bundle");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "the_system_store_is_trusted_by_both_transports",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("SSL_CERT_FILE", &bundle)
+        .env_remove("SSL_CERT_DIR")
+        .env(
+            SYSTEM_STORE_CA,
+            format!("{}\n{}", pki.ca_key_pem, pki.ca_pem),
+        )
+        .output()
+        .expect("run the body");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // A body renamed away would run no test and still succeed.
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the body did not run"
+    );
+}
+
+/// The body of the test above; it runs only there, in a process whose system store holds the CA.
+#[tokio::test]
+#[ignore = "runs in a process of its own, spawned by without_a_ca_both_transports_trust_what_the_system_store_holds"]
+async fn the_system_store_is_trusted_by_both_transports() {
+    let given = std::env::var(SYSTEM_STORE_CA).expect("spawned by its parent test");
+    let (key, ca) = given
+        .split_once("-----BEGIN CERTIFICATE-----")
+        .expect("a key and a certificate");
+    let pki = Pki {
+        ca_pem: format!("-----BEGIN CERTIFICATE-----{ca}"),
+        ca_key_pem: key.to_string(),
+    };
+    let port = serve(&pki);
+    for scheme in ["wss", "https"] {
+        let trusted = Connection {
+            tls: ClientTls::default(),
+            ..connection(format!("{scheme}://localhost:{port}/v1/opamp"), &pki)
+        };
+        opamp::client::connection::probe(&trusted, report)
+            .await
+            .unwrap_or_else(|e| panic!("{scheme}: {e}"));
+    }
+}
+
 /// An OpAMP endpoint never legitimately redirects, so the client does not follow one.
 #[tokio::test]
 async fn a_redirect_is_not_followed() {

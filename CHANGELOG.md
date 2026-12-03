@@ -11,8 +11,49 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.3.0]
+
+### Added
+
+- **`classis-server-cli`, the operator's commands for Spaces**, which the Server
+  answers over a local Unix socket: `space create`, `space list` and
+  `space rotate-key`, and `enrol-command`, which prints the one command that
+  installs a host and enrols it (against `public_url`; it refuses while that key
+  is unset). `--version` prints this build's version with no Server in front of
+  it. The Server binds that socket on every start, at the new `server.toml` key
+  `admin_socket`, default `/run/classis/admin.sock`. **Before upgrading:** where
+  the Server does not run as root, set `admin_socket` to a path its account can
+  write or provision that directory, or the Server exits at startup naming the
+  socket. `classis-server-cli` ships inside the Server's image on Linux
+  (`/usr/local/bin/classis-server-cli`, run with `docker exec`); it is in no release
+  asset.
+- **`server.toml` key `public_url`** — the base URL hosts reach the Server at
+  through its proxy, which `enrol-command` prints its install command against.
+  Optional; without it that command refuses, as the Server never guesses its own
+  public address. `https://` anywhere, `http://` only to a loopback IP
+  literal; a reverse-proxy path prefix is kept, user, password, query and
+  fragment refused. The Server still speaks plain HTTP; its proxy terminates
+  TLS.
+- **A host can install the Client from a URL.** On the Agent plane, outside
+  bearer admission, the Server serves `GET /v1/install.sh` and `/v1/install.ps1`
+  (compiled-in scripts) and `GET /v1/install/{os}/{arch}` — the Client archive of
+  the release this Server is built from, served only when that signed `supervisor`
+  package is in the store. **Before bootstrapping a host this way:** upload this
+  release's Client archive and its verified `.sig` to
+  `supervisor@<server-version>`, or the archive route answers `404`. A Windows
+  Server 2019 host installs over TLS 1.2, as its TLS stack has no TLS 1.3, so
+  the proxy must accept TLS 1.2 on the Server's hostname; every other host
+  installs over TLS 1.3.
+
 ### Changed
 
+- **The Client's `wss://` connection trusts the operating system's trust store,
+  as its `https://` requests already did**, instead of the web roots compiled
+  into it. A proxy whose certificate comes from a CA the host already trusts, a
+  private one included, now works for `enrol` and for the connection that
+  follows it with no `[tls] ca_file`; a host that relied on the compiled-in
+  roots needs its operating system to trust that CA. `ca_file` still replaces
+  the store.
 - **A host is admitted by a bearer access token, not a client certificate**.
   A host enrols with the enrolment key of its Space
   (`supervisor enrol <base-url> <key>`), which writes `state.json` in its state
