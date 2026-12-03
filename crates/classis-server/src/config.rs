@@ -62,8 +62,9 @@ pub struct ServerConfig {
     /// named.
     pub packages_dir: Option<IgnoredAny>,
     /// Where the artifacts' bytes are kept: the filesystem under `data_dir`, or a bucket of an
-    /// S3-compatible object store.
-    #[serde(default)]
+    /// S3-compatible object store. Refused beside `[packages.repository]`, so whether the
+    /// configuration holds the section is kept.
+    #[serde(default, deserialize_with = "BlobsConfig::given")]
     pub blobs: BlobsConfig,
     /// Where the Server keeps its records: files under `data_dir`, or one PostgreSQL database.
     #[serde(default)]
@@ -216,6 +217,9 @@ pub struct BlobsConfig {
     pub store: String,
     /// The bucket, when `store = "s3"`; refused beside `store = "fs"`.
     pub s3: Option<S3BlobsConfig>,
+    /// Whether the configuration holds the section, which the default does not.
+    #[serde(skip)]
+    pub(crate) given: bool,
 }
 
 impl Default for BlobsConfig {
@@ -223,6 +227,7 @@ impl Default for BlobsConfig {
         BlobsConfig {
             store: default_blob_store(),
             s3: None,
+            given: false,
         }
     }
 }
@@ -232,6 +237,13 @@ fn default_blob_store() -> String {
 }
 
 impl BlobsConfig {
+    /// The section as the configuration holds it, marked as given.
+    fn given<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut blobs = BlobsConfig::deserialize(deserializer)?;
+        blobs.given = true;
+        Ok(blobs)
+    }
+
     /// The bucket's settings when the store is S3, `None` when it is the filesystem.
     #[must_use]
     pub fn s3(&self) -> Option<&S3BlobsConfig> {
@@ -621,6 +633,9 @@ pub struct PackagesConfig {
     /// load, as an expired one is. Read at start.
     #[serde(default)]
     pub revoked_signers: Vec<String>,
+    /// The Package Repository the Server reads its Packages from at startup, and writes none to.
+    /// Without it the Packages are uploaded through the REST API and kept as `[blobs]` says.
+    pub repository: Option<RepositoryConfig>,
 }
 
 impl PackagesConfig {
@@ -634,7 +649,44 @@ impl PackagesConfig {
     }
 
     fn check(&self) -> Result<(), String> {
-        self.revoked_signers().map(|_| ())
+        self.revoked_signers()?;
+        match &self.repository {
+            Some(repository) => repository.path().map(|_| ()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The `[packages.repository]` section: the directory of the Package Repository. The Server only
+/// lists and reads it, so it needs no more than read access.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryConfig {
+    /// The directory that holds the repository. Neither its owner nor its mode is checked: it may
+    /// be a read-only mount, the signatures protect what an Agent installs, and nothing in it is
+    /// secret. Optional only so that a section without it is refused naming the key.
+    pub path: Option<PathBuf>,
+}
+
+impl RepositoryConfig {
+    /// The directory of the repository.
+    ///
+    /// # Errors
+    /// Returns an error naming the key when `path` is not set, or is empty.
+    pub fn path(&self) -> Result<&Path, String> {
+        match self.path.as_deref() {
+            Some(path) if !path.as_os_str().is_empty() => Ok(path),
+            Some(_) => Err(
+                "[packages.repository] path is empty — name the directory of the Package \
+                 Repository"
+                    .to_string(),
+            ),
+            None => Err(
+                "[packages.repository] has no path — set path to the directory of the Package \
+                 Repository"
+                    .to_string(),
+            ),
+        }
     }
 }
 
@@ -1240,6 +1292,16 @@ impl ServerConfig {
         self.blobs.check()?;
         self.database.check()?;
         self.packages.check()?;
+        // With a repository the artifacts have no other place: a [blobs] section beside it would
+        // name a store that keeps nothing.
+        if self.packages.repository.is_some() && self.blobs.given {
+            return Err(
+                "[packages.repository] and [blobs] are both set — the Server reads its Packages \
+                 and their artifacts from the Package Repository and keeps none of its own; \
+                 remove [blobs]"
+                    .to_string(),
+            );
+        }
         // The two planes are two listeners. Addresses that collide would surface as the
         // second bind failing with "address already in use" — a message about sockets for what is
         // really a configuration mistake, so it is refused here, by name.
@@ -1293,6 +1355,13 @@ impl ServerConfig {
             check_public_url(url)?;
         }
         self.check_secure()
+    }
+
+    /// Whether the artifacts are kept under `data_dir/blobs/`: neither a bucket nor a Package
+    /// Repository holds them.
+    #[must_use]
+    pub fn filesystem_blobs(&self) -> bool {
+        self.blobs.s3().is_none() && self.packages.repository.is_none()
     }
 
     /// The lifetime of the tokens this Server issues: `token_lifetime_secs`,
@@ -2826,6 +2895,85 @@ mod tests {
                 .expect("loads")
                 .environment_notice(),
             None
+        );
+    }
+
+    /// `[packages.repository]`: absent by default; `path` names the directory, from the file or
+    /// the environment. Beside `[blobs]`, without `path`, with an empty one or with a key it does
+    /// not know, it stops the startup naming the keys.
+    #[test]
+    fn a_package_repository_names_its_directory_and_no_blob_store() {
+        let load = |text: &str| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("server.toml");
+            std::fs::write(&path, format!("{TLS}{text}")).expect("write");
+            ServerConfig::load(&path)
+        };
+        let path = |config: &ServerConfig| {
+            config
+                .packages
+                .repository
+                .as_ref()
+                .map(|repository| repository.path().expect("a path").to_path_buf())
+        };
+        let repository = "[packages.repository]\npath = \"/srv/repository\"\n";
+
+        let config = load("").expect("the default");
+        assert_eq!(path(&config), None);
+        assert!(config.filesystem_blobs());
+        let config = load(repository).expect("a directory");
+        assert_eq!(path(&config), Some(PathBuf::from("/srv/repository")));
+        assert!(
+            !config.filesystem_blobs(),
+            "the repository holds the artifacts"
+        );
+        let mut pairs = TLS_VARIABLES.to_vec();
+        pairs.push((
+            "CLASSIS_SERVER__PACKAGES__REPOSITORY__PATH",
+            "/srv/from-env",
+        ));
+        let config = ServerConfig::load_layered(None, variables(&pairs))
+            .expect("from the environment")
+            .config;
+        assert_eq!(path(&config), Some(PathBuf::from("/srv/from-env")));
+
+        for (text, named) in [
+            (
+                format!("{repository}[blobs]\nstore = \"fs\"\n"),
+                vec!["[packages.repository]", "[blobs]"],
+            ),
+            (
+                format!("{repository}[blobs]\n"),
+                vec!["[packages.repository]", "[blobs]"],
+            ),
+            (
+                "[packages.repository]\n".to_string(),
+                vec!["[packages.repository]", "path"],
+            ),
+            (
+                "[packages.repository]\npath = \"\"\n".to_string(),
+                vec!["[packages.repository] path"],
+            ),
+            (
+                format!("{repository}rescan_secs = 60\n"),
+                vec!["rescan_secs"],
+            ),
+        ] {
+            let refused = load(&text).expect_err(&text);
+            for name in named {
+                assert!(refused.contains(name), "{text}: {refused}");
+            }
+        }
+        let mut pairs = TLS_VARIABLES.to_vec();
+        pairs.push(("CLASSIS_SERVER__BLOBS__STORE", "fs"));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("server.toml");
+        std::fs::write(&file, format!("{TLS}{repository}")).expect("write");
+        let refused = ServerConfig::load_layered(Some(&file), variables(&pairs))
+            .expect_err("[blobs] from the environment beside the repository");
+        assert!(
+            refused.contains("[packages.repository]") && refused.contains("[blobs]"),
+            "{refused}"
         );
     }
 

@@ -1731,7 +1731,8 @@ naming the key; remove it.
 A download goes to this Client's own Server origin — the scheme, host and port
 of its OpAMP endpoint, `wss` mapped to `https` (and `ws` to `http`, which the
 endpoint may only be on the loopback) — and nowhere else. Every artifact is
-uploaded to the Server, so there is no other source to allow.
+uploaded to the Server or read from its Package Repository, and served by the
+Server, so there is no other source to allow.
 
 - **A path is resolved against that origin.** It is what the Server offers for
   every artifact.

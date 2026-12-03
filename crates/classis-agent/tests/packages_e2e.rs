@@ -2,7 +2,8 @@
 //! the real Client binary running a `command` Supervisor that consents to package updates — which
 //! artifact it gets is the Server's choice, not this configuration's. The Client downloads the
 //! offered artifact, verifies its content hash and Ed25519 signature, swaps it over the managed
-//! binary, health-gates the restart, and reports `Installed` — visible in the fleet view.
+//! binary, health-gates the restart, and reports `Installed` — visible in the fleet view. The
+//! Package comes from an upload, or from a Package Repository the Server reads at startup.
 
 mod common;
 
@@ -150,11 +151,199 @@ async fn a_signed_package_is_downloaded_verified_swapped_and_reported_installed(
         .expect("put entry");
 
     let (addr, state, dir) = spawn_server(store).await;
+    installed_end_to_end(addr, &state, dir.path(), &set, Some(signature)).await;
+}
 
+/// The same with a Package Repository in place of the upload: another party wrote the artifact and
+/// its manifest, the signature inside, into a directory, and the Server only reads it. The Client
+/// still downloads the artifact from the Server, and from nowhere else. When the Server starts
+/// again on a repository that no longer holds the Package, the Agent whose assignment pins it is
+/// offered nothing: the Client keeps the version it runs and uninstalls nothing.
+#[tokio::test]
+async fn a_package_read_from_a_repository_is_installed_and_kept_once_the_repository_lacks_it() {
+    let artifact = std::fs::read(env!("CARGO_BIN_EXE_stub_agent")).expect("read stub");
+    let hash = <sha2::Sha256 as sha2::Digest>::digest(&artifact);
+    let signature = common::package_roots()
+        .signer
+        .sign(&classis_core::package::statement(
+            "managed-agent",
+            "2.0.0",
+            &hash,
+        ));
+    let root = tempfile::tempdir().expect("repository");
+    std::fs::create_dir_all(root.path().join("blobs")).expect("blobs/");
+    std::fs::create_dir_all(root.path().join("packages")).expect("packages/");
+    std::fs::write(root.path().join("blobs").join(hex::encode(hash)), &artifact)
+        .expect("write the blob");
+    let host = this_host();
+    let manifest = root.path().join("packages/managed-agent@2.0.0.json");
+    std::fs::write(
+        &manifest,
+        serde_json::to_vec(&serde_json::json!({
+            "agent_type": "managed-agent",
+            "version": "2.0.0",
+            "entries": [{
+                "os": host.os,
+                "arch": host.arch,
+                "sha256": hex::encode(hash),
+                "size": artifact.len(),
+                "signature_hex": hex::encode(&signature),
+            }],
+        }))
+        .expect("manifest"),
+    )
+    .expect("write the manifest");
+    let set =
+        classis_server::packages::PackageId::new("managed-agent", "2.0.0").expect("package id");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let admission = common::Admission::new(dir.path());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let first = Served::start(
+        dir.path(),
+        repository_store(root.path()),
+        &admission,
+        listener,
+    );
+    let addr = first.addr;
+    admission
+        .enrol(addr, &dir.path().join("client-state"))
+        .await;
+    let installed = installed_end_to_end(addr, &first.state, dir.path(), &set, None).await;
+    first.stop().await;
+
+    // The repository no longer holds the Package, and the Server starts again on its records, at
+    // the address the Client knows.
+    std::fs::remove_file(&manifest).expect("remove the manifest");
+    let listener = std::net::TcpListener::bind(addr).expect("bind the same address again");
+    let second = Served::start(
+        dir.path(),
+        repository_store(root.path()),
+        &admission,
+        listener,
+    );
+    let reported = |state: &AppState| {
+        view(&state.snapshot(), "myagent")
+            .filter(|agent| agent.connected)
+            .map(|agent| agent.sequence_num)
+    };
+    let back = wait_until("the Client to report to the Server started again", || {
+        reported(&second.state)
+    })
+    .await;
+    // Two reports later the Client has had the Server's answer to the first, which offers
+    // nothing, and reported what it runs after it.
+    wait_until("two more reports", || {
+        reported(&second.state).filter(|now| *now >= back + 2)
+    })
+    .await;
+    let snapshot = second.state.snapshot();
+    let agent = view(&snapshot, "myagent").expect("the agent");
+    assert_eq!(
+        agent.assigned_package, "managed-agent@2.0.0",
+        "still pinned"
+    );
+    let package = agent
+        .packages
+        .iter()
+        .find(|p| p.name == "managed-agent")
+        .expect("the package it reports");
+    assert_eq!(
+        (package.status.as_str(), package.version.as_str()),
+        ("Installed", "2.0.0"),
+        "the Agent keeps the version it runs"
+    );
+    assert_eq!(
+        std::fs::read(&installed.managed).expect("the program is still there"),
+        artifact,
+        "the program is the one installed"
+    );
+    let record = std::fs::read_to_string(&installed.record).expect("the installation record");
+    assert!(record.contains("2.0.0"), "nothing is uninstalled: {record}");
+}
+
+/// The package store on the Package Repository in `root`, its signatures checked up to the test
+/// Package Roots, as the binary opens it.
+fn repository_store(root: &Path) -> PackageStore {
+    let repository =
+        classis_server::repository::Repository::open(root).expect("open the repository");
+    PackageStore::from_repository(
+        repository.name(),
+        repository.read().expect("read the repository"),
+        Box::new(repository.blobs()),
+    )
+    .with_verifier(Box::new(common::server_verifier()))
+}
+
+/// A Server on the records under `dir` and on `store`, its Agent plane served on `listener` as the
+/// binary serves it, until it is stopped: a second one on the same records and the same address is
+/// the first one started again.
+struct Served {
+    addr: std::net::SocketAddr,
+    state: Arc<AppState>,
+    handle: opamp::server::listen::Handle,
+    serving: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl Served {
+    fn start(
+        dir: &Path,
+        store: PackageStore,
+        admission: &common::Admission,
+        listener: std::net::TcpListener,
+    ) -> Served {
+        let state = Arc::new(
+            AppState::new(dir.join("fleet-configs"))
+                .expect("configs")
+                .with_packages(Some(PackageOffering::new(dir, store).expect("deployments"))),
+        );
+        let addr = listener.local_addr().expect("addr");
+        let handle = opamp::server::listen::Handle::new();
+        let serving = tokio::spawn(
+            classis_server::listen::plane(listener, 64, handle.clone())
+                .serve(admission.app(state.clone())),
+        );
+        Served {
+            addr,
+            state,
+            handle,
+            serving,
+        }
+    }
+
+    /// Cuts every connection, the Agents' WebSocket sessions among them, and waits until the
+    /// listener is closed.
+    async fn stop(self) {
+        self.handle.shutdown();
+        self.serving
+            .await
+            .expect("the Server ends")
+            .expect("the Server served");
+    }
+}
+
+/// What an installation left for a test to look at: the managed program, the record of the
+/// installation, and the running Client.
+struct Installed {
+    managed: std::path::PathBuf,
+    record: std::path::PathBuf,
+    _client: ClientUnderTest,
+}
+
+/// The real Client of the host enrolled under `dir`, on the Server at `addr` whose state is
+/// `state`: the rollout act releases `set` — writing `signature` onto its entry first, when one
+/// is given — and the Client downloads it, verifies it, swaps it in, and reports it `Installed`.
+async fn installed_end_to_end(
+    addr: std::net::SocketAddr,
+    state: &AppState,
+    dir: &Path,
+    set: &classis_server::packages::PackageId,
+    signature: Option<Vec<u8>>,
+) -> Installed {
     // The managed binary starts as a copy of the stub, in the Supervisor's own `program/`
     // directory — which is what a bare `command` names, and what consents to the update.
     // The package swap replaces it there.
-    let state_dir = dir.path().join("client-state");
+    let state_dir = dir.join("client-state");
     let program_dir = state_dir.join("supervisors/myagent/program");
     std::fs::create_dir_all(&program_dir).expect("create the program dir");
     let managed = program_dir.join("managed-agent");
@@ -164,7 +353,7 @@ async fn a_signed_package_is_downloaded_verified_swapped_and_reported_installed(
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&managed, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
-    let marker = dir.path().join("marker");
+    let marker = dir.join("marker");
     let toml = format!(
         concat!(
             "endpoint = \"ws://{addr}/v1/opamp\"\n",
@@ -182,10 +371,11 @@ async fn a_signed_package_is_downloaded_verified_swapped_and_reported_installed(
         state = state_dir.to_string_lossy(),
         marker = marker.to_string_lossy(),
     );
-    let config_path = dir.path().join("supervisor.toml");
+    let config_path = dir.join("supervisor.toml");
     std::fs::write(&config_path, toml).expect("write supervisor.toml");
 
-    let _client = spawn_client(&config_path);
+    let client = spawn_client(&config_path);
+    let host = this_host();
 
     // A saved Set reaches nobody: the rollout act releases it, retried until the
     // Agent has reported and can be assigned — which is the decision, not an accident of the
@@ -193,9 +383,9 @@ async fn a_signed_package_is_downloaded_verified_swapped_and_reported_installed(
     wait_until("the rollout act to reach the agent", || {
         state
             .rollout_deployment(&ring_holding_signed(
-                &state,
-                &set,
-                Some((&this_host(), signature.clone())),
+                state,
+                set,
+                signature.clone().map(|signature| (&host, signature)),
             ))
             .ok()
             .filter(|assigned| *assigned >= 1)
@@ -227,9 +417,13 @@ async fn a_signed_package_is_downloaded_verified_swapped_and_reported_installed(
     // The managed process ran the swapped-in binary (the marker exists) and the persisted record
     // survives — a restart is not re-offered the same package.
     assert!(marker.exists(), "the swapped binary ran");
-    assert!(state_dir
-        .join("supervisors/myagent/installed-package.json")
-        .exists());
+    let record = state_dir.join("supervisors/myagent/installed-package.json");
+    assert!(record.exists());
+    Installed {
+        managed,
+        record,
+        _client: client,
+    }
 }
 
 /// The preflight, reached through the `command` kind's own configuration: `version_args`

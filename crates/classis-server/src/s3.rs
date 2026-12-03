@@ -875,6 +875,7 @@ mod tests {
         let blobs = |config: &S3BlobsConfig| BlobsConfig {
             store: "s3".to_string(),
             s3: Some(again(config)),
+            given: true,
         };
 
         let store = PackageStore::open_with(dir.path().to_path_buf(), &blobs(&config))

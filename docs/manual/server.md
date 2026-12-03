@@ -45,8 +45,10 @@ foreground process — unlike the Client, it does not install itself as a servic
 - **Tracks the fleet**: which Agents exist, what they report, whether they are
   connected, healthy, and in sync, which Deployment claims them and what it
   would release, and which packages they have installed.
-- **Distributes packages**: versioned Sets of uploaded, signed artifacts, held
-  by a Deployment beside its Configurations — released only by an explicit
+- **Distributes packages**: versioned Sets of signed artifacts, uploaded or read
+  from a
+  [Package Repository](#a-package-repository-packages-another-party-writes),
+  held by a Deployment beside its Configurations — released only by an explicit
   rollout act, and only ever forwards: a Package reaches an Agent when it is an
   upgrade over the version that Agent reports installed, never when it would
   move it back or leave it where it is.
@@ -109,7 +111,7 @@ is one deliberate line, `listen = "0.0.0.0:4320"`.
 | `/v1/opamp`                                    | The OpAMP endpoint. `GET` upgrades to WebSocket, `POST` is the plain-HTTP exchange — the same path serves both. Needs `Authorization: Bearer <access token>`.                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/v1/packages/{agent_type}/{version}/file` | An artifact's bytes: the one `/api/v1` route that belongs to the Agents, because the `download_url` in a package offer is a path the Client resolves against _its own_ endpoint. It sits outside the Operator plane's `[rest.auth]` and, like `/v1/opamp`, needs the host's access token. A host is served only the artifact offered to one of its own Agents, and every other request is answered `404` ([A host fetches only what its Agents are offered](#a-host-fetches-only-what-its-agents-are-offered)). |
 | `/v1/install.sh`, `/v1/install.ps1`            | The two install scripts, served to a host that holds no credential yet — a host fetches one and pipes it to `sh`/PowerShell to install the Client and enrol it ([How a host joins the fleet](#how-a-host-joins-the-fleet)). `GET`; no token. Their bytes are compiled into the Server and identical for every host.                                                                                                                                                                                             |
-| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts. `GET`; no token. The platform is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                                                                                       |
+| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts. `GET`; no token. The platform is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version, or written into the Package Repository, is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                                              |
 
 The Agent plane asks no peer for a client certificate. `/v1/enrol`, `/v1/token`
 and the install routes stand outside bearer admission — a host that has not
@@ -356,6 +358,9 @@ Optional. Where the artifacts' bytes are kept: one file per artifact under
 `data_dir/blobs/`, the default, or one object per artifact in a bucket of an
 S3-compatible object store. Both are supported in production; the bytes pass
 through the Server in both directions, and no Agent ever reaches the store.
+Beside [`[packages.repository]`](#packagesrepository) the section stops the
+start: the Server then reads the artifacts from the Package Repository and keeps
+none of its own.
 
 ```toml
 [blobs]
@@ -576,6 +581,32 @@ years and nothing else ends it earlier.
 fingerprint of a certificate; the release's certificate is
 `packaging/package-signer.der`.
 
+#### `[packages.repository]`
+
+Optional; absent means the Packages are uploaded through the REST API and kept
+as [`[blobs]`](#blobs) says. Present, the Server reads its Packages from the
+[Package Repository](#a-package-repository-packages-another-party-writes) in a
+directory, once, when it starts, and writes none to it.
+
+```toml
+[packages.repository]
+path = "/srv/classis/repository"
+```
+
+`path` is the directory of the repository. The Server checks neither its owner
+nor its mode, and it may be a read-only mount: the Server only lists and reads
+it. The records stay where [`[database]`](#database) keeps them, in PostgreSQL
+for example.
+
+These stop the start, naming the keys or the path:
+
+- `[packages.repository]` beside `[blobs]`: with a repository the Server keeps
+  no artifact of its own.
+- A section without `path`, or with an empty one.
+- A `path` that does not exist, or is not a directory.
+- Records that hold an uploaded Package, which the repository would hide
+  ([Moving uploaded Packages into a Package Repository](#moving-uploaded-packages-into-a-package-repository)).
+
 ### `[admission_throttle]`
 
 Optional; absent means the defaults shown. See
@@ -662,6 +693,11 @@ store the layout is:
 
 A Space's file is named by its name in lowercase; the name as it was created is
 inside.
+
+With [`[packages.repository]`](#packagesrepository) the Packages and their
+artifacts are the Package Repository's: `packages/` holds no file, and `blobs/`
+is neither created nor read. With PostgreSQL beside it, the Server keeps nothing
+under `data_dir`.
 
 - **Owner-only.** The Server creates `data_dir` and every directory in it `0700`
   and writes every file `0600`: an Agent's reported configuration may hold
@@ -1128,7 +1164,9 @@ operator's press.
 ## Packages and Deployments: distributing software
 
 The Packages live in `data_dir/packages/` and their artifacts in
-`data_dir/blobs/` or the bucket of [`[blobs]`](#blobs); the Server declares the
+`data_dir/blobs/` or the bucket of [`[blobs]`](#blobs) — or both in the
+[Package Repository](#a-package-repository-packages-another-party-writes) of
+[`[packages.repository]`](#packagesrepository); the Server declares the
 capability only while the store holds a Package. Two objects, and the split is
 the whole of the model:
 
@@ -1221,9 +1259,11 @@ upstream release's file name work as they are: `macos` and `osx` mean `darwin`,
 Server has never heard of is stored as given rather than refused — the fleet may
 run a system nobody here anticipated.
 
-**Every artifact is uploaded.** The Server holds what it offers and sends no
-request for a package anywhere; a Client fetches from its own Server's origin
-alone (see [the Client](client.md#where-a-download-may-come-from)).
+**Every artifact is uploaded**, or read from the
+[Package Repository](#a-package-repository-packages-another-party-writes) the
+Server starts on. The Server holds what it offers and sends no request for a
+package anywhere; a Client fetches from its own Server's origin alone (see
+[the Client](client.md#where-a-download-may-come-from)).
 
 **Sign each entry** on its own route. A signature is the certificate of the
 Package Signer that made it and that signer's Ed25519 signature, in one DER
@@ -1502,9 +1542,163 @@ toward [the throttle](#repeated-failures-are-throttled). Each download, served
 or refused, takes a token from the host's bucket
 ([How often a host may be heard](#how-often-a-host-may-be-heard)).
 
-A `404` for an Agent that was offered an artifact therefore means one of two
+A `404` for an Agent that was offered an artifact therefore means one of three
 things: the Agent now reports another Agent type than the Package was built for,
-or a later rollout changed what it is offered.
+a later rollout changed what it is offered, or the Package Repository the Server
+started on
+[no longer holds the Package](#a-package-the-repository-no-longer-holds).
+
+## A Package Repository: Packages another party writes
+
+A Package Repository is a directory of static files that holds Packages. One
+party writes it — a person, a CI pipeline, or an operator of the product — and
+the Server only reads it, once, when it starts. It is like a yum repository: it
+is not a service and runs no process. Many Servers can read one repository, and
+they need no coordination, because none of them writes.
+
+The repository holds only what can be installed. Deployments, rollouts,
+assignments and Agents stay in the records of the Server, where
+[`[database]`](#database) keeps them: the repository says what is available, and
+the Server decides what is released and to whom. The Server reads one with
+[`[packages.repository]`](#packagesrepository).
+
+### Its layout
+
+```text
+<path>/
+├── packages/
+│   └── otelcol@1.19.0.json      one manifest per Package
+└── blobs/
+    └── 6c8a…64 hex digits…      one Blob per SHA-256
+```
+
+A manifest is `packages/<agent_type>@<version>.json`. It holds the identity of
+the Package and one entry per platform:
+
+```json
+{
+  "agent_type": "otelcol",
+  "version": "1.19.0",
+  "entries": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "sha256": "6c8a…64 lowercase hex digits…",
+      "size": 48213504,
+      "signature_hex": "3082…the .sig of the release…"
+    }
+  ]
+}
+```
+
+- The name of the file must match `agent_type` and `version` in it.
+- A field the format does not name is refused.
+- `sha256` names the Blob, `blobs/<sha256>`, and `size` is its length in bytes.
+- `signature_hex` is the signature of the entry in hex, as the `.sig` of a
+  release holds it. An entry without one is listed, and offered to nobody.
+
+This is the format of the files under `<data_dir>/packages/` of a Server that
+keeps its Packages on the filesystem, so its data directory is a repository too.
+
+Under `packages/`, the Server reads only names that end in `.json` and do not
+start with `.`. Under `blobs/`, it reads only names of 64 lowercase hex digits.
+It ignores every other file, and everything outside `packages/` and `blobs/`; a
+directory with neither holds no Package.
+
+### What the Server does with it
+
+- **It reads the directory once, when it starts.** The manifests it reads then
+  are the Packages it holds until it stops. A manifest written later is read at
+  the next start; a Blob removed or replaced meanwhile fails its download, or is
+  refused by the Client's own hash and signature checks.
+- **It checks every signature** up to the Package Roots, as for an uploaded
+  Package. A signature that does not verify, or that a Package Signer in
+  [`revoked_signers`](#packages) made, withholds its entry: the entry is
+  `missing` and offered to nobody, and a warning names it.
+- **It sets aside a manifest that is not well formed, and starts.** Its Package
+  is not loaded, and one warning names the manifest and why:
+  - a manifest larger than 256 KiB;
+  - a manifest that does not parse, holds an unknown field, or whose name does
+    not match its identity;
+  - a manifest that names a Blob the directory does not hold, or holds at
+    another size.
+
+  The other Packages load.
+- **It reads only regular files.** Where a manifest or a Blob belongs, a named
+  pipe, a device or a directory is no file the Server reads: the manifest is set
+  aside, so is a manifest that names such a Blob, and a download that finds one
+  fails at once. Neither the start nor a download waits on it.
+- **It does not hash the Blobs again.** It reads each Blob's size, as for a
+  bucket: a Blob whose bytes do not match its name is served, and the Client's
+  own checks refuse it.
+- **It serves the downloads from the directory.** The bytes pass through the
+  Server: an Agent never reaches the repository. The
+  [install route](#the-install-one-liner) serves the `supervisor` Package of
+  this release from it too.
+- **It refuses every write.** A REST write or delete of a Package, an entry or
+  a signature gets `409`, and the message names the repository. Write the
+  change into the repository instead, and start the Server again.
+
+### A Package the repository no longer holds
+
+The records may hold a Deployment with a Package that the repository the Server
+starts on does not hold — written by an earlier release, and left out of this
+one. That Package is missing, not deleted:
+
+- **The Deployments that hold it do not change.** Their view marks it, in each
+  entry of `packages`, with `"availability": "missing"` in place of
+  `"present"`.
+- **A rollout of such a Deployment gets `409`**, and the message names the
+  missing Packages, as it names unsigned entries.
+- **An Agent whose assignment pins it is offered nothing.** It keeps the
+  version it runs, and its Client uninstalls nothing.
+- **Its downloads get `404`.**
+
+Started again on a repository that holds the Package, the Server offers it again
+with no other act. To move on instead, put the Package that replaces it into the
+Deployment, or take the missing one out, and roll the Deployment out.
+
+### Moving uploaded Packages into a Package Repository
+
+With `[packages.repository]`, the Server reads no Package from its records. If
+the records hold an uploaded Package, the start stops and names it, so that no
+Package is hidden.
+
+This procedure is for a Server whose records are on the filesystem. Its data
+directory is a repository already:
+
+1. Stop the Server. Copy `<data_dir>/packages/` and `<data_dir>/blobs/` into
+   the repository, or set `path` to a copy of the data directory. Where
+   [`[blobs]`](#blobs) keeps the artifacts in a bucket, copy its
+   `<prefix>blobs/` into the repository's `blobs/` instead.
+2. Delete the files under `<data_dir>/packages/`. The Deployments and the
+   assignments are other files, and they stay as they are.
+3. Remove `[blobs]`, set `[packages.repository]`, and start the Server.
+
+The Deployments name their Packages by identity, so they hold the same Packages
+when they are read from the repository.
+
+Moving the uploaded Packages of a Server whose records are in PostgreSQL is not
+covered: their manifests are rows of the database, and no tool writes them into
+a repository. Deleting them through the REST API is no way around it: a Package
+an assignment pins cannot be deleted, and one that is deleted leaves every
+Deployment that held it.
+
+### When a directory is fit for production
+
+A directory is fit for production when one party writes it once, before the
+Server starts, and nothing changes it while the Server runs: for example a
+volume that a step before the Server fills from a release image.
+
+- **The Server reads it once.** What is written into it later reaches the fleet
+  only after a restart, and what changes under a running Server is served as it
+  is then.
+- **Whoever writes the directory decides what the Server reads.** The Server
+  follows symbolic links in it, so a link can name any file of the Server's
+  host that its account can read. An Agent still installs only an entry a
+  Package Signer signed.
+- **`path` is resolved once, at the start.** A `path` that is a symbolic link
+  pointed at another directory later is read at the next start.
 
 ## The REST API
 
@@ -1546,6 +1740,14 @@ loopback.
 
 The package routes answer `404` while package delivery is not configured on this
 Server.
+
+On a Server that reads its Packages from a
+[Package Repository](#a-package-repository-packages-another-party-writes), every
+`PUT` and `DELETE` of a Package, an entry or a signature is answered `409`,
+naming the repository. Each Package of a Deployment carries `availability`,
+`present` or `missing`, and a rollout of a Deployment that holds a `missing` one
+is answered `409`, naming it
+([A Package the repository no longer holds](#a-package-the-repository-no-longer-holds)).
 
 ### Whom a rollout actually reaches
 
@@ -2031,8 +2233,8 @@ surface for them.
   one token of `[agent_rate_limit]`, whatever it carries. The Operator plane is
   not rate-limited; it is guarded by `[rest.auth]` and `[admission_throttle]`.
 - **It does not fetch packages from anywhere.** Every artifact is uploaded to
-  it; it makes no outbound request for a package and holds no credential for a
-  source.
+  it, or read from the directory of its Package Repository; it makes no
+  outbound request for a package and holds no credential for a source.
 - **It does not have the last word on a signature.** It refuses one that does
   not verify, but each Client checks again, and its own check decides what is
   installed.

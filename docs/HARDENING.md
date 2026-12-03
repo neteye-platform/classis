@@ -88,8 +88,9 @@ the project already has:
   Server**: every package is verified up to the Package Roots compiled into the
   Client, the Server offers no entry that carries no signature, and every
   download hop is held to `https://` and the Client's own Server origin before a
-  request is sent. Every artifact is uploaded: the Server sends no request for a
-  package anywhere and holds no source credential.
+  request is sent. Every artifact is uploaded, or read from the directory of the
+  Server's Package Repository: the Server sends no request for a package
+  anywhere and holds no source credential.
 - **A connection cap per plane and bounded HTTP/2**: `max_connections` closes a
   connection past the cap on accept, while the held ones keep working; HTTP/2
   allows 100 concurrent streams per connection and drops a peer that leaves a

@@ -22,9 +22,11 @@ true.
  operator ── REST / bundled UI ──▶ Operator plane :4321 ─┐
                                                          │  Server (Linux)
  Client ──── OpAMP, bearer token ──▶ Agent plane :4320 ──┘   │
-   │                                                         └─▶ data_dir: fleet state,
-   │                                                             spaces, clients,
-   │                                                             artifacts by SHA-256
+   │                                                         ├─▶ data_dir: fleet state,
+   │                                                         │   spaces, clients,
+   │                                                         │   artifacts by SHA-256
+   │                                                         └─▶ Package Repository, another
+   │                                                             party's directory, read once
    ├── Supervisor Endpoint (loopback) ◀── a Collector's opampextension
    ├── Managed Processes: Collector, any command — where a process account is registered, under
    │     it, started by the second service over a Unix socket or named pipe
@@ -46,9 +48,10 @@ true.
   Collector reports through its own `opampextension` to the Supervisor Endpoint,
   which admits only the process its Supervisor started.
 - **Package downloads** come from the Server alone: every artifact is uploaded
-  to it, and a Client fetches only from its own Server's origin. What arrives is
-  checked against its hash and its signature, made by a Package Signer that a
-  Package Root compiled into the Client issued.
+  to it, or read at startup from the Package Repository another party wrote
+  into a directory for it, and a Client fetches only from its own Server's
+  origin. What arrives is checked against its hash and its signature, made by a
+  Package Signer that a Package Root compiled into the Client issued.
 - **The service manager** starts the Client and restarts it after a self-update.
   Where a process account is registered, it also runs the second service, which
   starts the Managed Processes under that account.
@@ -137,7 +140,17 @@ module has no role.
   the `PackageStore` in `packages`, the bytes in `data_dir` or, with
   `[blobs] store = "s3"`, in one bucket of an S3-compatible store through the
   adapter in `s3`, which bridges the synchronous port onto a runtime of its own
-  (`bridge`);
+  (`bridge`). With `[packages.repository]` the `PackageStore` holds no backend
+  and writes nothing: `PackageStore::from_repository` takes the Packages the
+  adapter in `repository` read once, at startup, from a Package Repository in a
+  directory, the repository's `RepositoryBlobs` is the `BlobStore` the
+  downloads read, and every write is refused naming the repository. The adapter
+  reads each manifest through `fs::read_manifest`, the format the filesystem
+  package backend writes, with `std::fs` alone, opening only regular files and
+  none in a way that waits; a manifest that is not well formed, or names a Blob
+  the directory lacks, is set aside with a warning rather than failing the
+  startup. A Package that a Deployment holds and the store does not is
+  missing: `PackageStore::missing_in` names it, and the rollout is refused;
   `SpaceStore` in `space_store`, under the `Spaces` service in `spaces`, which
   keeps each Space's whole enrolment key; `ClientStore` in `client_store`, which
   holds each client's Space, the SHA-256 of its secret and the SHA-256 and
@@ -157,8 +170,10 @@ module has no role.
   `PackageStore::with_backend`, `PackageOffering::with_deployments`,
   `Spaces::new`, `Enrolment::new` — and `lib.rs` chooses the adapters by
   `[database]` in `Records`, which `AppState::on`, `PackageStore::open_on`,
-  `PackageOffering::on` and `Enrolment::on` take, and wires the filesystem
-  adapters in `AppState::new`, `PackageStore::open` and `PackageOffering::new`.
+  `PackageStore::on_repository` — which refuses records that hold an uploaded
+  Package — `PackageOffering::on` and `Enrolment::on` take, and wires the
+  filesystem adapters in `AppState::new`, `PackageStore::open` and
+  `PackageOffering::new`.
   `migrate` is the one module that reads the layout of an older Server, for
   `server migrate`, and nothing in the running Server calls it.
 - **Server listeners** — both planes speak plain HTTP behind a reverse proxy
@@ -359,7 +374,11 @@ hash and signature in `packages`, and the Supervisor swaps the program, keeps
 the previous one for its grace period and rolls back if the new one does not
 stay up. The Client's own package goes through `update` instead: a version
 directory beside the running one, a self-check, the `current` pointer moved, and
-a restart on probation that commits or rolls back.
+a restart on probation that commits or rolls back. On a Server with
+`[packages.repository]`, no operator uploads or signs anything: `repository`
+reads the Packages, their signatures inside, from the directory once at
+startup, `packages` checks every signature as for an upload, and the downloads
+are read from the directory.
 
 **A host joins and stays.** A Space in `spaces` has one enrolment key,
 `cle1_<space>_<secret>`, kept whole in the store so it can be read again.
@@ -409,7 +428,9 @@ its Space, the SHA-256 of its secret and the SHA-256 and expiry of its one
 active token).
 With `[database] store = "postgres"` the records are rows of one PostgreSQL
 database instead, and `data_dir` keeps only `blobs/`, with the filesystem blob
-store; the Server
+store. With `[packages.repository]` the Packages and their artifacts are the
+Package Repository's, a directory the Server reads once at startup and never
+writes, and `packages/` and `blobs/` hold nothing. The Server
 still loads every record at startup and answers from memory. A restart restores
 the fleet from them and shows each Agent disconnected until it reports; an
 installation an older Server wrote is moved there once by `server migrate`. The
@@ -494,8 +515,9 @@ that alters one edits its line here ([`AGENTS.md`
   below the highest version that type has had on the host.
 - Every Package entry carries its own signature, accepted only when a Package
   Signer issued by the compiled-in Package Root signed it. Every artifact is
-  uploaded to the Server and downloaded only from its origin; `package sign`
-  signs a signing file's hashes without the artifacts.
+  uploaded to the Server, or read from the Package Repository another party
+  writes and the Server only reads, and downloaded only from the Server's
+  origin; `package sign` signs a signing file's hashes without the artifacts.
 - A Deployment carries Packages and Configurations and is the one thing rolled
   out. A rollout is an explicit act per Agent that pins what it releases;
   nothing an assignment pins can be deleted. A Configuration is named content
@@ -509,8 +531,11 @@ that alters one edits its line here ([`AGENTS.md`
 - The Server's state lives under one `data_dir`, one store per domain behind a
   port; artifacts are kept by SHA-256. Records may live in PostgreSQL instead
   (the Server waits for the database and its lock at startup and exits when it
-  loses the lock), artifact bytes in an S3-compatible bucket. An old layout is
-  moved by the offline `server migrate`.
+  loses the lock), artifact bytes in an S3-compatible bucket, and the Packages
+  in a Package Repository, a directory another party writes and the Server
+  reads once at startup: a manifest that is not well formed is set aside, and a
+  Package that a Deployment holds and the directory does not is missing, not
+  deleted. An old layout is moved by the offline `server migrate`.
 - The REST API is described by OpenAPI, and the bundled UI uses it alone; the UI
   colours configurations with a vendored Shiki whose hash is pinned.
 - `classisctl` is the operator's program for packages and for the server CA and
