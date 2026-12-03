@@ -39,6 +39,14 @@ terms below are the ones it uses without defining.
 - **Blob** — the bytes of an Entry's artifact as the Server stores them, named
   by their SHA-256; identical bytes are one blob, whichever Entries name it.
   _Avoid:_ artifact file, binary.
+- **Package Repository** — a directory of static files that holds Packages, one
+  Manifest each, and their Blobs; another party writes it before the Server
+  starts, and the Server reads it once then and never writes it. _Avoid:_
+  package registry, package server, index.
+- **Manifest** — the file of a Package Repository that holds one Package, at
+  `packages/<agent_type>@<version>.json`: its identity and its Entries, each
+  naming its Blob by SHA-256 and carrying its signature. _Avoid:_ index,
+  metadata file.
 - **Data directory** — the one directory, `data_dir`, under which the Server
   keeps all of its state, one subdirectory per domain. _Avoid:_ config
   directory, package directory, state directory (that is the Client's).

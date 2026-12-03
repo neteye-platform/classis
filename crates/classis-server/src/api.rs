@@ -1004,7 +1004,7 @@ struct AgentRolloutSpec {
         (status = 400, description = "Malformed Instance UID or body", body = ErrorBody),
         (status = 403, description = "Refused as a cross-site request (Sec-Fetch-Site)", body = ErrorBody),
         (status = 404, description = "No such Agent", body = ErrorBody),
-        (status = 409, description = "The Agent is in no Deployment, in a conflict, or in another one than named; or the Deployment holds nothing, or a Package with an unsigned entry", body = ErrorBody)
+        (status = 409, description = "The Agent is in no Deployment, in a conflict, or in another one than named; or the Deployment holds nothing, a Package the Package Repository does not hold, or a Package with an unsigned entry", body = ErrorBody)
     )
 )]
 async fn rollout_to_agent(
@@ -1428,10 +1428,15 @@ fn set_response(state: &AppState, id: &PackageId) -> Response {
     }
 }
 
-/// Maps a store refusal onto the status the REST contract names: immutability and emptiness are
-/// conflicts with the Package's current state (`409`), absence is `404`, bad input `400`.
+/// Maps a store refusal onto the status the REST contract names: a write to Packages read from a
+/// Package Repository, immutability and emptiness are conflicts with the Package's current state
+/// (`409`), absence is `404`, bad input `400`.
 fn package_error(e: String) -> Response {
-    if e.contains("not configured") || e.starts_with("no package set") || e.starts_with("no entry")
+    if e.starts_with(crate::packages::READ_ONLY) {
+        error(StatusCode::CONFLICT, e)
+    } else if e.contains("not configured")
+        || e.starts_with("no package set")
+        || e.starts_with("no entry")
     {
         error(StatusCode::NOT_FOUND, e)
     } else if e.contains("immutable") || e.contains("holds no entries") || e.contains("is pinned") {
@@ -1522,6 +1527,7 @@ async fn get_package_set(
         (status = 200, description = "The stored Set", body = PackageSetView),
         (status = 400, description = "Invalid identity, or a version that is not SemVer", body = ErrorBody),
         (status = 404, description = "Package delivery is not configured", body = ErrorBody),
+        (status = 409, description = "The Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 500, description = "The Set could not be persisted", body = ErrorBody)
     )
 )]
@@ -1554,7 +1560,7 @@ async fn put_package_set(
         (status = 204, description = "Deleted"),
         (status = 400, description = "Invalid identity", body = ErrorBody),
         (status = 404, description = "No such Set, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "An Agent's assignment pins the Package", body = ErrorBody),
+        (status = 409, description = "An Agent's assignment pins the Package, or the Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 500, description = "The Set could not be deleted", body = ErrorBody)
     )
 )]
@@ -1594,7 +1600,7 @@ async fn delete_package_set(
         (status = 200, description = "The Set, with the stored entry, unsigned", body = PackageSetView),
         (status = 400, description = "Invalid identity, platform, or an empty artifact", body = ErrorBody),
         (status = 404, description = "No such Set, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable", body = ErrorBody),
+        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable, or the Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 413, description = "The artifact exceeds max_package_size_bytes", body = ErrorBody),
         (status = 500, description = "The entry could not be persisted", body = ErrorBody),
         (status = 507, description = "Storing it would exceed max_total_package_bytes", body = ErrorBody)
@@ -1695,7 +1701,7 @@ async fn put_package_entry(
         (status = 204, description = "Deleted"),
         (status = 400, description = "Invalid identity or platform", body = ErrorBody),
         (status = 404, description = "No such Set or entry, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable", body = ErrorBody),
+        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable, or the Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 500, description = "The entry could not be deleted", body = ErrorBody)
     )
 )]
@@ -1740,7 +1746,7 @@ async fn delete_package_entry(
         (status = 200, description = "The Set, with the signed entry and its signature_state", body = PackageSetView),
         (status = 400, description = "Invalid identity or platform, or a signature that is empty, not hex, or does not verify up to the Package Roots", body = ErrorBody),
         (status = 404, description = "No such Set or entry, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable", body = ErrorBody),
+        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable, or the Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 500, description = "The signature could not be persisted", body = ErrorBody)
     )
 )]
@@ -1785,7 +1791,7 @@ async fn put_entry_signature(
         (status = 200, description = "The Set, with the entry unsigned", body = PackageSetView),
         (status = 400, description = "Invalid identity or platform", body = ErrorBody),
         (status = 404, description = "No such Set, entry or signature, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable", body = ErrorBody),
+        (status = 409, description = "The Set is assigned to an Agent and its entries are immutable, or the Server reads its Packages from a Package Repository", body = ErrorBody),
         (status = 500, description = "The change could not be persisted", body = ErrorBody)
     )
 )]
@@ -2084,10 +2090,30 @@ struct DeploymentPackageView {
     version: String,
     /// What an operator reads: the Agent type and the version together.
     display_name: String,
+    /// Whether the Server holds the Package. `missing` when the Package Repository the Server
+    /// started on does not hold it: a rollout of the Deployment is refused, and an Agent whose
+    /// assignment pins it is offered nothing and keeps what it runs.
+    availability: Availability,
+}
+
+/// Whether the Server holds a Package that a Deployment holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum Availability {
+    /// The Server holds the Package.
+    Present,
+    /// The Package Repository the Server started on does not hold the Package, and the
+    /// Deployment still holds it.
+    Missing,
 }
 
 impl DeploymentView {
-    fn of(deployment: Deployment, reach: crate::fleet::DeploymentReach) -> Self {
+    /// The view of `deployment`, whose Packages `store` holds or lacks.
+    fn of(
+        deployment: Deployment,
+        reach: crate::fleet::DeploymentReach,
+        store: Option<&crate::packages::PackageStore>,
+    ) -> Self {
         let mut packages: Vec<DeploymentPackageView> = deployment
             .packages
             .values()
@@ -2095,6 +2121,11 @@ impl DeploymentView {
                 agent_type: id.agent_type.clone(),
                 version: id.version.clone(),
                 display_name: id.display_name(),
+                availability: if store.is_some_and(|store| store.holds(id)) {
+                    Availability::Present
+                } else {
+                    Availability::Missing
+                },
             })
             .collect();
         packages.sort_by(|a, b| a.agent_type.cmp(&b.agent_type));
@@ -2173,7 +2204,7 @@ async fn list_deployments(State(state): State<Arc<AppState>>) -> Response {
                     .into_iter()
                     .map(|deployment| {
                         let counts = reach.get(&deployment.name).copied().unwrap_or_default();
-                        DeploymentView::of(deployment, counts)
+                        DeploymentView::of(deployment, counts, state.packages())
                     })
                     .collect::<Vec<_>>(),
             )
@@ -2459,7 +2490,7 @@ struct ReplaceQuery {
         (status = 200, description = "Rolled out; how many Agents were assigned", body = RolloutOutcome),
         (status = 403, description = "Refused as a cross-site request (Sec-Fetch-Site)", body = ErrorBody),
         (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Deployment holds no Package and no Configuration, or a Package with an unsigned entry", body = ErrorBody)
+        (status = 409, description = "The Deployment holds no Package and no Configuration, a Package the Package Repository does not hold, or a Package with an unsigned entry", body = ErrorBody)
     )
 )]
 async fn rollout_deployment(
@@ -2484,5 +2515,5 @@ fn deployment_response(state: &AppState, deployment: Deployment) -> Response {
         .get(&deployment.name)
         .copied()
         .unwrap_or_default();
-    Json(DeploymentView::of(deployment, reach)).into_response()
+    Json(DeploymentView::of(deployment, reach, state.packages())).into_response()
 }
