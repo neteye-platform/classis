@@ -400,7 +400,8 @@ jobs:
             echo "::error::the runner has no signtool.exe in the Windows SDK"
             exit 1
           fi
-          export PATH="$(dirname "$signtool"):$PATH"
+          signtool_dir=$(dirname "$signtool")
+          export PATH="$signtool_dir:$PATH"
           smctl healthcheck
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
@@ -1119,7 +1120,8 @@ jobs:
             echo "::error::the runner has no signtool.exe in the Windows SDK"
             exit 1
           fi
-          export PATH="$(dirname "$signtool"):$PATH"
+          signtool_dir=$(dirname "$signtool")
+          export PATH="$signtool_dir:$PATH"
           smctl healthcheck
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
