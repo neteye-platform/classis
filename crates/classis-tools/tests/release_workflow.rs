@@ -1581,7 +1581,14 @@ fn the_build_packs_the_program_sign_exe_signed_and_is_not_held_by_a_skipped_sign
     assert!(build.contains("          path: target/${{ matrix.target }}/release\n"));
     // On a release the program that is packed must carry a valid signature.
     let check = step(build, "The Client program is signed on a release");
-    assert!(check.contains("github.event_name == 'push'"), "{check}");
+    // Both halves of the condition: a release, and a manual run with `sign: true`, which signs
+    // and so must also verify what it packs.
+    assert!(
+        check.contains(
+            "(github.event_name == 'push' && needs.version.outputs.publish == 'true') || inputs.sign"
+        ),
+        "{check}"
+    );
     assert!(check.contains("Get-AuthenticodeSignature"), "{check}");
 }
 
