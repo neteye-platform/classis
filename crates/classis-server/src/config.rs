@@ -10,7 +10,7 @@ use serde::de::IgnoredAny;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::fleet::{ConnectionOffer, TelemetryOffer};
+use crate::fleet::{ConnectionOffer, TelemetryOffer, AGENTS_PER_HOST};
 
 /// The default Agent-plane address: the Baseline's port, on the loopback. Serving the
 /// estate is a line an operator writes deliberately, together with the TLS it needs.
@@ -30,6 +30,11 @@ pub struct ServerConfig {
     /// route the offers point at.
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
+    /// The path under which the proxy in front of the Server publishes the **Agent plane**, such
+    /// as `/classis`; empty serves it at the root. The Server answers on this path only, and
+    /// offers every package download under it. The Operator plane is not moved.
+    #[serde(default)]
+    pub base_path: String,
     /// The **Operator plane** — REST API, API docs, and the bundled UI — on its own listener.
     /// Absent means the default, which is loopback.
     #[serde(default)]
@@ -43,7 +48,7 @@ pub struct ServerConfig {
     pub config_dir: Option<IgnoredAny>,
     /// Refused at startup: the Server speaks plain HTTP behind a reverse proxy that terminates TLS.
     /// Read only so that a leftover section can be named.
-    pub tls: Option<TlsConfig>,
+    pub tls: Option<IgnoredAny>,
     /// Refused at startup: the Agent plane has no credential of its own, and a top-level `[auth]`
     /// was never one. Read only so that a leftover section can be named.
     pub auth: Option<IgnoredAny>,
@@ -54,7 +59,7 @@ pub struct ServerConfig {
     pub connection_offer: Option<ConnectionOfferConfig>,
     /// Refused at startup: the Server speaks no mutual TLS, so it signs no client certificate.
     /// Read only so that a leftover section can be named.
-    pub client_ca: Option<ClientCaConfig>,
+    pub client_ca: Option<IgnoredAny>,
     /// Optional destinations for the Agents' own telemetry; absent means none is
     /// offered and no Agent reports any.
     pub telemetry_offer: Option<TelemetryOfferConfig>,
@@ -72,6 +77,12 @@ pub struct ServerConfig {
     /// endpoint, and a Client downloads from no other host. Read only so that a leftover
     /// key can be named.
     pub advertised_url: Option<IgnoredAny>,
+    /// The URL hosts reach the Server at from outside its proxy — the base `classis-server-cli
+    /// enrol-command` prints its install command against, and what an operator types into
+    /// `classis enrol <url> <key>`. Absent, that command refuses: no Server guesses the domain its
+    /// proxy answers for.
+    #[serde(default)]
+    pub public_url: Option<String>,
     /// The largest OpAMP message the Server accepts or sends, on either transport and in either
     /// direction. The Baseline requires the limit, recommends this default, and asks that it be
     /// configurable — a fleet of small status reports can be served with far less.
@@ -94,11 +105,9 @@ pub struct ServerConfig {
     #[serde(default = "default_stale_after_secs")]
     pub stale_after_secs: u64,
     /// The most Agent records the fleet holds at once. A report bearing a new `instance_uid` past
-    /// this ceiling is refused `Unavailable`, so a peer minting fresh self-asserted UIDs
-    /// cannot exhaust memory or disk; existing Agents keep reporting. The real defence against an
-    /// anonymous flood is admission by client certificate — this is the backstop behind
-    /// it. `0` is refused at load: a fleet that can hold no Agent is a misconfiguration, not a
-    /// limit.
+    /// this ceiling is refused `Unavailable`, so a peer minting fresh self-asserted UIDs cannot
+    /// exhaust memory or disk; existing Agents keep reporting. `0` is refused at load: a fleet that
+    /// can hold no Agent is a misconfiguration, not a limit.
     #[serde(default = "default_max_agents")]
     pub max_agents: usize,
     /// The connections the Agent plane holds at once. Past it a connection is closed on
@@ -106,21 +115,29 @@ pub struct ServerConfig {
     /// with the process's file-descriptor limit. `0` is refused at load.
     #[serde(default = "default_agent_max_connections")]
     pub max_connections: usize,
-    /// Refused at startup: enrolment with a bootstrap certificate is mutual TLS, and
-    /// NEAG-34 reimplements it. Read only so that a leftover section can be named.
-    pub enrolment: Option<EnrolmentConfig>,
+    /// Refused at startup: enrolment with a bootstrap certificate is gone: a host
+    /// enrols with its Space's key. Read only so that a leftover section can be named.
+    pub enrolment: Option<IgnoredAny>,
     /// How repeated admission failures from one peer address are throttled.
     #[serde(default)]
     pub admission_throttle: AdmissionThrottleConfig,
     /// How often an admitted peer may be heard on the Agent plane.
     #[serde(default)]
     pub agent_rate_limit: AgentRateLimitConfig,
+    /// How long an access token is accepted after it is issued, in seconds; `0` — the default —
+    /// means it never expires. A token ends when it is replaced all the same.
+    #[serde(default)]
+    pub token_lifetime_secs: u64,
     /// How the log is written on standard error.
     #[serde(default)]
     pub log: LogConfig,
     /// The Package Signers the Server refuses.
     #[serde(default)]
     pub packages: PackagesConfig,
+    /// The path of the Unix socket `classis-server-cli` administers the Spaces over. The Server creates it
+    /// owner-only, and its directory too when that is missing.
+    #[serde(default = "default_admin_socket")]
+    pub admin_socket: PathBuf,
 }
 
 /// The `[log]` section: the format of every line the Server writes to standard error. The level is
@@ -147,14 +164,10 @@ pub enum LogFormat {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AgentRateLimitConfig {
-    /// Tokens a host's or an Agent's bucket gains per second.
+    /// Tokens a host's bucket gains per second.
     pub messages_per_sec: u32,
     /// That bucket's capacity; a new bucket starts full.
     pub burst: u32,
-    /// Tokens the aggregate bucket of a host marked as a Gateway gains per second.
-    pub gateway_messages_per_sec: u32,
-    /// The aggregate bucket's capacity.
-    pub gateway_burst: u32,
 }
 
 impl Default for AgentRateLimitConfig {
@@ -163,8 +176,6 @@ impl Default for AgentRateLimitConfig {
         AgentRateLimitConfig {
             messages_per_sec: limits.messages_per_sec,
             burst: limits.burst,
-            gateway_messages_per_sec: limits.gateway_messages_per_sec,
-            gateway_burst: limits.gateway_burst,
         }
     }
 }
@@ -176,8 +187,6 @@ impl AgentRateLimitConfig {
         crate::agent_rate::Limits {
             messages_per_sec: self.messages_per_sec,
             burst: self.burst,
-            gateway_messages_per_sec: self.gateway_messages_per_sec,
-            gateway_burst: self.gateway_burst,
         }
     }
 
@@ -185,8 +194,6 @@ impl AgentRateLimitConfig {
         for (key, value) in [
             ("messages_per_sec", self.messages_per_sec),
             ("burst", self.burst),
-            ("gateway_messages_per_sec", self.gateway_messages_per_sec),
-            ("gateway_burst", self.gateway_burst),
         ] {
             if value == 0 {
                 return Err(format!(
@@ -198,10 +205,6 @@ impl AgentRateLimitConfig {
         Ok(())
     }
 }
-
-/// The Agents a host may speak for at most, which the limit has to carry at
-/// the fleet's heartbeat.
-const AGENTS_PER_HOST: u64 = 256;
 
 /// The heartbeat the Baseline uses when none is offered.
 const BASELINE_HEARTBEAT_SECS: u64 = 30;
@@ -687,27 +690,6 @@ impl crate::packages::SignatureVerifier for RootsVerifier {
     }
 }
 
-/// The `[enrolment]` section.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EnrolmentConfig {
-    /// PEM certificate of the CA that issues bootstrap certificates. A certificate from it can
-    /// only enrol: it needs an open enrolment window and an operator's approval.
-    pub bootstrap_ca_file: PathBuf,
-    /// PEM PKCS#8 key of that CA. With it the Server issues bootstrap certificates on an
-    /// operator's request; without it enrolment works with bootstrap certificates made elsewhere.
-    #[serde(default)]
-    pub bootstrap_ca_key_file: Option<PathBuf>,
-    /// The most requests of one bootstrap certificate the pending queue holds at once, 1 to
-    /// [`MAX_PENDING`](crate::enrolment::MAX_PENDING).
-    #[serde(default = "default_max_pending_per_bootstrap")]
-    pub max_pending_per_bootstrap: usize,
-}
-
-fn default_max_pending_per_bootstrap() -> usize {
-    crate::enrolment::DEFAULT_MAX_PENDING_PER_BOOTSTRAP
-}
-
 /// The `[admission_throttle]` section.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -758,19 +740,7 @@ pub struct RestConfig {
     pub max_connections: usize,
     /// Refused at startup, like `[tls]`. Read only so that a leftover section can be
     /// named.
-    pub tls: Option<RestTlsConfig>,
-}
-
-/// The `[rest.tls]` section: the certificate the Operator plane serves in place of
-/// `[tls]`'s, typically from the operator's own PKI so that browsers trust it as they are. Nothing
-/// else: the Operator plane asks for no client certificate, so a `client_ca_file` here is refused.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RestTlsConfig {
-    /// PEM certificate chain, the leaf first.
-    pub cert_file: PathBuf,
-    /// PEM private key of the leaf.
-    pub key_file: PathBuf,
+    pub tls: Option<IgnoredAny>,
 }
 
 impl Default for RestConfig {
@@ -846,8 +816,7 @@ impl RestAuthConfig {
 
 /// The `[connection_offer]` section: what every Agent declaring
 /// `AcceptsOpAMPConnectionSettings` is offered — a heartbeat interval, an endpoint. Either or both,
-/// but never neither. It carries no credential: the Agent plane admits by client certificate alone,
-/// so an offered credential would be one nothing reads.
+/// but never neither. It carries no credential: an offered credential would be one nothing reads.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionOfferConfig {
@@ -877,8 +846,8 @@ impl ConnectionOfferConfig {
         ] {
             if value.is_some() {
                 return Err(format!(
-                    "[connection_offer] {key} is refused — the Agent plane admits by client \
-                     certificate alone, so no credential is offered; remove the key"
+                    "[connection_offer] {key} is refused — no credential is offered; remove the \
+                     key"
                 ));
             }
         }
@@ -961,41 +930,6 @@ impl TelemetryOfferConfig {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TlsConfig {
-    /// PEM certificate chain.
-    pub cert_file: PathBuf,
-    /// PEM private key.
-    pub key_file: PathBuf,
-    /// PEM bundle of the certificate authorities a **client** certificate must chain to, required.
-    /// The Agent plane asks for the certificate in the TLS handshake, so a peer without
-    /// one, or with one this bundle (or the bootstrap CA of `[enrolment]`) does not verify, never
-    /// reaches a route — the package download included. An `Option` only so its absence can be
-    /// named at startup.
-    pub client_ca_file: Option<PathBuf>,
-}
-
-/// The `[client_ca]` section: the certificate authority this Server signs Agent CSRs
-/// with. Present is what arms the CSR flow — `AcceptsConnectionSettingsRequest` is declared only
-/// while it is, the same "declare what is actually armed" rule `[connection_offer]` follows.
-///
-/// It is deliberately *not* the listener's own certificate and key. The Baseline's own schema warns
-/// against storing a CA's private key where the server certificate lives, because compromising the
-/// Server would then mint fleet members at will.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClientCaConfig {
-    /// PEM certificate of the issuing CA.
-    pub cert_file: PathBuf,
-    /// PEM private key of the issuing CA.
-    pub key_file: PathBuf,
-    /// How long an issued certificate is valid. Short is the point: validity plus renewal bounds a
-    /// certificate nobody noticed was stolen, and revocation ends one that was.
-    #[serde(default = "default_validity_days")]
-    pub validity_days: u32,
-}
-
 fn default_agent_max_connections() -> usize {
     opamp::server::listen::DEFAULT_MAX_CONNECTIONS
 }
@@ -1018,22 +952,18 @@ fn default_data_dir() -> PathBuf {
     PathBuf::from("fleet-data")
 }
 
+fn default_admin_socket() -> PathBuf {
+    PathBuf::from(classis_admin::protocol::DEFAULT_SOCKET)
+}
+
 fn default_max_message_size() -> usize {
     opamp::frame::DEFAULT_MAX_MESSAGE_SIZE
 }
 
-/// Long enough that a host offline over a holiday still comes back on a valid certificate, short
-/// enough that a certificate is not a permanent grant.
 /// Three times the Baseline's own default heartbeat of 30 seconds: one missed beat is a
 /// lost packet, and a fleet view that flickers is one nobody trusts.
 fn default_stale_after_secs() -> u64 {
     90
-}
-
-/// A month: short enough that a certificate stolen unnoticed is good for weeks, not a quarter;
-/// long enough that a host offline for a fortnight still renews on its own.
-fn default_validity_days() -> u32 {
-    30
 }
 
 /// Roomy enough for the real thing: an `otelcol-contrib` binary is a few hundred megabytes.
@@ -1057,6 +987,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
             listen: default_listen(),
+            base_path: String::new(),
             rest: RestConfig::default(),
             data_dir: default_data_dir(),
             config_dir: None,
@@ -1070,6 +1001,7 @@ impl Default for ServerConfig {
             blobs: BlobsConfig::default(),
             database: DatabaseConfig::default(),
             advertised_url: None,
+            public_url: None,
             max_message_size_bytes: default_max_message_size(),
             max_package_size_bytes: default_max_package_size(),
             max_total_package_bytes: default_max_total_package_size(),
@@ -1081,7 +1013,32 @@ impl Default for ServerConfig {
             agent_rate_limit: AgentRateLimitConfig::default(),
             log: LogConfig::default(),
             packages: PackagesConfig::default(),
+            token_lifetime_secs: 0,
+            admin_socket: default_admin_socket(),
         }
+    }
+}
+
+/// Holds `base_path` to what a proxy forwards verbatim: empty, or a path that starts with `/`,
+/// names at least one segment, and does not end with `/`. A segment is the unreserved characters
+/// of RFC 3986, so that nothing in it is escaped, templated, or read as a query.
+fn check_base_path(path: &str) -> Result<(), String> {
+    if path.is_empty() {
+        return Ok(());
+    }
+    let unreserved = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~');
+    let well_formed = path.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/')
+            .all(|s| !s.is_empty() && s.chars().all(unreserved))
+    });
+    if well_formed {
+        Ok(())
+    } else {
+        Err(format!(
+            "base_path {path:?} is not a path — it is empty, or starts with `/`, has no empty \
+             segment and no trailing `/`, and its segments hold only letters, digits, `-`, `.`, \
+             `_` and `~`"
+        ))
     }
 }
 
@@ -1090,6 +1047,64 @@ impl Default for ServerConfig {
 /// of one socket as far as the second `bind` is concerned.
 fn listeners_collide(a: SocketAddr, b: SocketAddr) -> bool {
     a.port() == b.port() && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
+}
+
+/// The rules on `public_url`. The same transport rule as every URL of this product (Q-1): `https://`
+/// anywhere, `http://` to a loopback IP literal alone. A path prefix is kept: a proxy may mount
+/// the Server under one, and the Client resolves its routes against the base.
+///
+/// The URL goes verbatim into the command `classis-server-cli enrol-command` prints and into the
+/// install scripts, so it must be one they accept: letters, digits and `: / . _ ~ % [ ] -` alone
+/// (which leaves out any credential, query or fragment), a lower-case `https://` or `http://`, and
+/// no `..`. A URL they would refuse stops the Server here, not on a host.
+fn check_public_url(url: &str) -> Result<(), String> {
+    if let Some(c) = url
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || ":/._~%[]-".contains(*c)))
+    {
+        return Err(format!(
+            "public_url {url:?} holds {c:?} — only letters, digits and : / . _ ~ % [ ] - are \
+             allowed, which is what the install scripts accept"
+        ));
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!(
+            "public_url {url} must start with https:// (http:// only to 127.0.0.1 or ::1)"
+        ));
+    }
+    if url.contains("..") {
+        return Err(format!("public_url {url} must not hold \"..\""));
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    if parsed.scheme() == "http"
+        && !opamp::endpoint::is_loopback_literal(parsed.host_str().unwrap_or(""))
+    {
+        return Err(format!(
+            "public_url {url}: plaintext is for 127.0.0.1 and ::1 alone — use https://"
+        ));
+    }
+    Ok(())
+}
+
+/// Holds `public_url` to the path the Server answers under when `base_path` is set: the proxy
+/// forwards that path as it is, so a host that enrols against another path reaches a route the
+/// Server does not have, and every enrol and download behind it answers `404`. With `base_path`
+/// empty the URL's path is the proxy's to strip, and any is accepted.
+fn check_public_url_under_base_path(url: &str, base_path: &str) -> Result<(), String> {
+    if base_path.is_empty() {
+        return Ok(());
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    let path = parsed.path().trim_end_matches('/');
+    if path == base_path {
+        Ok(())
+    } else {
+        Err(format!(
+            "public_url {url} has the path {path:?}, but base_path is {base_path:?}: the proxy \
+             forwards the path as it is, so hosts enrolling against the public URL would reach \
+             routes the Server does not serve; make the two paths the same"
+        ))
+    }
 }
 
 impl ServerConfig {
@@ -1263,6 +1278,7 @@ impl ServerConfig {
                     .to_string(),
             );
         }
+        check_base_path(&self.base_path)?;
         if let Some(offer) = &self.connection_offer {
             offer.check()?;
         }
@@ -1322,7 +1338,23 @@ impl ServerConfig {
                     .to_string(),
             );
         }
+        // The public URL goes into the install command an operator pastes onto a host, so a wrong
+        // one is refused at load, by name, and not at the first `enrol-command`.
+        if let Some(url) = &self.public_url {
+            check_public_url(url)?;
+            check_public_url_under_base_path(url, &self.base_path)?;
+        }
         self.check_secure()
+    }
+
+    /// The lifetime of the tokens this Server issues: `token_lifetime_secs`,
+    /// with `0` for a token that never expires.
+    #[must_use]
+    pub fn token_lifetime(&self) -> oauth_token::server::Lifetime {
+        std::num::NonZeroU64::new(self.token_lifetime_secs).map_or(
+            oauth_token::server::Lifetime::Never,
+            oauth_token::server::Lifetime::Seconds,
+        )
     }
 
     /// A warning when one host cannot report for all the Agents it may speak for at the fleet's
@@ -1350,8 +1382,8 @@ impl ServerConfig {
     }
 
     /// The admission rules: the Operator plane off the loopback requires
-    /// authentication. The Agent plane asks nothing of an Agent, and no TLS is asked of the
-    /// Server: the reverse proxy in front of it terminates it and admits the Agents.
+    /// authentication. The Agent plane admits every request by its bearer token, and no TLS is
+    /// asked of the Server: the reverse proxy in front of it terminates it.
     fn check_secure(&self) -> Result<(), String> {
         let throttle = &self.admission_throttle;
         if throttle.max_failures == 0 || throttle.window_secs == 0 || throttle.backoff_secs == 0 {
@@ -1671,21 +1703,89 @@ mod tests {
             r#"
             listen = "127.0.0.1:9999"
             data_dir = "state"
-            [tls]
-            cert_file = "cert.pem"
-            key_file = "key.pem"
             "#,
         )
         .expect("parse");
         assert_eq!(cfg.listen.port(), 9999);
-        assert!(cfg.tls.is_some());
     }
 
     #[test]
     fn defaults_apply_to_an_empty_file() {
         let cfg: ServerConfig = toml::from_str("").expect("parse");
         assert_eq!(cfg.listen.port(), 4320);
-        assert!(cfg.tls.is_none());
+    }
+
+    /// The Agent plane is served at the root unless the proxy in front of the Server publishes it
+    /// under a path.
+    #[test]
+    fn the_agent_plane_is_at_the_root_by_default() {
+        let cfg: ServerConfig = toml::from_str("").expect("parse");
+        assert_eq!(cfg.base_path, "");
+        cfg.check().expect("the default is valid");
+    }
+
+    /// `base_path` is a path the proxy forwards verbatim: it starts with `/`, names at least one
+    /// segment, and ends without `/`, so that the Server and the Agent's offered URLs join it the
+    /// same way. Anything else fails startup, naming the key.
+    #[test]
+    fn base_path_is_an_absolute_path_without_a_trailing_slash() {
+        let with = |value: &str| {
+            let cfg: ServerConfig =
+                toml::from_str(&format!("base_path = \"{value}\"")).expect("parse");
+            cfg.check()
+        };
+        for ok in ["/classis", "/fleet/classis", "/a-b_c.d~e"] {
+            with(ok).unwrap_or_else(|e| panic!("{ok} should be valid: {e}"));
+        }
+        for bad in [
+            "classis",
+            "/",
+            "/classis/",
+            "//classis",
+            "/classis//agents",
+            "/classis?x=1",
+            "/classis#top",
+            "/clas sis",
+            "/{id}",
+            "/*",
+        ] {
+            let err = with(bad).expect_err(bad);
+            assert!(err.contains("base_path"), "names the key for {bad}: {err}");
+        }
+    }
+
+    /// With `base_path` set, `public_url` names the same path: the proxy forwards it verbatim, so
+    /// a URL under another path, or none, would send every enrol and download to a `404`. With
+    /// `base_path` empty any path is the proxy's to strip.
+    #[test]
+    fn the_public_url_names_the_base_path_when_there_is_one() {
+        let with = |base_path: &str, url: &str| {
+            let cfg: ServerConfig = toml::from_str(&format!(
+                "base_path = \"{base_path}\"\npublic_url = \"{url}\"\n"
+            ))
+            .expect("parse");
+            cfg.check()
+        };
+        for (base_path, url) in [
+            ("/classis", "https://fleet.example/classis"),
+            ("/classis", "https://fleet.example/classis/"),
+            ("/a/b", "https://fleet.example:8443/a/b"),
+            ("", "https://fleet.example"),
+            ("", "https://fleet.example/stripped/by/the/proxy"),
+        ] {
+            with(base_path, url).unwrap_or_else(|e| panic!("{base_path} {url}: {e}"));
+        }
+        for (base_path, url) in [
+            ("/classis", "https://fleet.example"),
+            ("/classis", "https://fleet.example/other"),
+            ("/classis", "https://fleet.example/classis/more"),
+        ] {
+            let err = with(base_path, url).expect_err(url);
+            assert!(
+                err.contains("public_url") && err.contains("base_path"),
+                "names both keys for {url}: {err}"
+            );
+        }
     }
 
     /// The Operator plane is a second listener, and by default it is on loopback — the
@@ -1701,28 +1801,6 @@ mod tests {
         let opened: ServerConfig =
             toml::from_str("[rest]\nlisten = \"0.0.0.0:8080\"").expect("parse");
         assert_eq!(opened.rest.listen.to_string(), "0.0.0.0:8080");
-    }
-
-    /// `[rest.tls]` takes a certificate and its key and nothing else: the Operator plane asks for
-    /// no client certificate, so a `client_ca_file` there is refused, and so is a missing key.
-    #[test]
-    fn rest_tls_takes_a_certificate_and_its_key_and_nothing_else() {
-        let cfg: ServerConfig =
-            toml::from_str("[rest.tls]\ncert_file = \"ui.pem\"\nkey_file = \"ui-key.pem\"\n")
-                .expect("parse");
-        let tls = cfg.rest.tls.expect("[rest.tls]");
-        assert_eq!(tls.cert_file, PathBuf::from("ui.pem"));
-        assert_eq!(tls.key_file, PathBuf::from("ui-key.pem"));
-        let refused = toml::from_str::<ServerConfig>(
-            "[rest.tls]\ncert_file = \"ui.pem\"\nkey_file = \"ui-key.pem\"\nclient_ca_file = \"ca.pem\"\n",
-        )
-        .expect_err("a client CA on the Operator plane");
-        assert!(refused.to_string().contains("client_ca_file"), "{refused}");
-        let refused = toml::from_str::<ServerConfig>("[rest.tls]\ncert_file = \"ui.pem\"\n")
-            .expect_err("a certificate without its key");
-        assert!(refused.to_string().contains("key_file"), "{refused}");
-        let cfg: ServerConfig = toml::from_str("").expect("parse");
-        assert!(cfg.rest.tls.is_none(), "the section is optional");
     }
 
     /// Two planes, two sockets: an address that cannot be bound twice is a configuration mistake,
@@ -1840,6 +1918,148 @@ mod tests {
         std::fs::write(&path, "max_total_package_bytes = 0\n").expect("write");
         let err = ServerConfig::load(&path).expect_err("zero must fail startup");
         assert!(err.contains("max_total_package_bytes"), "{err}");
+    }
+
+    /// The token lifetime is the Server setting of `0`, the default, is a token
+    /// that never expires, anything else is its life in seconds, and the environment sets it like
+    /// any other key.
+    #[test]
+    fn the_token_lifetime_defaults_to_never_and_is_configurable() {
+        use oauth_token::server::Lifetime;
+        let default: ServerConfig = toml::from_str("").expect("parse");
+        assert_eq!(default.token_lifetime_secs, 0);
+        assert_eq!(default.token_lifetime(), Lifetime::Never);
+        let finite: ServerConfig = toml::from_str("token_lifetime_secs = 3600").expect("parse");
+        assert_eq!(
+            finite.token_lifetime(),
+            Lifetime::Seconds(std::num::NonZeroU64::new(3600).expect("non-zero"))
+        );
+
+        let from_environment = ServerConfig::load_layered(
+            None,
+            variables(&[("CLASSIS_SERVER__TOKEN_LIFETIME_SECS", "90")]),
+        )
+        .expect("loads")
+        .config;
+        assert_eq!(from_environment.token_lifetime_secs, 90);
+        let err = toml::from_str::<ServerConfig>("token_lifetime_secs = \"soon\"")
+            .expect_err("not a number");
+        assert!(err.to_string().contains("token_lifetime_secs"), "{err}");
+    }
+
+    /// The operator's socket defaults to the path `classis-server-cli` looks at, and the file and the
+    /// environment set it like any other key.
+    #[test]
+    fn the_admin_socket_defaults_to_the_clis_path_and_is_configurable() {
+        let default: ServerConfig = toml::from_str("").expect("parse");
+        assert_eq!(
+            default.admin_socket,
+            PathBuf::from(classis_admin::protocol::DEFAULT_SOCKET)
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("server.toml");
+        std::fs::write(&path, "admin_socket = \"/var/run/classis.sock\"\n").expect("write");
+        assert_eq!(
+            ServerConfig::load(&path).expect("loads").admin_socket,
+            PathBuf::from("/var/run/classis.sock")
+        );
+
+        let from_environment = ServerConfig::load_layered(
+            None,
+            variables(&[("CLASSIS_SERVER__ADMIN_SOCKET", "/srv/classis/admin.sock")]),
+        )
+        .expect("loads")
+        .config;
+        assert_eq!(
+            from_environment.admin_socket,
+            PathBuf::from("/srv/classis/admin.sock")
+        );
+    }
+
+    /// What `public_url` takes: an `https://` URL with a proxy's path prefix kept whole, and an
+    /// `http://` URL to a loopback IP literal alone. Absent it stays absent, which is what makes
+    /// `enrol-command` refuse. What it refuses is what the command line `classis-server-cli` prints could
+    /// not carry, or what the Client itself refuses on the URL an operator types there.
+    /// Verifies: Q-1
+    #[test]
+    fn the_public_url_is_checked_at_load_and_set_like_any_other_key() {
+        let load = |url: &str| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("server.toml");
+            std::fs::write(&path, format!("public_url = \"{url}\"\n")).expect("write");
+            ServerConfig::load(&path)
+        };
+
+        let defaults = ServerConfig::load_layered(None, Vec::new())
+            .expect("the defaults")
+            .config;
+        assert!(defaults.public_url.is_none(), "no public URL yet");
+        for url in [
+            "https://fleet.example",
+            "https://neteye.example/neteye/classis",
+            "http://127.0.0.1:4320/classis",
+            "http://[::1]:4320",
+        ] {
+            assert_eq!(
+                load(url).expect(url).public_url.as_deref(),
+                Some(url),
+                "kept as written, prefix and all: {url}"
+            );
+        }
+
+        for (why, url) in [
+            ("plaintext off the loopback", "http://fleet.example"),
+            ("a name, not a loopback literal", "http://localhost:4320"),
+            ("no scheme", "fleet.example"),
+            ("a WebSocket scheme", "wss://fleet.example"),
+            ("a credential", "https://ops:s3cret@fleet.example"),
+            ("a query", "https://fleet.example/?space=acme"),
+            ("a fragment", "https://fleet.example#acme"),
+            ("no host", "https://"),
+            ("nothing", ""),
+            ("a single quote", "https://fleet.example'/"),
+        ] {
+            let err = load(url).expect_err(why);
+            assert!(err.contains("public_url"), "{why}: {err}");
+        }
+
+        // A control character comes from the environment, which carries the value raw: TOML would
+        // have to escape one, and the check runs on the text either way.
+        for (why, url) in [
+            ("a control character", "https://fleet.example\u{7}x"),
+            ("a tab", "https://fleet.example\t/x"),
+            ("a newline", "https://fleet.example/x\nsudo sh"),
+        ] {
+            let err =
+                ServerConfig::load_layered(None, variables(&[("CLASSIS_SERVER__PUBLIC_URL", url)]))
+                    .expect_err(why);
+            assert!(err.contains("public_url"), "{why}: {err}");
+            assert!(
+                !err.chars().any(|c| c.is_control()),
+                "{why}: the refusal quotes it escaped, never raw: {err}"
+            );
+        }
+
+        let from_environment = ServerConfig::load_layered(
+            None,
+            variables(&[(
+                "CLASSIS_SERVER__PUBLIC_URL",
+                "https://fleet.example/classis",
+            )]),
+        )
+        .expect("loads")
+        .config;
+        assert_eq!(
+            from_environment.public_url.as_deref(),
+            Some("https://fleet.example/classis")
+        );
+        let err = ServerConfig::load_layered(
+            None,
+            variables(&[("CLASSIS_SERVER__PUBLIC_URL", "fleet.example")]),
+        )
+        .expect_err("the file's rules hold on what the environment set");
+        assert!(err.contains("public_url"), "{err}");
     }
 
     #[test]
@@ -2022,6 +2242,10 @@ mod tests {
             std::fs::write(&path, format!("{auth}{TLS}")).expect("write");
             let err = ServerConfig::load(&path).expect_err(auth);
             assert!(err.contains("[auth]"), "names the section: {err}");
+            assert!(
+                err.contains("has no credential of its own"),
+                "says why: {err}"
+            );
             assert!(!err.contains("plain-"), "never echoes a value: {err}");
         }
         std::fs::write(&path, TLS).expect("write");
@@ -2175,7 +2399,7 @@ mod tests {
         for (section, body) in [
             (
                 "[tls]",
-                "[tls]\ncert_file = \"c.pem\"\nkey_file = \"k.pem\"\nclient_ca_file = \"ca.pem\"\n",
+                "[tls]\ncert_file = \"c.pem\"\nkey_file = \"k.pem\"\n",
             ),
             (
                 "[rest.tls]",
@@ -2233,18 +2457,11 @@ mod tests {
             crate::agent_rate::Limits {
                 messages_per_sec: 10,
                 burst: 300,
-                gateway_messages_per_sec: 500,
-                gateway_burst: 10_000,
             }
         );
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("server.toml");
-        for key in [
-            "messages_per_sec",
-            "burst",
-            "gateway_messages_per_sec",
-            "gateway_burst",
-        ] {
+        for key in ["messages_per_sec", "burst"] {
             std::fs::write(&path, format!("{TLS}[agent_rate_limit]\n{key} = 0\n")).expect("write");
             let err = ServerConfig::load(&path).expect_err("zero must fail startup");
             assert!(err.contains(&format!("[agent_rate_limit] {key}")), "{err}");

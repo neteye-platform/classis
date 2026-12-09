@@ -131,7 +131,7 @@ pub fn verify(
         .map_err(|e| SignatureError::Chain(format!("its certificate cannot be read: {e:?}")))?;
     signer
         .verify_for_usage(
-            &[webpki::ring::ED25519],
+            &[webpki::aws_lc_rs::ED25519],
             &anchors,
             &[],
             now,
@@ -141,7 +141,7 @@ pub fn verify(
         )
         .map_err(|e| SignatureError::Chain(chain_error(&e)))?;
     signer
-        .verify_signature(webpki::ring::ED25519, statement, parsed.signature)
+        .verify_signature(webpki::aws_lc_rs::ED25519, statement, parsed.signature)
         .map_err(|e| {
             #[allow(deprecated)] // the variant without context is still what some paths return
             match e {

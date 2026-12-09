@@ -88,6 +88,26 @@ once someone approves it, and a key that leaks signs Packages that every
 installation accepts until its Package Signer's certificate expires; there is no
 revocation.
 
+The fleet's own credentials
+are kept differently, and each is a secret in the sense of the rule above:
+
+- **A Space's enrolment key is stored recoverably on the Server's disk.** It is
+  kept whole, not as a hash, so the Server can show the same key again after a
+  restart; only an explicit rotation replaces it. Whoever reads the Server's
+  data directory, or a backup of it, can enrol hosts into that Space until the
+  key is rotated, and rotation does not invalidate the hosts already enrolled.
+  The files are owner-only, like everything under `data_dir`.
+- **Client secrets and access tokens are stored only as a SHA-256 hash.** The
+  Server keeps no value that could be presented. Both are 256 random bits, which
+  is why a fast hash serves where a password would need a slow one.
+- **`state.json` on a host holds the client secret and the access token** in
+  clear, in a file only its owner can read. A token never expires unless the
+  Server sets `token_lifetime_secs`, so whoever copies the file can act as that
+  host until a new token is issued.
+
+The Server's log never carries a key, a client secret or a token, and the
+Client's debug form of its credentials prints neither secret.
+
 ## Actions in the workflows
 
 Every action the workflows run, GitHub's own `actions/*` included, is pinned to
@@ -105,45 +125,72 @@ the commit was on the branch, not which state of it was reviewed.
 ## Fleet trust model
 
 **Admission is a fleet-wide trust boundary; within it the host is the only bound
-between Agents**. A peer reaches the OpAMP endpoint by proving _fleet
-membership_ with a client certificate in the TLS handshake, the one proof the
-Agent plane admits by. The certificate also names the **host** it was issued to,
-and an `instance_uid` first reported with one host's certificate is not spoken
-for by another's: such a reporter is re-keyed to an identity of its own. A
-certificate is not bound to one `instance_uid`, which is self-asserted and which
-the Server may re-key, and a Gateway forwards many Agents' reports under its own
-certificate.
+between Agents**.
+A peer reaches the OpAMP endpoint and the package download by presenting the
+bearer access token of a host that enrolled with a Space's key, the one proof
+the Agent plane admits by.
+The Server derives the **host** from the token, never from what a request says,
+and an `instance_uid` first reported by one host is not spoken for by another:
+such a report is refused, and one host owns at most 256 `instance_uid`s. A token
+is not bound to one `instance_uid`, which is self-asserted and which the Server
+may re-key. A Space groups hosts; it is not a boundary between them.
 
-The consequence, which is a design property rather than a defect: **a host
-marked as a Gateway, or a peer behind one, can report under any `instance_uid`**
-and update that Agent's Server-side record (health, effective config,
-remote-config status, and so the Configuration offered to it). This is _not_ a
-cross-fleet or unauthenticated exposure: it is bounded by admission.
+The consequence, which is a design property rather than a defect: **anyone who
+holds a Space's enrolment key can enrol a host**, with no operator approval, and
+a host so enrolled is inside the fleet's trust boundary until its token is
+replaced. This is _not_ an unauthenticated exposure: it is bounded by admission,
+and the key is a secret (see [Secrets](#secrets)).
 
 **A host receives from the Server only what is released to an Agent it speaks
-for**. A composed configuration travels only to the Agent it was released to,
-and the package download serves an uploaded artifact only to a host one of whose
-Agents is offered it; every other request is answered `404`, as for an artifact
-the store does not hold, so a host can neither fetch another partition's builds
-nor list the store. A Gateway's certificate speaks for any Agent and may fetch
-what any Agent is offered; the Gateway passes an artifact on only to a
-downstream host whose Agent it relayed that offer to, and answers every other
-request `404` alike. Behind a Gateway an `instance_uid` belongs to the host of
-its first report since the Gateway started, so a host that reports another
-host's `instance_uid` first is served that Agent's offers until the Gateway
-restarts. A host binds at most `max_carried_agents` `instance_uid`s, and at the
-Gateway's cap of 1 000 000 a new binding replaces the least recently reported
-one that has neither a route nor an offer, so one host cannot keep another's
-Agents from being bound. The bound is no stronger than the partition: a host
-that reports another partition's attributes under a fresh `instance_uid` is
-assigned by that partition's next rollout, and the fleet view shows such an
-Agent waiting before the press.
+for**.
+A composed configuration travels only to the Agent it was released to, and the
+package download serves an uploaded artifact only to a host one of whose Agents
+is offered it; every other request is answered `404`, as for an artifact the
+store does not hold, so a host can neither fetch another partition's builds nor
+list the store. The bound is no stronger than the partition: a host that reports
+another partition's attributes under a fresh `instance_uid` is assigned by that
+partition's next rollout, and the fleet view shows such an Agent waiting before
+the press.
+
+**Installing the Client is a pre-enrolment surface, bounded by what the build
+fixes.** A host that holds no credential fetches the two install scripts and
+this build's Client archive on the Agent plane; what they serve is fixed by the
+Server's own build — two compiled-in scripts and one signed `supervisor`
+package — and never named by the caller, so the route leaks nothing of the
+fleet and every refusal is one identical `404`. On first install the trust is
+the transport: the host fetched the script over TLS, verifying the Server
+against the trust it already holds (a preprovisioned CA or the system roots),
+at TLS 1.3 or, on Windows Server 2019, which offers none, at TLS 1.2, and
+the script runs the
+Client's own install without re-checking the archive's signature — the Server
+serves that archive only after verifying its signature up to the compiled-in
+Package Roots. A Client's later self-updates are checked client-side against
+those same Package Roots, as always.
+
+The script does not check the archive against a digest either, and that is
+deliberate. A digest would come from the same Server that serves the archive, so
+a host that trusts the Server's certificate to authenticate the archive gains
+nothing by also trusting it to name the archive's hash; and an operator who does
+not trust that certificate cannot be helped by a digest the Server supplies.
+The certificate chain to a CA the host already trusts is the whole of what
+authenticates the Server on a first install.
 
 **What this means for operators:** treat one fleet (one Server, one shared
-admission) as a single trust domain, mark only real Gateways as such (`PUT
-/api/v1/hosts/{host}/gateway`), and do not place mutually distrusting Agents
-behind one Gateway or in one fleet; isolate them by separate Server instance or
-network segment.
+set of Spaces) as a single trust domain, and do not place mutually distrusting
+hosts in one fleet; isolate them by separate Server instance or network
+segment. A new token cuts the old one off, but the client secret in the same
+`state.json` can obtain another. Resetting the host and enrolling it again makes
+a new client and leaves the old one valid: its client credentials still obtain
+tokens, and the Server has no command to remove or disable them. Remediating a
+leaked `state.json` is manual incident response, outside what the product
+supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked Space enrolment key
+is replaced with `classis-server-cli space rotate-key <name>` on the Server's operator
+socket. That socket serves the Server's account and root
+alone — the peer's account is read from the connection before a byte of its
+request — so either can create Spaces and obtain or rotate their keys. The
+Server does not check who can write the socket's directory, which is safe in a
+pod of its own and not on a host with other accounts, as described in
+[The operator's socket](manual/server.md#the-operators-socket).
 
 ## Supported versions
 
@@ -153,7 +200,7 @@ remedy for a vulnerable version is an upgrade — through the fleet's own
 self-update where the Client is concerned. Each fix is listed in the release
 notes of the release that carries it.
 
-| Version                          | Supported |
-| -------------------------------- | --------- |
-| the latest `v<version>` release  | ✅        |
-| any earlier release              | ❌        |
+| Version                         | Supported |
+| ------------------------------- | --------- |
+| the latest `v<version>` release | ✅        |
+| any earlier release             | ❌        |

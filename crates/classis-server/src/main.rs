@@ -83,7 +83,7 @@ fn pki(_args: impl Iterator<Item = String>) -> ! {
 /// `data_dir`, copying, so the old directories stay as the backup. It is run while the Server is
 /// stopped — a Server still writing the old directories would be copied half-way — and that is the
 /// operator's to ensure: the older Server takes no lock this could test. Prints what it carried,
-/// dropped and listed, and exits non-zero when trust data could not be carried.
+/// dropped and listed, and exits non-zero when the new data directory does not open.
 fn migrate(mut args: impl Iterator<Item = String>) -> ! {
     init_logging(classis_server::config::LogFormat::Text);
     let (mut config_dir, mut packages_dir, mut data_dir) = (None, None, None);
@@ -109,9 +109,9 @@ fn migrate(mut args: impl Iterator<Item = String>) -> ! {
             for line in &report.lines {
                 println!("{line}");
             }
-            if report.trust_failed {
+            if report.failed {
                 eprintln!(
-                    "the trust data was not carried whole — do not start a Server on {}; fix what \
+                    "the new data directory does not open — do not start a Server on {}; fix what \
                      is named above, empty it, and migrate again",
                     data_dir.display()
                 );
@@ -369,8 +369,6 @@ async fn main() {
     if connection_offer.is_some() {
         info!("offering connection settings to the fleet");
     }
-    // What Agents enrol with, and what the Server signs for them, is NEAG-34's: nothing
-    // here issues a certificate.
     let telemetry_offer = config
         .telemetry_offer
         .as_ref()
@@ -413,9 +411,11 @@ async fn main() {
     let packages =
         classis_server::packages::PackageStore::open_on(&records, &config.data_dir, &config.blobs)
             .map(|store| {
-                store.with_verifier(Box::new(
-                    classis_server::config::RootsVerifier::new(roots).with_revoked(revoked),
-                ))
+                store
+                    .with_verifier(Box::new(
+                        classis_server::config::RootsVerifier::new(roots).with_revoked(revoked),
+                    ))
+                    .with_base_path(config.base_path.clone())
             })
             .and_then(|store| {
                 if !store.is_empty() {
@@ -430,22 +430,11 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    // What the client CA signed and what is revoked, kept beside the fleet's records.
-    let revocations = match records.ledger().and_then(|store| {
-        classis_server::revocation::Revocations::open(store, clock.clone(), Vec::new())
-    }) {
-        Ok(revocations) => Arc::new(revocations),
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
     if let Some(warning) = config.rate_limit_warning() {
         warn!("{warning}");
     }
     let agent_rate = Arc::new(classis_server::agent_rate::AgentRate::new(
         config.agent_rate_limit.limits(),
-        config.max_agents,
         clock.clone(),
     ));
     let records_ready: Option<classis_server::fleet::RecordsReady> = match &records {
@@ -455,13 +444,29 @@ async fn main() {
         }
         classis_server::Records::Files(_) => None,
     };
+    // Enrolment and bearer admission of the Agent plane, counting its refusals in a
+    // table of its own, apart from the Operator plane's.
+    let enrolment = match classis_server::enrolment::Enrolment::on(
+        &records,
+        config.token_lifetime(),
+        clock.clone(),
+        Arc::new(classis_server::throttle::Throttle::new(
+            limits,
+            clock.clone(),
+        )),
+    ) {
+        Ok(enrolment) => Arc::new(enrolment),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
     let state = match AppState::on(&records) {
         Ok(state) => Arc::new(
             state
                 .with_records_ready(records_ready)
                 .with_agent_rate(Some(agent_rate))
                 .with_connection_offer(connection_offer)
-                .with_revocations(Some(revocations.clone()))
                 .with_telemetry_offer(telemetry_offer)
                 .with_packages(packages)
                 .with_max_message_size(config.max_message_size_bytes)
@@ -475,21 +480,21 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    // The Server authenticates no Agent: the proxy in front of it does, and the Agent
-    // port must be reachable through it alone. `AdmitEveryone` is the seam an authenticating
-    // library plugs into later.
-    info!("the OpAMP endpoint admits every request: the Agent port must be reachable only through the authenticating proxy");
+    // The operator's socket: `classis-server-cli` administers the Spaces through the Server's own
+    // enrolment, so a key it replaces holds in this process at once, and prints its command against
+    // the public URL this Server was configured with.
+    #[cfg(unix)]
+    let admin_spaces = Arc::new(classis_server::admin::AdminSpaces::new(
+        enrolment.clone(),
+        config.public_url.clone(),
+    ));
     // Two planes, two listeners: Agents reach the OpAMP endpoint and the package
     // downloads their offers point at; operators reach the REST API, its docs, and the UI.
-    let agents = classis_server::agent_app(
-        state.clone(),
-        classis_server::transport::Admission::open()
-            .with_authenticator(Arc::new(classis_server::agent_auth::AdmitEveryone))
-            .with_revocations(Some(revocations))
-            .with_throttle(Arc::new(classis_server::throttle::Throttle::new(
-                limits,
-                clock.clone(),
-            ))),
+    let agents = classis_server::under_base_path(
+        classis_server::agent_app(state.clone(), enrolment),
+        // The prefix the store offers its downloads under, so the routes and the offered URLs
+        // cannot name two.
+        state.base_path(),
     );
     let operator_auth = match config
         .rest
@@ -518,6 +523,30 @@ async fn main() {
 
     let agent_listener = bind(config.listen, "the Agent plane");
     let operator_listener = bind(config.rest.listen, "the Operator plane");
+    // Bound after both planes: a TCP port that cannot be bound must not leave the operator with a
+    // socket removed and no Server behind it.
+    #[cfg(unix)]
+    {
+        let admin_listener = match classis_server::admin::bind(&config.admin_socket) {
+            Ok(listener) => listener,
+            Err(e) => {
+                eprintln!(
+                    "cannot bind the operator's socket at {}: {e}",
+                    config.admin_socket.display()
+                );
+                std::process::exit(1);
+            }
+        };
+        tokio::spawn(async move {
+            if let Err(e) = classis_admin::server::serve(admin_listener, admin_spaces).await {
+                tracing::error!("the operator's socket stopped answering: {e}");
+            }
+        });
+        info!(
+            socket = %config.admin_socket.display(),
+            "serving the operator's commands on the socket"
+        );
+    }
     // One signal, both planes: the interrupt is watched once, and the handle both servers hold
     // drains them together within a bounded window.
     let handle = Handle::new();
@@ -531,12 +560,11 @@ async fn main() {
         }
     });
 
-    info!(listen = %config.listen, "serving the OpAMP endpoint and package downloads over HTTP");
+    info!(listen = %config.listen, base_path = %config.base_path, "serving the OpAMP endpoint and package downloads over HTTP");
     info!(listen = %config.rest.listen, "serving the REST API, the API docs, and the UI over HTTP");
     let (agents, operators) = tokio::join!(
-        listen::plain_plane(agent_listener, config.max_connections, handle.clone()).serve(agents),
-        listen::plain_plane(operator_listener, config.rest.max_connections, handle)
-            .serve(operators),
+        listen::plane(agent_listener, config.max_connections, handle.clone()).serve(agents),
+        listen::plane(operator_listener, config.rest.max_connections, handle).serve(operators),
     );
     agents.expect("serve the Agent plane");
     operators.expect("serve the Operator plane");

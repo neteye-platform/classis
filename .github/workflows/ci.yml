@@ -35,6 +35,20 @@ jobs:
       - name: Test
         run: cargo test -p classis-agent --locked
 
+  # The install script chooses TLS 1.3 from Windows build 20348 and TLS 1.2 below it. `client-windows`
+  # runs that test on windows-latest, Windows Server 2025; this runs it on Windows Server 2022, the
+  # other release with TLS 1.3. No hosted runner has Windows Server 2019, the host the choice is for:
+  # the 2019 branch is run here with its build number faked, and was run by hand on a real 2019.
+  client-windows-tls:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test
+        run: cargo test -p classis-agent --test install_script --locked the_windows_tls_run
+
   # The S3 store's tests, which a plain `cargo test` skips, run here against a
   # rustfs service, its image pinned by digest. The key pair is the throwaway one of this job's
   # own container, not a secret. The tests make a prefix of their own and leave the bucket empty.

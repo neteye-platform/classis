@@ -177,8 +177,14 @@ fn agents_label() -> ServiceLabel {
     }
 }
 
+/// How a service manager is made for a scope: the host's own, or a test's.
+type MakeManager = fn(ServiceLevel) -> Result<Box<dyn ServiceManager>, String>;
+
 /// Build the native service manager, selecting user-level when requested.
 fn manager(level: ServiceLevel) -> Result<Box<dyn ServiceManager>, String> {
+    #[cfg(windows)]
+    let mut manager: Box<dyn ServiceManager> = Box::new(sc_manager());
+    #[cfg(not(windows))]
     let mut manager = <dyn ServiceManager>::native()
         .map_err(|e| format!("cannot detect the native service manager: {e}"))?;
     if level == ServiceLevel::User {
@@ -288,6 +294,27 @@ fn agents_args(agents: &Agents) -> Vec<OsString> {
     ]
 }
 
+/// Whether `service-manager` is asked to let a registration start at boot. It is not: a host that
+/// holds no `state.json` runs nothing, so an install registers the service and leaves it neither
+/// started nor enabled, and `enrol` is what lets it start at boot.
+const AUTOSTART: bool = false;
+
+/// The SCM's manager, registering a service with the `demand` start type.
+/// `service-manager` takes the start type of `sc create` from [`AUTOSTART`] only when that is
+/// true, and from this configuration otherwise, whose default is `auto`: left alone, a first
+/// registration on Windows would start the service at every boot, and a host that holds no
+/// `state.json` has nothing for it to run. `enrol` lets it start at boot by `sc config`, which a
+/// later re-registration keeps ([`windows_config`](super::windows_config)).
+#[cfg(any(windows, test))]
+fn sc_manager() -> service_manager::ScServiceManager {
+    service_manager::ScServiceManager::system().with_config(service_manager::ScConfig {
+        install: service_manager::ScInstallConfig {
+            start_type: service_manager::WindowsStartType::Demand,
+            ..service_manager::ScInstallConfig::default()
+        },
+    })
+}
+
 /// Register the service running `spec.program`, **including** the failure recovery
 /// that makes the restart-on-failure real on every platform. On Windows that is a second
 /// step against the SCM, because `service-manager` silently drops the policy there; on systemd the
@@ -297,11 +324,22 @@ fn agents_args(agents: &Agents) -> Vec<OsString> {
 /// Returns an error if the manager rejects the install (commonly: not running as
 /// root/Administrator for a system-level service), or if the recovery actions cannot be set.
 pub fn install(spec: &InstallSpec) -> Result<(), String> {
+    install_with(spec, manager)
+}
+
+/// [`install`] with the service manager `make` makes in place of the host's: how a test drives the
+/// real registration and sees what it asks of the manager (Nothing is started
+/// or enabled).
+///
+/// # Errors
+/// As [`install`].
+#[doc(hidden)]
+pub fn install_with(spec: &InstallSpec, make: MakeManager) -> Result<(), String> {
     // The second service first: the Client's unit names it as what it wants and starts after.
     if let Some(agents) = &spec.agents {
-        install_agents(spec, agents)?;
+        install_agents(spec, agents, make)?;
     }
-    install_service(spec)?;
+    install_service(spec, make)?;
     // What `service-manager` does not do on Windows, done here (see `windows_config`) — that
     // includes the logon account, which its `sc.exe` backend ignores.
     super::windows_config::configure(
@@ -312,8 +350,8 @@ pub fn install(spec: &InstallSpec) -> Result<(), String> {
     )
 }
 
-fn install_service(spec: &InstallSpec) -> Result<(), String> {
-    let contents = unit_contents(
+fn install_service(spec: &InstallSpec, make: MakeManager) -> Result<(), String> {
+    let ctx = client_install_ctx(
         spec,
         cfg!(target_os = "linux")
             && matches!(
@@ -321,34 +359,39 @@ fn install_service(spec: &InstallSpec) -> Result<(), String> {
                 Ok(ServiceManagerKind::Systemd)
             ),
     )?;
-    register(
-        spec.level,
-        ServiceInstallCtx {
-            label: label(),
-            program: spec.program.clone(),
-            args: service_args(spec),
-            // The systemd system unit is the Client's own text; the user
-            // scope and every other manager keep the crate's rendering.
-            contents,
-            // The systemd system unit carries `User=` itself. The Windows
-            // backend ignores this field, which is why `install` sets the logon account through
-            // `windows_config`.
-            username: spec.run_as.clone(),
-            working_directory: None,
-            // The Client is file-configured: the unit carries the config path in the
-            // arguments above, never settings as environment variables.
-            environment: None,
-            autostart: true,
-            // Restart only on a crash, never after an explicit stop — what lets a future updater
-            // stop the service, switch `current`, and start it without the manager racing it.
-            //
-            // Honoured natively on systemd (`Restart=on-failure`). The Windows backend of
-            // `service-manager` *discards* this and only logs a warning, which is why
-            // `windows_config` exists.
-            restart_policy: RESTART_POLICY,
-        },
-    )
-    .map_err(|e| format!("cannot install the service (system scope needs root/Administrator): {e}"))
+    register(spec.level, ctx, make).map_err(|e| {
+        format!("cannot install the service (system scope needs root/Administrator): {e}")
+    })
+}
+
+/// What `service-manager` is asked to register for the Client's service: the unit text under
+/// systemd (`own_unit`), the program and its command line, the account, the restart policy — and
+/// no start at boot ([`AUTOSTART`]): an install registers, `enrol` starts.
+fn client_install_ctx(spec: &InstallSpec, own_unit: bool) -> Result<ServiceInstallCtx, String> {
+    // The systemd system unit is the Client's own text; the user scope and
+    // every other manager keep the crate's rendering.
+    let contents = unit_contents(spec, own_unit)?;
+    Ok(ServiceInstallCtx {
+        label: label(),
+        program: spec.program.clone(),
+        args: service_args(spec),
+        contents,
+        // The systemd system unit carries `User=` itself. The Windows backend ignores this
+        // field, which is why `install` sets the logon account through `windows_config`.
+        username: spec.run_as.clone(),
+        working_directory: None,
+        // The Client is file-configured: the unit carries the config path in the
+        // arguments above, never settings as environment variables.
+        environment: None,
+        autostart: AUTOSTART,
+        // Restart only on a crash, never after an explicit stop — what lets a future updater
+        // stop the service, switch `current`, and start it without the manager racing it.
+        //
+        // Honoured natively on systemd (`Restart=on-failure`). The Windows backend of
+        // `service-manager` *discards* this and only logs a warning, which is why
+        // `windows_config` exists.
+        restart_policy: RESTART_POLICY,
+    })
 }
 
 /// Registers `ctx` with the service manager. On Windows a service the SCM holds already is
@@ -356,8 +399,8 @@ fn install_service(spec: &InstallSpec) -> Result<(), String> {
 /// type are rewritten and its logon account kept, and what `windows_config` sets follows as on a
 /// first registration. A re-registration — an upgrade among them — so keeps the second service
 /// and the process account it runs under.
-fn register(level: ServiceLevel, ctx: ServiceInstallCtx) -> Result<(), String> {
-    let manager = manager(level)?;
+fn register(level: ServiceLevel, ctx: ServiceInstallCtx, make: MakeManager) -> Result<(), String> {
+    let manager = make(level)?;
     #[cfg(windows)]
     if manager
         .status(ServiceStatusCtx {
@@ -387,10 +430,11 @@ fn register(level: ServiceLevel, ctx: ServiceInstallCtx) -> Result<(), String> {
 /// service that does not come up would hold the Client down with it (StartService,
 /// `ERROR_SERVICE_DEPENDENCY_FAIL`), where the Client runs without it. The
 /// start names the second service first instead ([`started`]).
-fn install_agents(spec: &InstallSpec, agents: &Agents) -> Result<(), String> {
+fn install_agents(spec: &InstallSpec, agents: &Agents, make: MakeManager) -> Result<(), String> {
     register(
         spec.level,
         agents_install_ctx(spec, agents, cfg!(target_os = "linux"))?,
+        make,
     )
     .map_err(|e| {
         format!("cannot install the second service (system scope needs root or Administrator): {e}")
@@ -423,7 +467,7 @@ fn agents_install_ctx(
         username: Some(agents.account.clone()),
         working_directory: None,
         environment: None,
-        autostart: true,
+        autostart: AUTOSTART,
         restart_policy: RESTART_POLICY,
     })
 }
@@ -1386,6 +1430,74 @@ fn resume_with(
     Ok(())
 }
 
+/// The service manager an at-boot change goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BootBackend {
+    Systemd,
+    Sc,
+}
+
+impl BootBackend {
+    /// The one this host's service manager is.
+    const NATIVE: Self = if cfg!(windows) {
+        Self::Sc
+    } else {
+        Self::Systemd
+    };
+}
+
+/// The program and arguments that let `label` start at boot (`on`), or keep it from it, under
+/// `backend`: [`at_boot`] runs them, and a test reads them without running anything.
+fn at_boot_command(
+    backend: BootBackend,
+    level: ServiceLevel,
+    label: &ServiceLabel,
+    on: bool,
+) -> (&'static str, Vec<String>) {
+    match backend {
+        BootBackend::Sc => (
+            "sc.exe",
+            vec![
+                "config".to_string(),
+                label.to_qualified_name(),
+                "start=".to_string(),
+                if on { "auto" } else { "demand" }.to_string(),
+            ],
+        ),
+        BootBackend::Systemd => {
+            let mut args = Vec::new();
+            if level == ServiceLevel::User {
+                args.push("--user".to_string());
+            }
+            args.push(if on { "enable" } else { "disable" }.to_string());
+            args.push(format!("{}.service", label.to_script_name()));
+            ("systemctl", args)
+        }
+    }
+}
+
+/// Lets the service `label` start at boot, or keeps it from starting there, as
+/// the host's service manager does it: `systemctl enable` and `disable`,
+/// and the start type of the service in the SCM. Nothing is started or stopped by it.
+fn at_boot(level: ServiceLevel, label: &ServiceLabel, on: bool) -> Result<(), String> {
+    let (program, args) = at_boot_command(BootBackend::NATIVE, level, label, on);
+    let output = std::process::Command::new(program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot {} {label} at boot: `{program} {}` failed with {}: {}",
+        if on { "enable" } else { "disable" },
+        args.join(" "),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
 /// The installed service, implementing the [`ServiceControl`] seam.
 pub struct NativeService {
     level: ServiceLevel,
@@ -1398,6 +1510,9 @@ pub struct NativeService {
     /// stopped and pending states `service-manager` reports alike. `None` where a stop of a
     /// stopped service stops nothing — systemd.
     activity: Option<Asked>,
+    /// How a service is let start at boot, or kept from it: `service-manager` has no verb for
+    /// either once a service is registered.
+    at_boot: fn(ServiceLevel, &ServiceLabel, bool) -> Result<(), String>,
     /// How a service that is to be stopped is stopped: by the manager, and under the SCM, whose
     /// stop returns before the service has, by a stop that waits until its process has ended.
     halt: fn(&NativeService, ServiceLabel) -> Result<(), String>,
@@ -1439,6 +1554,7 @@ impl NativeService {
             level,
             manager,
             agents_registered,
+            at_boot,
             #[cfg(windows)]
             activity: Some(|label| super::windows_config::activity(&label.to_qualified_name())),
             #[cfg(not(windows))]
@@ -1449,6 +1565,27 @@ impl NativeService {
                     .map(|_| ())
             },
             #[cfg(not(windows))]
+            halt: halt_by_the_manager,
+        }
+    }
+
+    /// A handle to the service whose manager, second-service check and at-boot change are a test's
+    /// own: what [`new`](Self::new) builds, with nothing of the machine's service manager in it.
+    #[cfg(not(windows))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_seams(
+        level: ServiceLevel,
+        manager: MakeManager,
+        agents_registered: fn(ServiceLevel) -> bool,
+        at_boot: fn(ServiceLevel, &ServiceLabel, bool) -> Result<(), String>,
+    ) -> Self {
+        Self {
+            level,
+            manager,
+            agents_registered,
+            activity: None,
+            at_boot,
             halt: halt_by_the_manager,
         }
     }
@@ -1532,6 +1669,28 @@ impl ServiceControl for NativeService {
             .map_err(|e| format!("cannot stop {which}: {e}"));
             if result.is_ok() {
                 result = stopped;
+            }
+        }
+        result
+    }
+
+    /// The Client's unit, and the second service's where nothing else pulls it in
+    /// ([`started`]): what a start starts, started again at boot.
+    fn enable(&self) -> Result<(), String> {
+        for label in started((self.agents_registered)(self.level), PULLED_IN) {
+            (self.at_boot)(self.level, &label, true)?;
+        }
+        Ok(())
+    }
+
+    /// Every service a stop stops, kept from starting at boot; each one even when the one before
+    /// failed.
+    fn disable(&self) -> Result<(), String> {
+        let mut result = Ok(());
+        for label in stopped((self.agents_registered)(self.level)) {
+            let disabled = (self.at_boot)(self.level, &label, false);
+            if result.is_ok() {
+                result = disabled;
             }
         }
         result
@@ -2170,9 +2329,186 @@ mod tests {
             level,
             manager: |_| Ok(Box::new(Recording)),
             agents_registered,
+            at_boot: |_, _, _| Ok(()),
             activity: None,
             halt: halt_by_the_manager,
         }
+    }
+
+    thread_local! {
+        /// What the services were let start at boot, or kept from, on this test's thread.
+        static AT_BOOT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn noted_at_boot(_: ServiceLevel, label: &ServiceLabel, on: bool) -> Result<(), String> {
+        let verb = if on { "enable" } else { "disable" };
+        AT_BOOT.with(|noted| noted.borrow_mut().push(format!("{verb} {label}")));
+        Ok(())
+    }
+
+    fn at_boot_noted() -> Vec<String> {
+        AT_BOOT.with(|noted| std::mem::take(&mut *noted.borrow_mut()))
+    }
+
+    /// Enabling the service lets start at boot what a start starts — the Client, and the second
+    /// service only where nothing pulls it in — and disabling keeps from it everything a stop
+    /// stops, the second service always; neither starts or stops anything.
+    #[test]
+    fn enable_and_disable_follow_what_a_start_and_a_stop_name() {
+        let service = NativeService {
+            at_boot: noted_at_boot,
+            ..recording(ServiceLevel::System, |_| true)
+        };
+        service.enable().expect("enable");
+        let enabled: Vec<String> = started(true, PULLED_IN)
+            .iter()
+            .map(|label| format!("enable {label}"))
+            .collect();
+        assert_eq!(at_boot_noted(), enabled);
+
+        service.disable().expect("disable");
+        assert_eq!(
+            at_boot_noted(),
+            [
+                format!("disable {}", label()),
+                format!("disable {}", agents_label())
+            ]
+        );
+
+        let alone = NativeService {
+            at_boot: noted_at_boot,
+            ..recording(ServiceLevel::System, |_| false)
+        };
+        alone.disable().expect("disable");
+        assert_eq!(at_boot_noted(), [format!("disable {}", label())]);
+        assert!(
+            Recording::asked().is_empty(),
+            "neither one asked the manager to start or stop"
+        );
+    }
+
+    /// An install registers the Client's service and leaves it neither started nor enabled: the
+    /// registration asks for no start at boot.
+    #[test]
+    fn an_install_registers_the_service_without_starting_or_enabling_it() {
+        let spec = system_spec("/opt/classis");
+        let ctx = client_install_ctx(&spec, cfg!(target_os = "linux")).expect("ctx");
+        assert!(!ctx.autostart, "the registration starts at boot");
+        assert_eq!(ctx.label, label());
+
+        let agents = agents_install_ctx(&spec, &agents(), cfg!(target_os = "linux")).expect("ctx");
+        assert!(!agents.autostart, "the registration starts at boot");
+    }
+
+    /// A first registration under the SCM is created with the `demand` start type, for both
+    /// services: `service-manager` takes `sc create`'s `start=` from its own configuration where
+    /// the registration asks for no start at boot, and that defaults to `auto`. The registration
+    /// is made by the real SCM manager against a stand-in `sc.exe` that records its arguments,
+    /// in a child run of this test, since the program is found through the process's `PATH`.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_registration_under_the_scm_is_created_on_demand() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let spec = system_spec("/opt/classis");
+        if std::env::var_os("CLASSIS_FAKE_SC_LOG").is_some() {
+            let manager = sc_manager();
+            for ctx in [
+                client_install_ctx(&spec, false).expect("client"),
+                agents_install_ctx(&spec, &agents(), false).expect("agents"),
+            ] {
+                assert!(!ctx.autostart, "the registration asks for no start at boot");
+                manager.install(ctx).expect("registers");
+            }
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("dir");
+        let log = dir.path().join("sc.log");
+        let fake = dir.path().join("sc.exe");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$CLASSIS_FAKE_SC_LOG\"; done\nprintf -- '--\\n' >> \"$CLASSIS_FAKE_SC_LOG\"\n",
+        )
+        .expect("fake sc.exe");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let path = std::env::join_paths(std::iter::once(dir.path().to_path_buf()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .expect("PATH");
+        let this = module_path!().split_once("::").expect("a crate path").1;
+        let status = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                &format!("{this}::a_first_registration_under_the_scm_is_created_on_demand"),
+                "--exact",
+            ])
+            .env("PATH", path)
+            .env("CLASSIS_FAKE_SC_LOG", &log)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("child run");
+        assert!(
+            status.status.success(),
+            "child: {}",
+            String::from_utf8_lossy(&status.stdout)
+        );
+
+        let log = std::fs::read_to_string(&log).expect("sc.exe was run");
+        let calls: Vec<Vec<&str>> = log
+            .split("--\n")
+            .filter(|call| !call.is_empty())
+            .map(|call| call.lines().collect())
+            .collect();
+        assert_eq!(calls.len(), 2, "one create per service: {calls:?}");
+        for (call, name) in calls.iter().zip([
+            label().to_qualified_name(),
+            agents_label().to_qualified_name(),
+        ]) {
+            assert_eq!(call[..2], ["create", name.as_str()], "{call:?}");
+            let start = call
+                .iter()
+                .position(|arg| *arg == "start=")
+                .expect("start=");
+            assert_eq!(call[start + 1], "demand", "{call:?}");
+        }
+    }
+
+    /// What lets a service start at boot and what keeps it from it are the commands each service
+    /// manager has for it, and neither starts nor stops anything: `systemctl enable` and
+    /// `disable` (with `--user` at user scope), and the start type of the service in the SCM —
+    /// `auto` and `demand`.
+    #[test]
+    fn the_commands_that_enable_and_disable_a_service_at_boot_are_the_managers_own() {
+        let client = label();
+        let command = |backend, level, on| at_boot_command(backend, level, &client, on);
+        let strings = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+        assert_eq!(
+            command(BootBackend::Systemd, ServiceLevel::System, true),
+            ("systemctl", strings(&["enable", "classis.service"]))
+        );
+        assert_eq!(
+            command(BootBackend::Systemd, ServiceLevel::System, false),
+            ("systemctl", strings(&["disable", "classis.service"]))
+        );
+        assert_eq!(
+            command(BootBackend::Systemd, ServiceLevel::User, true),
+            (
+                "systemctl",
+                strings(&["--user", "enable", "classis.service"])
+            )
+        );
+        assert_eq!(
+            command(BootBackend::Sc, ServiceLevel::System, true),
+            ("sc.exe", strings(&["config", "classis", "start=", "auto"]))
+        );
+        assert_eq!(
+            command(BootBackend::Sc, ServiceLevel::System, false),
+            (
+                "sc.exe",
+                strings(&["config", "classis", "start=", "demand"])
+            )
+        );
     }
 
     /// Where a stop asks first — under the SCM — a service that does not run or is stopping

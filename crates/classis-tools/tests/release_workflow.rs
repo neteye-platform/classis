@@ -56,7 +56,11 @@ fn glob(pattern: &str, name: &str) -> bool {
 fn the_operator_tool_is_built_for_two_targets_and_its_version_asserted_where_it_runs() {
     let workflow = workflow();
     let rows = matrix_rows(&workflow);
-    assert_eq!(rows.len(), 3, "the Client's three rows");
+    assert_eq!(
+        rows.len(),
+        2,
+        "the Client's two rows; Windows is `build-windows`"
+    );
     let mut tool: Vec<&str> = rows
         .iter()
         .filter(|row| row["operator_tool"] == "true")
@@ -67,11 +71,8 @@ fn the_operator_tool_is_built_for_two_targets_and_its_version_asserted_where_it_
         tool,
         ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
     );
-    for row in &rows {
-        if row["os"] == "windows" {
-            assert_eq!(row["operator_tool"], "false", "no Windows operator tool");
-        }
-    }
+    // No Windows operator tool, and no Windows row: `build-windows` packs that Client.
+    assert!(rows.iter().all(|row| row["os"] != "windows"));
 
     // Every row builds the packer for its runner, the Windows row included.
     let packer = step(&workflow, "Build the packer");
@@ -98,10 +99,10 @@ fn the_operator_tool_is_built_for_two_targets_and_its_version_asserted_where_it_
     );
 }
 
-/// The release's three targets, each built on a runner that runs it, so every row asserts the
-/// version its own binary reports and none skips it.
+/// The matrix's two targets, each built on a runner that runs it, so every row asserts the
+/// version its own binary reports and none skips it. Windows is `build-windows`.
 #[test]
-fn the_release_builds_three_targets_each_on_a_runner_that_runs_it() {
+fn the_release_builds_two_targets_each_on_a_runner_that_runs_it() {
     let workflow = workflow();
     let rows: Vec<[String; 4]> = matrix_rows(&workflow)
         .into_iter()
@@ -121,12 +122,6 @@ fn the_release_builds_three_targets_each_on_a_runner_that_runs_it() {
                 "ubuntu-24.04-arm",
                 "linux",
                 "arm64"
-            ],
-            [
-                "x86_64-pc-windows-msvc",
-                "windows-latest",
-                "windows",
-                "amd64"
             ],
         ]
         .map(|row| row.map(String::from))
@@ -388,11 +383,18 @@ fn only_the_publish_job_may_attest() {
         [
             "package-signer",
             "sbom",
+            "supervisor-exe-unsigned",
+            "supervisor-exe-signed",
             "server-linux-${{ matrix.arch }}",
             "${{ steps.pack_tool.outputs.name }}",
             "${{ steps.pack.outputs.name }}",
             "sha256_${{ steps.pack.outputs.name }}",
-            "signatures"
+            // `build-windows`: the archive, the installer for `sign-msi`, the archive's checksum.
+            "${{ steps.pack.outputs.name }}",
+            "msi-unsigned",
+            "sha256_${{ steps.pack.outputs.name }}",
+            "signatures",
+            "${{ env.MSI }}"
         ]
     );
 
@@ -408,7 +410,8 @@ fn the_publish_job_attests_and_verifies_every_asset_before_it_publishes() {
     let workflow = workflow();
     let publish = job(&workflow, "publish");
     assert!(
-        publish.contains("    needs: [version, build, sbom, image, sign]\n"),
+        publish
+            .contains("    needs: [version, build, build-windows, sbom, image, sign, sign-msi]\n"),
         "{publish}"
     );
 
@@ -512,6 +515,7 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
         "keep crates/classis-agent supervisor \"${ARTIFACT}_${v}_${os}_${arch}\"",
         "if [ \"$tool\" = true ]; then\n              \
          keep crates/classis-tools classisctl \"${OPERATOR_TOOL}_${v}_${os}_${arch}\"",
+        "keep crates/classis-admin classis-server-cli \"classis-server-cli_${v}_${os}_${arch}\"",
         "git diff --exit-code Cargo.lock",
     ] {
         assert!(write.contains(line), "{line} in {write}");
@@ -527,7 +531,7 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
         .take_while(|line| *line != "EOF")
         .map(str::to_string)
         .collect();
-    let matrix: Vec<String> = matrix_rows(&workflow)
+    let mut matrix: Vec<String> = matrix_rows(&workflow)
         .iter()
         .map(|row| {
             format!(
@@ -536,10 +540,14 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
             )
         })
         .collect();
+    // The Windows Client is built by `build-windows`, not by the matrix, and has no operator tool.
+    matrix.push("x86_64-pc-windows-msvc windows amd64 false".to_string());
     assert_eq!(rows, matrix);
     let tools = matrix.iter().filter(|row| row.ends_with(" true")).count();
     let servers = matrix.iter().filter(|row| row.contains(" linux ")).count();
-    assert_eq!(matrix.len() + tools + servers, 7, "seven SBOMs");
+    // The Server and the CLI each add one on the two Linux rows alone, the rows whose image ships
+    // them both.
+    assert_eq!(matrix.len() + tools + 2 * servers, 9, "nine SBOMs");
 
     // Uploaded with their checksums, which publish folds into SHA256SUMS.
     let upload = sbom
@@ -653,13 +661,16 @@ fn the_containerfile_copies_the_release_binary_onto_a_pinned_distroless_base_and
         "not a SHA-256 digest: {digest}"
     );
 
-    // Clause 1: nothing runs, and the one thing copied is the binary the release built.
+    // Clause 1: nothing runs, and what is copied is the pair of binaries the release built.
     for absent in ["RUN", "ADD", "HEALTHCHECK", "SHELL", "ONBUILD"] {
         assert!(all(&instructions, absent).is_empty(), "{absent} in {text}");
     }
     assert_eq!(
         all(&instructions, "COPY"),
-        ["--chmod=0755 server-linux-${TARGETARCH} /usr/local/bin/server"]
+        [
+            "--chmod=0755 server-linux-${TARGETARCH} /usr/local/bin/server",
+            "--chmod=0755 classis-server-cli-linux-${TARGETARCH} /usr/local/bin/classis-server-cli",
+        ]
     );
     assert_eq!(
         all(&instructions, "ENTRYPOINT"),
@@ -767,7 +778,7 @@ fn both_linux_rows_build_the_server_and_assert_its_version() {
     assert!(agrees.contains("exit 1"), "{agrees}");
 
     // Uploaded under the name the Containerfile copies, with no checksum: it is not an asset.
-    let stage = step(&workflow, "Stage the Server for the image");
+    let stage = step(&workflow, "Stage the Server and the CLI for the image");
     assert!(
         stage.contains(
             "cp \"target/${{ matrix.target }}/release/server\" \"server-linux-${{ matrix.arch }}\""
@@ -783,14 +794,84 @@ fn both_linux_rows_build_the_server_and_assert_its_version() {
     assert!(!upload.contains(".sha256"), "{upload}");
 }
 
+/// The CLI ships the way the Server does and nowhere else: built on each Linux row, its version
+/// asserted where it ran, staged into the Server's own artifact so one download carries both into
+/// the image, and asked its version again from the built image.
 #[test]
-fn the_sbom_job_describes_the_server_for_both_linux_targets() {
+fn the_cli_ships_in_the_server_image_beside_the_server() {
+    let workflow = workflow();
+    let build = step(&workflow, "Build the CLI");
+    assert!(build.contains("if: matrix.os == 'linux'"), "{build}");
+    assert!(
+        build.contains(
+            "cargo build --release -p classis-admin --bin classis-server-cli --target ${{ matrix.target }} --locked"
+        ),
+        "{build}"
+    );
+
+    let agrees = step(&workflow, "The CLI agrees with the release");
+    assert!(agrees.contains("if: matrix.os == 'linux'"), "{agrees}");
+    assert!(
+        agrees.contains("./target/${{ matrix.target }}/release/classis-server-cli --version"),
+        "{agrees}"
+    );
+    assert!(
+        agrees.contains("${{ needs.version.outputs.full }}"),
+        "{agrees}"
+    );
+    assert!(agrees.contains("exit 1"), "{agrees}");
+
+    let stage = step(&workflow, "Stage the Server and the CLI for the image");
+    assert!(
+        stage.contains(
+            "cp \"target/${{ matrix.target }}/release/classis-server-cli\" \"classis-server-cli-linux-${{ matrix.arch }}\""
+        ),
+        "{stage}"
+    );
+    let upload = workflow
+        .split("- uses: actions/upload-artifact@")
+        .find(|block| block.contains("name: server-linux-"))
+        .and_then(|block| block.split("\n      - ").next())
+        .expect("an upload of the Server");
+    assert!(
+        upload.contains("            classis-server-cli-linux-${{ matrix.arch }}\n"),
+        "{upload}"
+    );
+
+    let text = containerfile();
+    let instructions = instructions(&text);
+    assert!(
+        all(&instructions, "COPY")
+            .contains(&"--chmod=0755 classis-server-cli-linux-${TARGETARCH} /usr/local/bin/classis-server-cli"),
+        "{text}"
+    );
+
+    // The image's own CLI, at the release's version, with no Server in front of it.
+    let check = step(job(&workflow, "image"), "The image checks out");
+    let run = "docker run --rm --entrypoint /usr/local/bin/classis-server-cli \"$img\" --version";
+    assert!(check.contains(run), "{check}");
+    assert!(
+        check.contains("if [ \"$cli\" != \"$expected\" ]"),
+        "{check}"
+    );
+}
+
+#[test]
+fn the_sbom_job_describes_the_server_and_the_cli_for_both_linux_targets() {
     let workflow = workflow();
     let write = step(job(&workflow, "sbom"), "Write the SBOMs");
     assert!(
         write.contains(
             "if [ \"$os\" = linux ]; then\n              \
              keep crates/classis-server server \"server_${v}_${os}_${arch}\""
+        ),
+        "{write}"
+    );
+    // The CLI's SBOM rides the same branch: the image is where it ships, on Linux alone.
+    assert!(
+        write.contains(
+            "keep crates/classis-server server \"server_${v}_${os}_${arch}\"\n              \
+             keep crates/classis-admin classis-server-cli \"classis-server-cli_${v}_${os}_${arch}\""
         ),
         "{write}"
     );
@@ -1013,6 +1094,26 @@ fn the_notes_name_the_image_by_its_digest_and_say_how_to_verify_it() {
     }
 }
 
+#[test]
+fn the_notes_provision_the_operator_socket_and_terminate_tls_at_the_proxy() {
+    let workflow = workflow();
+    let notes = step(&workflow, "Publish the release");
+    assert!(notes.contains("install -d -m 0700 -o 65532 -g 65532 /var/lib/classis-run"));
+    assert!(notes.contains("-v /var/lib/classis-run:/run/classis"));
+    assert!(notes.contains("reverse proxy that terminates TLS"));
+    assert!(!notes.contains("the Server requires TLS"));
+    // The CLI ships inside the image, so the notes run it there, on the socket mounted above: no
+    // host build and no host path.
+    assert!(notes.contains("ships in the image beside the Server"));
+    assert!(notes
+        .contains("docker exec classis-server /usr/local/bin/classis-server-cli space create lab"));
+    assert!(
+        !notes.contains("./target/release/classis-server-cli"),
+        "{notes}"
+    );
+    assert!(notes.contains("user-namespace remapping"));
+}
+
 /// The shell of a step's `run: |` block, dedented: what the runner executes.
 fn run_script(step: &str) -> String {
     let body = step
@@ -1042,7 +1143,7 @@ fn actions(job: &str) -> Vec<&str> {
 #[test]
 fn a_release_starts_only_from_a_tag_a_person_pushed() {
     let workflow = workflow();
-    // Two triggers: the pushed tag, and a dry run by hand that takes no input.
+    // Two triggers: the pushed tag, and a dry run by hand whose one input asks it to sign.
     let on = workflow
         .split_once("\non:\n")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
@@ -1056,12 +1157,27 @@ fn a_release_starts_only_from_a_tag_a_person_pushed() {
         triggers,
         [
             "  workflow_dispatch:",
+            "    inputs:",
+            "      sign:",
+            "        description: Authenticode-sign the Windows program and installer (publishes nothing)",
+            "        type: boolean",
+            "        default: false",
             "  push:",
             "    tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"
         ],
         "{on}"
     );
-    assert!(!workflow.contains("inputs."), "a run reads no input");
+    // The one input only decides whether the Authenticode jobs and their check run.
+    let readers: Vec<&str> = workflow
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter(|line| line.contains("inputs."))
+        .filter(|line| !line.contains("inputs.sign"))
+        .collect();
+    assert!(
+        readers.is_empty(),
+        "a run reads no other input: {readers:?}"
+    );
 
     // The workflow pushes no tag, so no job needs write access to the contents for one.
     assert!(!workflow.contains("git push"), "the workflow pushes");
@@ -1090,19 +1206,44 @@ fn a_release_starts_only_from_a_tag_a_person_pushed() {
 }
 
 #[test]
-fn only_the_sign_job_names_the_signing_environment_and_it_runs_nothing_of_the_repository() {
+fn each_signing_job_alone_names_its_environment_and_secrets_and_runs_nothing_of_the_repository() {
     let workflow = workflow();
     let sign = job(&workflow, "sign");
-    assert_eq!(
-        workflow.matches("environment:").count(),
-        1,
-        "one environment"
-    );
     assert!(
         sign.contains("    environment: Package Signing\n"),
         "{sign}"
     );
-    assert_eq!(workflow.matches("secrets.").count(), 1, "one secret");
+    // Every job that names an environment or reads a secret, and nothing besides them.
+    let all_jobs: Vec<&str> = workflow
+        .split_once("\njobs:\n")
+        .expect("a jobs: block")
+        .1
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.is_empty() && !name.contains([' ', '#']))
+        .collect();
+    assert!(
+        all_jobs.contains(&"sign-msi") && all_jobs.len() >= 10,
+        "{all_jobs:?}"
+    );
+    let names = |needle: &str| -> Vec<&str> {
+        all_jobs
+            .iter()
+            .copied()
+            .filter(|j| job(&workflow, j).contains(needle))
+            .collect()
+    };
+    assert_eq!(names("environment:"), ["sign-exe", "sign", "sign-msi"]);
+    assert_eq!(
+        workflow.matches("environment: Package Signing\n").count(),
+        3
+    );
+    assert_eq!(names("secrets."), ["sign-exe", "sign", "sign-msi"]);
+    // And across the whole file, so a job nobody listed cannot read one unseen.
+    assert_eq!(workflow.matches("environment:").count(), 3);
+    assert_eq!(workflow.matches("secrets.").count(), 9);
+    assert_eq!(names("SM_"), ["sign-exe", "sign-msi"]);
+    assert_eq!(workflow.matches("secrets.PACKAGE_SIGNING_KEY").count(), 1);
     assert!(
         sign.contains("${{ secrets.PACKAGE_SIGNING_KEY }}"),
         "{sign}"
@@ -1115,7 +1256,10 @@ fn only_the_sign_job_names_the_signing_environment_and_it_runs_nothing_of_the_re
         ),
         "{sign}"
     );
-    assert!(sign.contains("    needs: [version, build]\n"), "{sign}");
+    assert!(
+        sign.contains("    needs: [version, build, build-windows]\n"),
+        "{sign}"
+    );
     assert!(sign.contains("    runs-on: ubuntu-latest\n"), "{sign}");
     assert_eq!(grants(permissions(sign)), ["contents: read"]);
 
@@ -1447,5 +1591,136 @@ fn the_version_step_takes_the_annotated_tag_that_started_the_run() {
     assert!(
         !run(&"0".repeat(40)),
         "a tag on another commit is a spent number"
+    );
+}
+
+#[test]
+fn the_authenticode_jobs_run_on_a_release_alone_and_run_nothing_of_the_repository() {
+    let workflow = workflow();
+    for name in ["sign-exe", "sign-msi"] {
+        let j = job(&workflow, name);
+        assert!(j.contains("    environment: Package Signing\n"), "{name}");
+        assert!(
+            j.contains(
+                "    if: >-\n      ${{ (github.event_name == 'push' && needs.version.outputs.publish == 'true')\n      || (github.event_name == 'workflow_dispatch' && inputs.sign) }}\n"
+            ),
+            "{name}: only a release, or a dry run asked to sign, reaches the environment"
+        );
+        assert!(!j.contains("actions/checkout"), "{name}");
+        assert!(!j.contains("cargo "), "{name}");
+        assert_eq!(grants(permissions(j)), ["contents: read"], "{name}");
+    }
+    assert!(job(&workflow, "sign-exe").contains("    needs: [version, windows-exe]\n"));
+    assert!(job(&workflow, "sign-msi").contains("    needs: [version, build-windows]\n"));
+}
+
+#[test]
+fn build_windows_packs_the_program_sign_exe_signed_and_no_other_row_waits_for_it() {
+    let workflow = workflow();
+    // The matrix rows and the image build as soon as `version` passes: no signing approval holds them.
+    for name in ["build", "image"] {
+        let j = job(&workflow, name);
+        let needs = j
+            .lines()
+            .find(|line| line.starts_with("    needs:"))
+            .unwrap_or_else(|| panic!("{name} has no needs"));
+        assert!(!needs.contains("sign-exe"), "{name}: {needs}");
+        assert!(!needs.contains("windows-exe"), "{name}: {needs}");
+    }
+    assert!(job(&workflow, "build").contains("    needs: [version]\n"));
+    let build = job(&workflow, "build-windows");
+    assert!(
+        build.contains("    needs: [version, windows-exe, sign-exe]\n"),
+        "{build}"
+    );
+    // A dry run skips `sign-exe`; a failed gate or build must still stop the job.
+    for part in [
+        "needs.version.result == 'success'",
+        "needs.windows-exe.result == 'success'",
+        "contains(fromJSON('[\"success\",\"skipped\"]'), needs.sign-exe.result)",
+    ] {
+        assert!(build.contains(part), "{part}");
+    }
+    assert!(build.contains(
+        "name: ${{ needs.sign-exe.result == 'success' && 'supervisor-exe-signed' || 'supervisor-exe-unsigned' }}"
+    ));
+    assert!(build.contains("          path: target/x86_64-pc-windows-msvc/release\n"));
+    // On a release the program that is packed must carry a valid signature.
+    let check = step(build, "The Client program is signed on a release");
+    // Both halves of the condition: a release, and a manual run with `sign: true`, which signs
+    // and so must also verify what it packs.
+    assert!(
+        check.contains(
+            "(github.event_name == 'push' && needs.version.outputs.publish == 'true') || inputs.sign"
+        ),
+        "{check}"
+    );
+    assert!(check.contains("Get-AuthenticodeSignature"), "{check}");
+}
+
+#[test]
+fn the_signed_installer_is_named_as_build_names_it_and_publish_collects_it() {
+    let workflow = workflow();
+    // `build` names the installer `$STEM.msi`, STEM being `<ARTIFACT>_<version>_<os>_<arch>`.
+    assert!(workflow.contains("  ARTIFACT: supervisor\n"));
+    let msi = job(&workflow, "sign-msi");
+    assert!(
+        msi.contains(
+            "      MSI: supervisor_${{ needs.version.outputs.version }}_windows_amd64.msi\n"
+        ),
+        "{msi}"
+    );
+    assert!(
+        !msi.contains("mv "),
+        "the artifact already carries this name: {msi}"
+    );
+    // The pattern `publish` downloads takes the signed installer and none of the intermediate files.
+    let publish = job(&workflow, "publish");
+    assert!(publish
+        .contains("pattern: '{sbom,signatures,${{ env.ARTIFACT }}_*,${{ env.OPERATOR_TOOL }}_*}'"));
+    for name in [
+        "msi-unsigned",
+        "supervisor-exe-unsigned",
+        "supervisor-exe-signed",
+    ] {
+        assert!(!glob("supervisor_*", name), "{name} would be published");
+    }
+    assert!(glob("supervisor_*", "supervisor_1.2.3_windows_amd64.msi"));
+}
+
+#[test]
+fn the_two_authenticode_jobs_share_their_setup_steps_word_for_word() {
+    let workflow = workflow();
+    let exe = job(&workflow, "sign-exe");
+    let msi = job(&workflow, "sign-msi");
+    // The file comes from the job's `SIGN_FILE`, so every one of the five steps is word for word.
+    for name in [
+        "Install the Software Trust tools",
+        "Write the client certificate",
+        "Sign the file",
+        "The signature is valid and is this certificate's",
+        "Remove the client certificate",
+    ] {
+        assert_eq!(step(exe, name), step(msi, name), "{name} drifted apart");
+    }
+    assert!(exe.contains("SIGN_FILE: exe/supervisor.exe"));
+    assert!(msi.contains("SIGN_FILE: msi/supervisor_"));
+    assert!(step(exe, "Sign the file").contains("smctl windows certsync"));
+    // `smctl healthcheck` echoes parts of the secrets, and the logs are public: only its exit code stays.
+    assert!(
+        step(exe, "Sign the file").contains("smctl healthcheck >/dev/null 2>&1"),
+        "the healthcheck output must be dropped"
+    );
+    // `smctl sign` needs the SDK's `signtool.exe` on the PATH, and exits 0 without it.
+    let signing = step(exe, "Sign the file");
+    assert!(signing.contains("signtool.exe"));
+    assert!(
+        signing
+            .find("export PATH")
+            .expect("signtool joins the PATH")
+            < signing
+                .find("smctl sign --fingerprint")
+                .expect("the signing call"),
+        "signtool must be on the PATH before smctl signs"
     );
 }

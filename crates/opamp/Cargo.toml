@@ -17,7 +17,7 @@ include = ["build.rs", "src/**", "proto/**", "README.md", "LICENSE-APACHE", "LIC
 # Neither side is on by default: without features this is the wire layer alone, and a program that
 # wants only the types pulls no web framework.
 [features]
-client = ["dep:tokio", "dep:tracing", "dep:ring", "dep:tokio-tungstenite", "dep:futures-util", "dep:reqwest", "dep:rustls", "dep:webpki-roots"]
+client = ["dep:tokio", "dep:tracing", "dep:ring", "dep:tokio-tungstenite", "dep:futures-util", "dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier"]
 server = ["dep:tokio", "dep:tracing", "dep:axum", "dep:axum-server", "dep:hyper", "dep:hyper-util", "dep:tokio-tungstenite", "dep:futures-util", "dep:rustls"]
 
 [dependencies]
@@ -34,10 +34,10 @@ futures-util = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 # The TLS both sides build from the material an application hands them: rustls with
-# the ring provider, never a system library.
+# the aws-lc-rs provider, never a system library.
 rustls = { workspace = true, optional = true }
-# The trust anchors a client uses when the application names no CA of its own.
-webpki-roots = { workspace = true, optional = true }
+# The operating system's trust store, which a client uses when the application names no CA of its own.
+rustls-platform-verifier = { workspace = true, optional = true }
 # The server listener: TLS termination with a handshake bound, and the hyper timer
 # without which the header-read bound silently does nothing.
 axum-server = { workspace = true, optional = true }

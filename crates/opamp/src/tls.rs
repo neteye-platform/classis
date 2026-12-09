@@ -14,11 +14,11 @@ use rustls::SupportedProtocolVersion;
 /// The one protocol version either side speaks (specification Q-3).
 pub const PROTOCOL_VERSIONS: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
 
-/// The ring provider with the three TLS 1.3 suites and nothing else. A provider without
+/// The aws-lc-rs provider with the three TLS 1.3 suites and nothing else. A provider without
 /// a TLS 1.2 suite cannot negotiate TLS 1.2, whoever builds the configuration from it.
 #[must_use]
 pub fn provider() -> CryptoProvider {
-    use rustls::crypto::ring::cipher_suite::{
+    use rustls::crypto::aws_lc_rs::cipher_suite::{
         TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
     };
     CryptoProvider {
@@ -27,14 +27,14 @@ pub fn provider() -> CryptoProvider {
             TLS13_AES_128_GCM_SHA256,
             TLS13_CHACHA20_POLY1305_SHA256,
         ],
-        ..rustls::crypto::ring::default_provider()
+        ..rustls::crypto::aws_lc_rs::default_provider()
     }
 }
 
-/// Installs [`provider`] as the process-wide rustls provider — ring, never a system library —
+/// Installs [`provider`] as the process-wide rustls provider — aws-lc-rs, never a system library —
 /// once; later calls are no-ops. A binary calls it at startup, before anything builds
 /// a TLS client. reqwest's `rustls-no-provider` feature refuses to build a client without a process
-/// provider, which is the guarantee that keeps aws-lc-rs and its cmake out of the build; and since
+/// provider, which is the guarantee that no other provider is picked up by accident; and since
 /// reqwest builds its own configuration from this provider, it speaks TLS 1.3 alone too.
 pub fn install_ring_provider() {
     if CryptoProvider::get_default().is_none() {
@@ -48,7 +48,7 @@ pub fn install_ring_provider() {
 pub fn server_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier> {
     rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(PROTOCOL_VERSIONS)
-        .expect("the ring provider supports TLS 1.3")
+        .expect("the aws-lc-rs provider supports TLS 1.3")
 }
 
 /// A client configuration builder pinned to [`provider`] and [`PROTOCOL_VERSIONS`].
@@ -56,10 +56,10 @@ pub fn server_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::W
 pub fn client_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
     rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(PROTOCOL_VERSIONS)
-        .expect("the ring provider supports TLS 1.3")
+        .expect("the aws-lc-rs provider supports TLS 1.3")
 }
 
-/// A certificate chain and its private key, as PEM — what one side presents to the other.
+/// A certificate chain and its private key, as PEM — what the server presents to its peers.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Identity {
     /// The certificate, followed by any intermediates.
