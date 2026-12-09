@@ -62,8 +62,6 @@ deny = [
     { name = "openssl", reason = "TLS is rustls on ring" },
     { name = "openssl-sys", reason = "TLS is rustls on ring" },
     { name = "native-tls", reason = "TLS is rustls on ring" },
-    { name = "aws-lc-rs", reason = "TLS is rustls on ring" },
-    { name = "aws-lc-sys", reason = "TLS is rustls on ring" },
     # Legacy ciphers nothing here uses; a PKCS#12 reader's legacy scheme would link them.
     { name = "rc2", reason = "a legacy cipher nothing here needs" },
     { name = "des", reason = "a legacy cipher nothing here needs" },

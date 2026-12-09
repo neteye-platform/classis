@@ -101,14 +101,14 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 # The provider is installed once at each binary's startup.
 # `tls12` stays enabled because reqwest requires it; TLS 1.3 alone is enforced where the provider and
 # every configuration are built (`opamp::tls`).
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
 # Ed25519 verification of downloaded package artifacts — the same ring already vendored
 # for TLS, used directly, so no new crypto backend enters the build.
 ring = "0.17"
 # A Package Signer's certificate is verified up to a compiled-in Package Root: the
 # certificate path validation rustls already uses, on the same ring backend, declared directly so
 # `classis-core` names it. Already in the tree through rustls; no new crate enters the build.
-rustls-webpki = { version = "0.103", default-features = false, features = ["std", "ring"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 # Operators' Basic passwords are kept as Argon2id hashes, never in clear; the
 # RustCrypto implementation, pure Rust, no system library.
@@ -117,7 +117,7 @@ argon2 = { version = "0.6", default-features = false, features = ["alloc", "pass
 # certificates the TLS tests generate rather than paste. Pinned to the `ring` backend — the TLS
 # provider already installed, whose C is already compiled in this build — rather than `aws_lc_rs`,
 # which would add cmake and more C. `x509-parser` is what reads a certificate back.
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"] }
 # The dates rcgen speaks in. It takes and returns `time::OffsetDateTime` for a certificate's
 # validity but re-exports none of it, so "now plus ninety days" needs the crate itself — already in
 # the tree as rcgen's own dependency, and preferable to hand-rolling calendar arithmetic.
@@ -178,7 +178,7 @@ object_store = { version = "0.14.2", default-features = false, features = ["aws-
 # `aws-lc-rs`.
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
 deadpool-postgres = { version = "0.14.2", default-features = false, features = ["rt_tokio_1"] }
-tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["ring"] }
+tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["aws-lc-rs"] }
 # Server-side TLS listener; `-no-provider` so it uses the ring provider we install, not aws-lc-rs.
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
 # The hyper timer the HTTP/1 header-read timeout needs to exist at all: hyper defaults

@@ -18,7 +18,7 @@ pub const PROTOCOL_VERSIONS: &[&SupportedProtocolVersion] = &[&rustls::version::
 /// a TLS 1.2 suite cannot negotiate TLS 1.2, whoever builds the configuration from it.
 #[must_use]
 pub fn provider() -> CryptoProvider {
-    use rustls::crypto::ring::cipher_suite::{
+    use rustls::crypto::aws_lc_rs::cipher_suite::{
         TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
     };
     CryptoProvider {
@@ -27,7 +27,7 @@ pub fn provider() -> CryptoProvider {
             TLS13_AES_128_GCM_SHA256,
             TLS13_CHACHA20_POLY1305_SHA256,
         ],
-        ..rustls::crypto::ring::default_provider()
+        ..rustls::crypto::aws_lc_rs::default_provider()
     }
 }
 

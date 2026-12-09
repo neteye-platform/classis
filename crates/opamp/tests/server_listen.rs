@@ -167,7 +167,7 @@ async fn a_client_offering_only_tls_1_2_is_refused() {
         roots.add(cert).expect("anchor");
     }
     let old = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_protocol_versions(&[&rustls::version::TLS12])
     .expect("tls 1.2")
