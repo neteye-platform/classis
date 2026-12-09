@@ -2,3 +2,6 @@
 # published on purpose, valid for a container on 127.0.0.1 and nowhere else.
 .github/workflows/ci.yml:curl-auth-user:72
 dev/README.md:curl-auth-user:59
+# The sample nonce of RFC 6455 (base64 of "the sample nonce") in a hand-written WebSocket
+# handshake of a test: not a credential.
+crates/classis-server/tests/enrolment.rs:generic-api-key:561
