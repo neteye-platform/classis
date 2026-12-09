@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-# The ring provider every binary installs at startup.
+# The aws-lc-rs provider every binary installs at startup.
 opamp = { workspace = true, features = ["client"] }
 # The Client's own `archive` — its 7z Unix-mode convention, used when packing, and its
 # unpackers, used by the tests to open what these tools produce. Checking an artifact against the

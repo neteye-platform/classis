@@ -499,7 +499,7 @@ fn builder(
     Ok(builder)
 }
 
-/// The HTTP client `object_store` is handed: the project's TLS 1.3, *ring*-only configuration with
+/// The HTTP client `object_store` is handed: the project's TLS 1.3, aws-lc-rs configuration with
 /// the public roots and the optional `ca_file` root. Plaintext only where the
 /// client's own options allow it: the loopback endpoint `[blobs.s3]` checked, and the platform's
 /// credential endpoints on their link-local addresses. No proxy and no other setting is taken from

@@ -61,7 +61,7 @@ fn main() {
         )
         .init();
 
-    // One TLS provider for the whole process: ring, never a system library.
+    // One TLS provider for the whole process: aws-lc-rs, never a system library.
     opamp::tls::install_ring_provider();
 
     let cli::Parsed { cli, config_named } = cli::parse();
