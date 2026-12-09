@@ -1661,6 +1661,11 @@ fn the_two_authenticode_jobs_share_their_setup_steps_word_for_word() {
     assert!(exe.contains("SIGN_FILE: exe/supervisor.exe"));
     assert!(msi.contains("SIGN_FILE: msi/supervisor_"));
     assert!(step(exe, "Sign the file").contains("smctl windows certsync"));
+    // `smctl healthcheck` echoes parts of the secrets, and the logs are public: only its exit code stays.
+    assert!(
+        step(exe, "Sign the file").contains("smctl healthcheck >/dev/null 2>&1"),
+        "the healthcheck output must be dropped"
+    );
     // `smctl sign` needs the SDK's `signtool.exe` on the PATH, and exits 0 without it.
     let signing = step(exe, "Sign the file");
     assert!(signing.contains("signtool.exe"));

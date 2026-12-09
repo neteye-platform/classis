@@ -402,7 +402,12 @@ jobs:
           fi
           signtool_dir=$(dirname "$signtool")
           export PATH="$signtool_dir:$PATH"
-          smctl healthcheck
+          # `smctl healthcheck` prints the API key and the certificate password partly in the clear, which
+          # GitHub's masking does not catch and this repository's logs are public: keep only its exit code.
+          if ! smctl healthcheck >/dev/null 2>&1; then
+            echo "::error::smctl healthcheck failed (its output is dropped because it echoes secrets)"
+            exit 1
+          fi
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
           smctl sign --fingerprint "$FINGERPRINT" --input "$SIGN_FILE"
@@ -1122,7 +1127,12 @@ jobs:
           fi
           signtool_dir=$(dirname "$signtool")
           export PATH="$signtool_dir:$PATH"
-          smctl healthcheck
+          # `smctl healthcheck` prints the API key and the certificate password partly in the clear, which
+          # GitHub's masking does not catch and this repository's logs are public: keep only its exit code.
+          if ! smctl healthcheck >/dev/null 2>&1; then
+            echo "::error::smctl healthcheck failed (its output is dropped because it echoes secrets)"
+            exit 1
+          fi
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
           smctl sign --fingerprint "$FINGERPRINT" --input "$SIGN_FILE"
