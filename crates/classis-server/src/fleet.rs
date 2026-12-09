@@ -813,6 +813,13 @@ impl AppState {
         self.packages.as_ref().map(PackageOffering::store)
     }
 
+    /// The path the Agent plane is published under: the one the package store offers its
+    /// downloads under, empty when there is no store. What [`crate::under_base_path`] serves the
+    /// plane beneath, so that an offered `download_url` and the route it names share one prefix.
+    pub fn base_path(&self) -> &str {
+        self.packages().map_or("", PackageStore::base_path)
+    }
+
     /// Read access to the Deployment store, armed with the package store.
     pub fn deployment_store(&self) -> Option<&DeploymentStore> {
         self.packages.as_ref().map(PackageOffering::deployments)
