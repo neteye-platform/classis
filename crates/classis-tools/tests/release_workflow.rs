@@ -56,7 +56,11 @@ fn glob(pattern: &str, name: &str) -> bool {
 fn the_operator_tool_is_built_for_four_targets_and_its_version_asserted_where_it_runs() {
     let workflow = workflow();
     let rows = matrix_rows(&workflow);
-    assert_eq!(rows.len(), 5, "the Client's five rows");
+    assert_eq!(
+        rows.len(),
+        4,
+        "the Client's four rows; Windows is `build-windows`"
+    );
     let mut tool: Vec<&str> = rows
         .iter()
         .filter(|row| row["operator_tool"] == "true")
@@ -72,11 +76,8 @@ fn the_operator_tool_is_built_for_four_targets_and_its_version_asserted_where_it
             "x86_64-unknown-linux-gnu"
         ]
     );
-    for row in &rows {
-        if row["os"] == "windows" {
-            assert_eq!(row["operator_tool"], "false", "no Windows operator tool");
-        }
-    }
+    // No Windows operator tool, and no Windows row: `build-windows` packs that Client.
+    assert!(rows.iter().all(|row| row["os"] != "windows"));
 
     // Every row builds the packer for its runner, the Windows row included.
     let packer = step(&workflow, "Build the packer");
@@ -334,11 +335,18 @@ fn only_the_publish_job_may_attest() {
         [
             "package-signer",
             "sbom",
+            "supervisor-exe-unsigned",
+            "supervisor-exe-signed",
             "server-linux-${{ matrix.arch }}",
             "${{ steps.pack_tool.outputs.name }}",
             "${{ steps.pack.outputs.name }}",
             "sha256_${{ steps.pack.outputs.name }}",
-            "signatures"
+            // `build-windows`: the archive, the installer for `sign-msi`, the archive's checksum.
+            "${{ steps.pack.outputs.name }}",
+            "msi-unsigned",
+            "sha256_${{ steps.pack.outputs.name }}",
+            "signatures",
+            "${{ env.MSI }}"
         ]
     );
 
@@ -354,7 +362,8 @@ fn the_publish_job_attests_and_verifies_every_asset_before_it_publishes() {
     let workflow = workflow();
     let publish = job(&workflow, "publish");
     assert!(
-        publish.contains("    needs: [version, build, sbom, image, sign]\n"),
+        publish
+            .contains("    needs: [version, build, build-windows, sbom, image, sign, sign-msi]\n"),
         "{publish}"
     );
 
@@ -474,7 +483,7 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
         .take_while(|line| *line != "EOF")
         .map(str::to_string)
         .collect();
-    let matrix: Vec<String> = matrix_rows(&workflow)
+    let mut matrix: Vec<String> = matrix_rows(&workflow)
         .iter()
         .map(|row| {
             format!(
@@ -483,6 +492,8 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
             )
         })
         .collect();
+    // The Windows Client is built by `build-windows`, not by the matrix, and has no operator tool.
+    matrix.push("x86_64-pc-windows-msvc windows amd64 false".to_string());
     assert_eq!(rows, matrix);
     let tools = matrix.iter().filter(|row| row.ends_with(" true")).count();
     let servers = matrix.iter().filter(|row| row.contains(" linux ")).count();
@@ -1087,7 +1098,7 @@ fn actions(job: &str) -> Vec<&str> {
 #[test]
 fn a_release_starts_only_from_a_tag_a_person_pushed() {
     let workflow = workflow();
-    // Two triggers: the pushed tag, and a dry run by hand that takes no input.
+    // Two triggers: the pushed tag, and a dry run by hand whose one input asks it to sign.
     let on = workflow
         .split_once("\non:\n")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
@@ -1101,12 +1112,27 @@ fn a_release_starts_only_from_a_tag_a_person_pushed() {
         triggers,
         [
             "  workflow_dispatch:",
+            "    inputs:",
+            "      sign:",
+            "        description: Authenticode-sign the Windows program and installer (publishes nothing)",
+            "        type: boolean",
+            "        default: false",
             "  push:",
             "    tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"
         ],
         "{on}"
     );
-    assert!(!workflow.contains("inputs."), "a run reads no input");
+    // The one input only decides whether the Authenticode jobs and their check run.
+    let readers: Vec<&str> = workflow
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter(|line| line.contains("inputs."))
+        .filter(|line| !line.contains("inputs.sign"))
+        .collect();
+    assert!(
+        readers.is_empty(),
+        "a run reads no other input: {readers:?}"
+    );
 
     // The workflow pushes no tag, so no job needs write access to the contents for one.
     assert!(!workflow.contains("git push"), "the workflow pushes");
@@ -1135,19 +1161,44 @@ fn a_release_starts_only_from_a_tag_a_person_pushed() {
 }
 
 #[test]
-fn only_the_sign_job_names_the_signing_environment_and_it_runs_nothing_of_the_repository() {
+fn each_signing_job_alone_names_its_environment_and_secrets_and_runs_nothing_of_the_repository() {
     let workflow = workflow();
     let sign = job(&workflow, "sign");
-    assert_eq!(
-        workflow.matches("environment:").count(),
-        1,
-        "one environment"
-    );
     assert!(
         sign.contains("    environment: Package Signing\n"),
         "{sign}"
     );
-    assert_eq!(workflow.matches("secrets.").count(), 1, "one secret");
+    // Every job that names an environment or reads a secret, and nothing besides them.
+    let all_jobs: Vec<&str> = workflow
+        .split_once("\njobs:\n")
+        .expect("a jobs: block")
+        .1
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.is_empty() && !name.contains([' ', '#']))
+        .collect();
+    assert!(
+        all_jobs.contains(&"sign-msi") && all_jobs.len() >= 10,
+        "{all_jobs:?}"
+    );
+    let names = |needle: &str| -> Vec<&str> {
+        all_jobs
+            .iter()
+            .copied()
+            .filter(|j| job(&workflow, j).contains(needle))
+            .collect()
+    };
+    assert_eq!(names("environment:"), ["sign-exe", "sign", "sign-msi"]);
+    assert_eq!(
+        workflow.matches("environment: Package Signing\n").count(),
+        3
+    );
+    assert_eq!(names("secrets."), ["sign-exe", "sign", "sign-msi"]);
+    // And across the whole file, so a job nobody listed cannot read one unseen.
+    assert_eq!(workflow.matches("environment:").count(), 3);
+    assert_eq!(workflow.matches("secrets.").count(), 9);
+    assert_eq!(names("SM_"), ["sign-exe", "sign-msi"]);
+    assert_eq!(workflow.matches("secrets.PACKAGE_SIGNING_KEY").count(), 1);
     assert!(
         sign.contains("${{ secrets.PACKAGE_SIGNING_KEY }}"),
         "{sign}"
@@ -1160,7 +1211,10 @@ fn only_the_sign_job_names_the_signing_environment_and_it_runs_nothing_of_the_re
         ),
         "{sign}"
     );
-    assert!(sign.contains("    needs: [version, build]\n"), "{sign}");
+    assert!(
+        sign.contains("    needs: [version, build, build-windows]\n"),
+        "{sign}"
+    );
     assert!(sign.contains("    runs-on: ubuntu-latest\n"), "{sign}");
     assert_eq!(grants(permissions(sign)), ["contents: read"]);
 
@@ -1492,5 +1546,131 @@ fn the_version_step_takes_the_annotated_tag_that_started_the_run() {
     assert!(
         !run(&"0".repeat(40)),
         "a tag on another commit is a spent number"
+    );
+}
+
+#[test]
+fn the_authenticode_jobs_run_on_a_release_alone_and_run_nothing_of_the_repository() {
+    let workflow = workflow();
+    for name in ["sign-exe", "sign-msi"] {
+        let j = job(&workflow, name);
+        assert!(j.contains("    environment: Package Signing\n"), "{name}");
+        assert!(
+            j.contains(
+                "    if: >-\n      ${{ (github.event_name == 'push' && needs.version.outputs.publish == 'true')\n      || (github.event_name == 'workflow_dispatch' && inputs.sign) }}\n"
+            ),
+            "{name}: only a release, or a dry run asked to sign, reaches the environment"
+        );
+        assert!(!j.contains("actions/checkout"), "{name}");
+        assert!(!j.contains("cargo "), "{name}");
+        assert_eq!(grants(permissions(j)), ["contents: read"], "{name}");
+    }
+    assert!(job(&workflow, "sign-exe").contains("    needs: [version, windows-exe]\n"));
+    assert!(job(&workflow, "sign-msi").contains("    needs: [version, build-windows]\n"));
+}
+
+#[test]
+fn build_windows_packs_the_program_sign_exe_signed_and_no_other_row_waits_for_it() {
+    let workflow = workflow();
+    // The matrix rows and the image build as soon as `version` passes: no signing approval holds them.
+    for name in ["build", "image"] {
+        let j = job(&workflow, name);
+        let needs = j
+            .lines()
+            .find(|line| line.starts_with("    needs:"))
+            .unwrap_or_else(|| panic!("{name} has no needs"));
+        assert!(!needs.contains("sign-exe"), "{name}: {needs}");
+        assert!(!needs.contains("windows-exe"), "{name}: {needs}");
+    }
+    assert!(job(&workflow, "build").contains("    needs: [version]\n"));
+    let build = job(&workflow, "build-windows");
+    assert!(
+        build.contains("    needs: [version, windows-exe, sign-exe]\n"),
+        "{build}"
+    );
+    // A dry run skips `sign-exe`; a failed gate or build must still stop the job.
+    for part in [
+        "needs.version.result == 'success'",
+        "needs.windows-exe.result == 'success'",
+        "contains(fromJSON('[\"success\",\"skipped\"]'), needs.sign-exe.result)",
+    ] {
+        assert!(build.contains(part), "{part}");
+    }
+    assert!(build.contains(
+        "name: ${{ needs.sign-exe.result == 'success' && 'supervisor-exe-signed' || 'supervisor-exe-unsigned' }}"
+    ));
+    assert!(build.contains("          path: target/x86_64-pc-windows-msvc/release\n"));
+    // On a release the program that is packed must carry a valid signature.
+    let check = step(build, "The Client program is signed on a release");
+    // Both halves of the condition: a release, and a manual run with `sign: true`, which signs
+    // and so must also verify what it packs.
+    assert!(
+        check.contains(
+            "(github.event_name == 'push' && needs.version.outputs.publish == 'true') || inputs.sign"
+        ),
+        "{check}"
+    );
+    assert!(check.contains("Get-AuthenticodeSignature"), "{check}");
+}
+
+#[test]
+fn the_signed_installer_is_named_as_build_names_it_and_publish_collects_it() {
+    let workflow = workflow();
+    // `build` names the installer `$STEM.msi`, STEM being `<ARTIFACT>_<version>_<os>_<arch>`.
+    assert!(workflow.contains("  ARTIFACT: supervisor\n"));
+    let msi = job(&workflow, "sign-msi");
+    assert!(
+        msi.contains(
+            "      MSI: supervisor_${{ needs.version.outputs.version }}_windows_amd64.msi\n"
+        ),
+        "{msi}"
+    );
+    assert!(
+        !msi.contains("mv "),
+        "the artifact already carries this name: {msi}"
+    );
+    // The pattern `publish` downloads takes the signed installer and none of the intermediate files.
+    let publish = job(&workflow, "publish");
+    assert!(publish
+        .contains("pattern: '{sbom,signatures,${{ env.ARTIFACT }}_*,${{ env.OPERATOR_TOOL }}_*}'"));
+    for name in [
+        "msi-unsigned",
+        "supervisor-exe-unsigned",
+        "supervisor-exe-signed",
+    ] {
+        assert!(!glob("supervisor_*", name), "{name} would be published");
+    }
+    assert!(glob("supervisor_*", "supervisor_1.2.3_windows_amd64.msi"));
+}
+
+#[test]
+fn the_two_authenticode_jobs_share_their_setup_steps_word_for_word() {
+    let workflow = workflow();
+    let exe = job(&workflow, "sign-exe");
+    let msi = job(&workflow, "sign-msi");
+    // The file comes from the job's `SIGN_FILE`, so every one of the five steps is word for word.
+    for name in [
+        "Install the Software Trust tools",
+        "Write the client certificate",
+        "Sign the file",
+        "The signature is valid and is this certificate's",
+        "Remove the client certificate",
+    ] {
+        assert_eq!(step(exe, name), step(msi, name), "{name} drifted apart");
+    }
+    assert!(exe.contains("SIGN_FILE: exe/supervisor.exe"));
+    assert!(msi.contains("SIGN_FILE: msi/supervisor_"));
+    assert!(step(exe, "Sign the file").contains("smctl windows certsync"));
+    // `smctl sign` needs the SDK's `signtool.exe` on the PATH, and exits 0 without it.
+    let signing = step(exe, "Sign the file");
+    assert!(signing.contains("signtool.exe"));
+    assert!(
+        signing
+            .find("export PATH")
+            .expect("signtool joins the PATH")
+            < signing
+                .find("smctl sign --fingerprint")
+                .expect("the signing call"),
+        "signtool must be on the PATH before smctl signs"
     );
 }
