@@ -393,6 +393,14 @@ jobs:
             echo "::error::the unsigned artifact holds no $SIGN_FILE"
             exit 1
           fi
+          # `smctl sign` signs through the Windows SDK's `signtool.exe`, which the runner has but does not
+          # put on the PATH; without it `smctl` prints "signCommand ... FAILED" and still exits 0.
+          signtool=$(printf '%s\n' "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | sort -V | tail -n 1)
+          if [ ! -f "$signtool" ]; then
+            echo "::error::the runner has no signtool.exe in the Windows SDK"
+            exit 1
+          fi
+          export PATH="$(dirname "$signtool"):$PATH"
           smctl healthcheck
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
@@ -1104,6 +1112,14 @@ jobs:
             echo "::error::the unsigned artifact holds no $SIGN_FILE"
             exit 1
           fi
+          # `smctl sign` signs through the Windows SDK's `signtool.exe`, which the runner has but does not
+          # put on the PATH; without it `smctl` prints "signCommand ... FAILED" and still exits 0.
+          signtool=$(printf '%s\n' "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | sort -V | tail -n 1)
+          if [ ! -f "$signtool" ]; then
+            echo "::error::the runner has no signtool.exe in the Windows SDK"
+            exit 1
+          fi
+          export PATH="$(dirname "$signtool"):$PATH"
           smctl healthcheck
           # Signing by fingerprint reads the certificate from the Windows store; a fresh runner has none.
           smctl windows certsync
