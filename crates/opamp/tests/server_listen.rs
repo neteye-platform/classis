@@ -155,7 +155,7 @@ fn unusable_material_names_the_part() {
 }
 
 /// A client that offers TLS 1.2 alone never completes the handshake: the listener speaks TLS 1.3
-/// and nothing older. The client is built from the full ring provider, which still has its TLS 1.2
+/// and nothing older. The client is built from the full aws-lc-rs provider, which still has its TLS 1.2
 /// suites, so the refusal is the listener's.
 /// Verifies: Q-3
 #[tokio::test]

@@ -52,8 +52,8 @@ flate2 = "1"
 # Opening a `.7z` package artifact, encrypted or not. Pure Rust; default features are
 # off because they pull `bzip2`, which links a *system* library — `aes256` is the RustCrypto AES
 # this needs, and LZMA/LZMA2 decoding is in the base. That keeps what the build actually secures:
-# no system dependency, no cmake, no `protoc`. This build is not free of C —
-# `ring` compiles C and assembly in its build script, so a C compiler is required either way.
+# no system dependency and no `protoc`. This build is not free of C — `aws-lc-sys`
+# compiles C in its build script, so a C compiler and cmake are required either way.
 # `compress` adds the *writer*, which is behind that one feature in its entirety: it is what lets
 # `classisctl package pack` build the artifact an operator has otherwise no supported way to
 # produce. Only `crates/classis-tools` and the Client's own tests ask for it; the
@@ -75,7 +75,7 @@ tar = "0.4"
 # of memory about to be freed cannot promise. The default `alloc` feature and no derive. At least
 # 1.9.1, the first whose `Zeroizing` `Debug` shows no content. Already in the tree through
 # `dialoguer`, `rustls` and `rustls-pki-types`; it pulls no TLS or crypto
-# backend, so the rustls/ring-only constraint holds. `opamp` does not name it.
+# backend, so rustls stays the only TLS stack. `opamp` does not name it.
 zeroize = "1.9.1"
 # Encoding Basic credentials into their Authorization header value.
 base64 = "0.23"
@@ -97,16 +97,16 @@ libc = "0.2"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # The Client's plain-HTTP(S) polling transport; `json` serves the REST-API tests.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "json"] }
-# TLS via rustls with the *ring* provider — no system OpenSSL and no cmake/aws-lc build.
+# TLS via rustls with the *aws-lc-rs* provider — no system OpenSSL.
 # The provider is installed once at each binary's startup.
 # `tls12` stays enabled because reqwest requires it; TLS 1.3 alone is enforced where the provider and
 # every configuration are built (`opamp::tls`).
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
-# Ed25519 verification of downloaded package artifacts — the same ring already vendored
-# for TLS, used directly, so no new crypto backend enters the build.
+# Ed25519 verification of downloaded package artifacts, and the reconnect jitter's randomness:
+# `ring`, used directly. TLS itself runs on aws-lc-rs.
 ring = "0.17"
 # A Package Signer's certificate is verified up to a compiled-in Package Root: the
-# certificate path validation rustls already uses, on the same ring backend, declared directly so
+# certificate path validation rustls already uses, on the same aws-lc-rs backend, declared directly so
 # `classis-core` names it. Already in the tree through rustls; no new crate enters the build.
 rustls-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"] }
 rustls-pki-types = { version = "1", features = ["std"] }
@@ -114,9 +114,9 @@ rustls-pki-types = { version = "1", features = ["std"] }
 # RustCrypto implementation, pure Rust, no system library.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 # The server CA and the server certificates `classisctl pki` makes, the test Package Roots, and the
-# certificates the TLS tests generate rather than paste. Pinned to the `ring` backend — the TLS
-# provider already installed, whose C is already compiled in this build — rather than `aws_lc_rs`,
-# which would add cmake and more C. `x509-parser` is what reads a certificate back.
+# certificates the TLS tests generate rather than paste. Pinned to the `aws_lc_rs` backend — the TLS
+# provider already installed, whose C is already compiled in this build — so no second
+# backend is built for it. `x509-parser` is what reads a certificate back.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"] }
 # The dates rcgen speaks in. It takes and returns `time::OffsetDateTime` for a certificate's
 # validity but re-exports none of it, so "now plus ninety days" needs the crate itself — already in
@@ -168,18 +168,18 @@ webpki-roots = "1"
 # names it.
 rustls-platform-verifier = "0.7"
 # Artifact bytes in an S3-compatible bucket. `aws-base`, `ring` and `reqwest` build the
-# S3 client on *ring*; the `aws` feature would pull `aws-lc-rs`, and so would the
-# default `fs`, which nothing here needs. The HTTP client is the Server's own, handed in.
+# S3 client; request signing uses *ring*, and the TLS is the process provider's, handed in with the
+# HTTP client. The `aws` feature and the default `fs`, which nothing here needs, are left off. The HTTP client is the Server's own, handed in.
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "ring", "reqwest"] }
 # The Server's records in PostgreSQL. `tokio-postgres` speaks the protocol in plain SQL
 # and reads no `PG*` variable; `with-serde_json-1` maps `jsonb` to `serde_json::Value`, already in
 # the tree. `deadpool-postgres` pools the connections on the Tokio runtime. `tokio-postgres-rustls`
-# carries them over the TLS 1.3, *ring*-only client of `opamp::tls`: its `ring` feature, never
-# `aws-lc-rs`.
+# carries them over the TLS 1.3 client of `opamp::tls`: its `aws-lc-rs` feature, the provider
+# every other connection uses.
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
 deadpool-postgres = { version = "0.14.2", default-features = false, features = ["rt_tokio_1"] }
 tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["aws-lc-rs"] }
-# Server-side TLS listener; `-no-provider` so it uses the ring provider we install, not aws-lc-rs.
+# Server-side TLS listener; `-no-provider` so it uses the provider we install, not one it picks itself.
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
 # The hyper timer the HTTP/1 header-read timeout needs to exist at all: hyper defaults
 # that timeout to 30 seconds but resolves it to *nothing* while no `Timer` is installed, and
@@ -202,11 +202,11 @@ git2 = { version = "0.21", default-features = false }
 # never configured through environment variables.
 clap = { version = "4", features = ["derive"] }
 # Cross-platform service lifecycle — systemd, launchd, and the Windows SCM behind one API.
-# Pulls no TLS/crypto backends, so the rustls/ring-only constraint holds.
+# Pulls no TLS/crypto backends, so rustls stays the only TLS stack.
 service-manager = "0.11"
 # The questionnaire of `service install --interactive` and `service config`: validated answers,
 # defaults and a yes/no confirmation, the same on three operating systems.
-# No default features: it pulls no TLS/crypto backend, so the rustls/ring-only constraint holds.
+# No default features: it pulls no TLS/crypto backend, so rustls stays the only TLS stack.
 dialoguer = { version = "0.12", default-features = false }
 # The Windows-only SCM runtime shim: status reporting and the stop control handler,
 # without which the SCM kills the service with error 1053. Compiled on Windows targets only.
