@@ -27,8 +27,9 @@ name: Release
 # beside its archive.
 #
 # The Windows Client program and installer are Authenticode-signed through DigiCert Software Trust
-# in the GitHub environment `Package Signing`: `windows-exe` builds the program, `sign-exe` signs it, `build`
-# packs the signed bytes into the `.tar.gz` and the `.msi`, and `sign-msi` signs the installer.
+# in the GitHub environment `Package Signing`: `windows-exe` builds the program, `sign-exe` signs it, `build-windows`
+# packs the signed bytes into the `.tar.gz` and the `.msi`, and `sign-msi` signs the installer; the other
+# rows of `build` and the image do not wait for it.
 # A dry run skips both signing jobs, unless it is started with `sign`, which signs and publishes nothing.
 #
 # The Server ships as a multi-architecture image, `ghcr.io/neteye-platform/classis-server:<version>`,
@@ -416,13 +417,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [version, windows-exe, sign-exe]
-    # `sign-exe` is skipped on a dry run, and that is not a failure.
-    if: >-
-      ${{ !cancelled()
-      && needs.version.result == 'success'
-      && needs.windows-exe.result == 'success'
-      && contains(fromJSON('["success","skipped"]'), needs.sign-exe.result) }}
+    needs: [version]
     name: ${{ matrix.os }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -441,9 +436,8 @@ jobs:
           # than depending on an Intel macOS runner label. Nothing here can run it, so
           # the version assertions below are skipped for this one row.
           - { target: x86_64-apple-darwin, runner: macos-latest, os: darwin, arch: amd64, suffix: "", native: false, operator_tool: true }
-          # No operator tool for Windows: it would need its own way to keep a key readable by its
-          # owner alone.
-          - { target: x86_64-pc-windows-msvc, runner: windows-latest, os: windows, arch: amd64, suffix: ".exe", native: true, operator_tool: false }
+          # Windows is not a row: `build-windows` packs the program `sign-exe` signs, so these rows
+          # do not wait for the signing approval.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -454,26 +448,9 @@ jobs:
           # runs wrote.
           persist-credentials: false
       - name: Add the target
-        if: matrix.os != 'windows'
         run: rustup target add ${{ matrix.target }}
       - name: Build the Client
-        if: matrix.os != 'windows'
         run: cargo build --release -p classis-agent --bin supervisor --target ${{ matrix.target }} --locked
-      # Windows takes the program `windows-exe` built, signed by `sign-exe` on a release and as
-      # built on a dry run, so the archive and the installer carry the same bytes.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.os == 'windows'
-        with:
-          name: ${{ needs.sign-exe.result == 'success' && 'supervisor-exe-signed' || 'supervisor-exe-unsigned' }}
-          path: target/${{ matrix.target }}/release
-      # A release never ships the program unsigned: if `sign-exe` was skipped by mistake, this fails.
-      - name: The Client program is signed on a release
-        if: matrix.os == 'windows' && ((github.event_name == 'push' && needs.version.outputs.publish == 'true') || inputs.sign)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sig = Get-AuthenticodeSignature "target/${{ matrix.target }}/release/supervisor.exe"
-          if ($sig.Status -ne 'Valid') { throw "supervisor.exe is not signed: $($sig.Status)" }
       # A host build: it runs here, on this runner, to pack the artifacts.
       - name: Build the packer
         run: cargo build --release -p classis-tools --bin classisctl --locked
@@ -490,8 +467,6 @@ jobs:
       - name: Build the CLI
         if: matrix.os == 'linux'
         run: cargo build --release -p classis-admin --bin classis-server-cli --target ${{ matrix.target }} --locked
-      # On Windows this runs the program `sign-exe` signed, which `windows-exe` checked as built: the
-      # bytes differ, so the check is kept.
       - name: The binary agrees with the name it will be given
         if: matrix.native
         run: |
@@ -653,37 +628,12 @@ jobs:
           # And the arch inside the package is the ecosystem's, not the file name's.
           test "$(rpm -qp --qf '%{ARCH}' "$STEM.rpm")" = "$([ '${{ matrix.arch }}' = amd64 ] && echo x86_64 || echo aarch64)"
 
-      - name: Install the WiX Toolset
-        if: matrix.os == 'windows'
-        run: |
-          set -euo pipefail
-          dotnet tool install --global wix --version 6.0.1
-          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
-
-      - name: Build the MSI
-        if: matrix.os == 'windows'
-        run: |
-          set -euo pipefail
-          # The stock dialogs (WelcomeDlg, InstallDirDlg, VerifyReadyDlg) and their localization
-          # come from this extension; the inserted endpoint page and the re-pointed sequence are
-          # ours (packaging/windows/).
-          wix extension add --global WixToolset.UI.wixext/6.0.1
-          wix build \
-            -arch x64 \
-            -d Version=${{ needs.version.outputs.version }} \
-            -d BinaryPath="target/${{ matrix.target }}/release/supervisor.exe" \
-            -ext WixToolset.UI.wixext \
-            -o "$STEM.msi" \
-            packaging/windows/supervisor.wxs \
-            packaging/windows/WixUI_OpampInstallDir.wxs \
-            packaging/windows/EndpointDlg.wxs
-
       - name: Checksum the installers
         run: |
           set -euo pipefail
           # The archive already has its checksum, from the packer's own stdout — that one is the
           # content hash an Agent verifies and is not recomputed here.
-          for f in "$STEM".deb "$STEM".rpm "$STEM".msi; do
+          for f in "$STEM".deb "$STEM".rpm; do
             [ -f "$f" ] || continue
             sha256sum "$f" > "$f.sha256"
           done
@@ -702,10 +652,115 @@ jobs:
           # Every row produces the archive; only some produce installers. The archive is what
           # `error` is guarding here.
           if-no-files-found: error
+      # The archive's checksum alone, as an artifact of its own, so the job that
+      # holds the signing key downloads a hash and nothing it could run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sha256_${{ steps.pack.outputs.name }}
+          path: ${{ env.STEM }}.tar.gz.sha256
+          if-no-files-found: error
+
+  # The Windows Client: the archive and the installer, from the program `sign-exe` signed on a
+  # release (as `windows-exe` built it on a dry run). A job of its own, not a row of `build`, so
+  # the Linux and macOS rows and the image do not wait for the signing approval and a failure
+  # there shows before it.
+  build-windows:
+    needs: [version, windows-exe, sign-exe]
+    # `sign-exe` is skipped on a dry run, and that is not a failure.
+    if: >-
+      ${{ !cancelled()
+      && needs.version.result == 'success'
+      && needs.windows-exe.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.sign-exe.result) }}
+    name: windows-amd64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history *and* the tag that started the run, or this build bakes `-dev`.
+          fetch-depth: 0
+          # Nothing in this job talks to the remote after the checkout. No cache either.
+          persist-credentials: false
+      # The archive and the installer carry the same bytes: the program `windows-exe` built,
+      # signed by `sign-exe` on a release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.sign-exe.result == 'success' && 'supervisor-exe-signed' || 'supervisor-exe-unsigned' }}
+          path: target/x86_64-pc-windows-msvc/release
+      # A release never ships the program unsigned: if `sign-exe` was skipped by mistake, this fails.
+      - name: The Client program is signed on a release
+        if: (github.event_name == 'push' && needs.version.outputs.publish == 'true') || inputs.sign
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sig = Get-AuthenticodeSignature "target/x86_64-pc-windows-msvc/release/supervisor.exe"
+          if ($sig.Status -ne 'Valid') { throw "supervisor.exe is not signed: $($sig.Status)" }
+      # A host build: it runs here, on this runner, to pack the artifacts.
+      - name: Build the packer
+        run: cargo build --release -p classis-tools --bin classisctl --locked
+      # This runs the program `sign-exe` signed, which `windows-exe` checked as built: the bytes
+      # differ, so the check is kept.
+      - name: The binary agrees with the name it will be given
+        run: |
+          reported=$(./target/x86_64-pc-windows-msvc/release/supervisor.exe --version | awk '{print $NF}')
+          expected='${{ needs.version.outputs.full }}'
+          if [ "$reported" != "$expected" ]; then
+            echo "::error::this target reports $reported, the release is $expected"
+            exit 1
+          fi
+      - name: Pack
+        id: pack
+        run: |
+          # `_` between the four fields, because two of them contain `-`: the name grammar is
+          # `[a-z0-9-]` and a prerelease version spells itself with a hyphen, so a
+          # hyphen-separated name does not parse back.
+          name="${ARTIFACT}_${{ needs.version.outputs.version }}_windows_amd64.tar.gz"
+          # The packer names the single member after the program and prints the SHA-256 on stdout.
+          sha=$(./target/release/classisctl.exe package pack \
+            --format tar.gz \
+            --out "$name" \
+            "target/x86_64-pc-windows-msvc/release/supervisor.exe")
+          echo "$sha  $name" > "$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          # The archive and the installer share these four fields; only the extension differs.
+          echo "STEM=${name%.tar.gz}" >> "$GITHUB_ENV"
+
+      - name: Install the WiX Toolset
+        run: |
+          set -euo pipefail
+          dotnet tool install --global wix --version 6.0.1
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Build the MSI
+        run: |
+          set -euo pipefail
+          # The stock dialogs (WelcomeDlg, InstallDirDlg, VerifyReadyDlg) and their localization
+          # come from this extension; the inserted endpoint page and the re-pointed sequence are
+          # ours (packaging/windows/).
+          wix extension add --global WixToolset.UI.wixext/6.0.1
+          wix build \
+            -arch x64 \
+            -d Version=${{ needs.version.outputs.version }} \
+            -d BinaryPath="target/x86_64-pc-windows-msvc/release/supervisor.exe" \
+            -ext WixToolset.UI.wixext \
+            -o "$STEM.msi" \
+            packaging/windows/supervisor.wxs \
+            packaging/windows/WixUI_OpampInstallDir.wxs \
+            packaging/windows/EndpointDlg.wxs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: |
+            ${{ env.STEM }}.tar.gz
+            ${{ env.STEM }}.tar.gz.sha256
+          if-no-files-found: error
       # The installer is not published from here: `sign-msi` signs it first and uploads it under
       # the name `publish` collects. Not matched by that pattern, so a dry run publishes nothing.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.os == 'windows'
         with:
           name: msi-unsigned
           path: ${{ env.STEM }}.msi
@@ -867,7 +922,7 @@ jobs:
     # Only a release: the push of a `v<version>` tag. A run started by hand never reaches the
     # environment, on a tag ref neither.
     if: github.event_name == 'push' && needs.version.outputs.publish == 'true'
-    needs: [version, build]
+    needs: [version, build, build-windows]
     runs-on: ubuntu-latest
     environment: Package Signing
     permissions:
@@ -984,7 +1039,7 @@ jobs:
     if: >-
       ${{ (github.event_name == 'push' && needs.version.outputs.publish == 'true')
       || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
-    needs: [version, build]
+    needs: [version, build-windows]
     runs-on: windows-latest
     environment: Package Signing
     permissions:
@@ -994,7 +1049,7 @@ jobs:
         shell: bash
     env:
       # The `env` context does not exist at the job level, so the artifact's name is spelled out:
-      # `${ARTIFACT}_<version>_windows_amd64`, the Windows row's STEM in `build`.
+      # `${ARTIFACT}_<version>_windows_amd64`, the STEM of `build-windows`.
       MSI: supervisor_${{ needs.version.outputs.version }}_windows_amd64.msi
       SIGN_FILE: msi/supervisor_${{ needs.version.outputs.version }}_windows_amd64.msi
     steps:
@@ -1082,7 +1137,7 @@ jobs:
   publish:
     # A dry run builds and packs everything and stops here, so it attests nothing.
     if: needs.version.outputs.publish == 'true'
-    needs: [version, build, sbom, image, sign, sign-msi]
+    needs: [version, build, build-windows, sbom, image, sign, sign-msi]
     runs-on: ubuntu-latest
     # The only job that may attest. It checks out no code
     # and builds nothing; its only actions are download-artifact and attest, and every other step,

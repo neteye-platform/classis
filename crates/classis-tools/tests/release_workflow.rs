@@ -56,7 +56,11 @@ fn glob(pattern: &str, name: &str) -> bool {
 fn the_operator_tool_is_built_for_four_targets_and_its_version_asserted_where_it_runs() {
     let workflow = workflow();
     let rows = matrix_rows(&workflow);
-    assert_eq!(rows.len(), 5, "the Client's five rows");
+    assert_eq!(
+        rows.len(),
+        4,
+        "the Client's four rows; Windows is `build-windows`"
+    );
     let mut tool: Vec<&str> = rows
         .iter()
         .filter(|row| row["operator_tool"] == "true")
@@ -72,11 +76,8 @@ fn the_operator_tool_is_built_for_four_targets_and_its_version_asserted_where_it
             "x86_64-unknown-linux-gnu"
         ]
     );
-    for row in &rows {
-        if row["os"] == "windows" {
-            assert_eq!(row["operator_tool"], "false", "no Windows operator tool");
-        }
-    }
+    // No Windows operator tool, and no Windows row: `build-windows` packs that Client.
+    assert!(rows.iter().all(|row| row["os"] != "windows"));
 
     // Every row builds the packer for its runner, the Windows row included.
     let packer = step(&workflow, "Build the packer");
@@ -339,6 +340,9 @@ fn only_the_publish_job_may_attest() {
             "server-linux-${{ matrix.arch }}",
             "${{ steps.pack_tool.outputs.name }}",
             "${{ steps.pack.outputs.name }}",
+            "sha256_${{ steps.pack.outputs.name }}",
+            // `build-windows`: the archive, the installer for `sign-msi`, the archive's checksum.
+            "${{ steps.pack.outputs.name }}",
             "msi-unsigned",
             "sha256_${{ steps.pack.outputs.name }}",
             "signatures",
@@ -358,7 +362,8 @@ fn the_publish_job_attests_and_verifies_every_asset_before_it_publishes() {
     let workflow = workflow();
     let publish = job(&workflow, "publish");
     assert!(
-        publish.contains("    needs: [version, build, sbom, image, sign, sign-msi]\n"),
+        publish
+            .contains("    needs: [version, build, build-windows, sbom, image, sign, sign-msi]\n"),
         "{publish}"
     );
 
@@ -478,7 +483,7 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
         .take_while(|line| *line != "EOF")
         .map(str::to_string)
         .collect();
-    let matrix: Vec<String> = matrix_rows(&workflow)
+    let mut matrix: Vec<String> = matrix_rows(&workflow)
         .iter()
         .map(|row| {
             format!(
@@ -487,6 +492,8 @@ fn the_sbom_job_writes_one_sbom_per_program_and_target_with_a_pinned_tool() {
             )
         })
         .collect();
+    // The Windows Client is built by `build-windows`, not by the matrix, and has no operator tool.
+    matrix.push("x86_64-pc-windows-msvc windows amd64 false".to_string());
     assert_eq!(rows, matrix);
     let tools = matrix.iter().filter(|row| row.ends_with(" true")).count();
     let servers = matrix.iter().filter(|row| row.contains(" linux ")).count();
@@ -1204,7 +1211,10 @@ fn each_signing_job_alone_names_its_environment_and_secrets_and_runs_nothing_of_
         ),
         "{sign}"
     );
-    assert!(sign.contains("    needs: [version, build]\n"), "{sign}");
+    assert!(
+        sign.contains("    needs: [version, build, build-windows]\n"),
+        "{sign}"
+    );
     assert!(sign.contains("    runs-on: ubuntu-latest\n"), "{sign}");
     assert_eq!(grants(permissions(sign)), ["contents: read"]);
 
@@ -1556,18 +1566,29 @@ fn the_authenticode_jobs_run_on_a_release_alone_and_run_nothing_of_the_repositor
         assert_eq!(grants(permissions(j)), ["contents: read"], "{name}");
     }
     assert!(job(&workflow, "sign-exe").contains("    needs: [version, windows-exe]\n"));
-    assert!(job(&workflow, "sign-msi").contains("    needs: [version, build]\n"));
+    assert!(job(&workflow, "sign-msi").contains("    needs: [version, build-windows]\n"));
 }
 
 #[test]
-fn the_build_packs_the_program_sign_exe_signed_and_is_not_held_by_a_skipped_signing() {
+fn build_windows_packs_the_program_sign_exe_signed_and_no_other_row_waits_for_it() {
     let workflow = workflow();
-    let build = job(&workflow, "build");
+    // The matrix rows and the image build as soon as `version` passes: no signing approval holds them.
+    for name in ["build", "image"] {
+        let j = job(&workflow, name);
+        let needs = j
+            .lines()
+            .find(|line| line.starts_with("    needs:"))
+            .unwrap_or_else(|| panic!("{name} has no needs"));
+        assert!(!needs.contains("sign-exe"), "{name}: {needs}");
+        assert!(!needs.contains("windows-exe"), "{name}: {needs}");
+    }
+    assert!(job(&workflow, "build").contains("    needs: [version]\n"));
+    let build = job(&workflow, "build-windows");
     assert!(
         build.contains("    needs: [version, windows-exe, sign-exe]\n"),
         "{build}"
     );
-    // A dry run skips `sign-exe`; a failed gate or build must still stop the matrix.
+    // A dry run skips `sign-exe`; a failed gate or build must still stop the job.
     for part in [
         "needs.version.result == 'success'",
         "needs.windows-exe.result == 'success'",
@@ -1578,7 +1599,7 @@ fn the_build_packs_the_program_sign_exe_signed_and_is_not_held_by_a_skipped_sign
     assert!(build.contains(
         "name: ${{ needs.sign-exe.result == 'success' && 'supervisor-exe-signed' || 'supervisor-exe-unsigned' }}"
     ));
-    assert!(build.contains("          path: target/${{ matrix.target }}/release\n"));
+    assert!(build.contains("          path: target/x86_64-pc-windows-msvc/release\n"));
     // On a release the program that is packed must carry a valid signature.
     let check = step(build, "The Client program is signed on a release");
     // Both halves of the condition: a release, and a manual run with `sign: true`, which signs
