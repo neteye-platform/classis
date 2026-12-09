@@ -19,6 +19,8 @@ test-support = ["dep:rcgen", "dep:ring", "dep:time"]
 git2.workspace = true
 
 [dependencies]
+# The manifest of a Package on the filesystem, which the Server and `classisctl` share.
+serde.workspace = true
 # A Package signature is a Package Signer's certificate and its Ed25519 signature, verified up to a
 # compiled-in Package Root.
 rustls-webpki.workspace = true
@@ -36,4 +38,5 @@ time.workspace = true
 # The test that the compiled-in Package Roots are the custodian's hashes them.
 sha2.workspace = true
 hex.workspace = true
+serde_json.workspace = true
 tempfile = "3"

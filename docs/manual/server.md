@@ -247,6 +247,39 @@ $ docker buildx build --platform linux/amd64 --load -t classis-server:dev \
     -f packaging/container/Containerfile image
 ```
 
+### The Packages' image
+
+A second image, `ghcr.io/neteye-platform/classis-packages`, carries the Packages
+a Server starts with, for `linux/amd64` and `linux/arm64`, tagged with the
+release's exact version and attested like the Server's. Deploy it by its digest
+too, and verify it the same way. It is a data image: it holds no Server and has
+no entrypoint of its own.
+
+| Property | Value                                                                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Path     | `/repository`, the contract of the image                                                                                                                   |
+| Holds    | `packages/<agent_type>@<version>.json`, one manifest per Package, and `blobs/<sha256>`, one Blob per artifact; no symbolic link, readable by every account |
+| Packages | the Client's own Package, `supervisor`, of the release and of the highest release below it; a first release holds its own alone                            |
+| Base     | `busybox`, pinned by digest, for its `cp` and nothing else                                                                                                 |
+| User     | UID and GID `65532`, numeric                                                                                                                               |
+
+Every entry in it is signed: the release lays the repository out with
+`classisctl package repository`, which refuses an archive whose `.sig` is
+missing or does not verify up to the Package Roots, and the previous release's
+archives are used only after their build-provenance attestation verified.
+
+The image is meant to run as an init container in front of the Server. The
+command copies the repository into a directory the Server then reads with
+`[packages.repository]`:
+
+```sh
+cp -R /repository/. <dir>/
+```
+
+It works as `65532:65532` on a read-only root filesystem, with an empty
+directory mounted at `<dir>`. Nothing writes the repository at run time, so a
+newer image means a new copy at the next start.
+
 ## Configuration reference
 
 The full annotated example is [`config/server.toml`](../../config/server.toml).

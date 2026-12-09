@@ -71,6 +71,8 @@ env:
   OPERATOR_TOOL: classisctl
   # The Server's image, tagged with the exact version and nothing else.
   IMAGE: ghcr.io/neteye-platform/classis-server
+  # The Packages' image, tagged with the exact version and nothing else.
+  PACKAGES_IMAGE: ghcr.io/neteye-platform/classis-packages
 
 jobs:
   # A version with a known advisory is never tagged: the gate of audit.yml, over the lockfile the
@@ -1154,10 +1156,238 @@ jobs:
             msi/${{ env.MSI }}.sha256
           if-no-files-found: error
 
+  # The Packages' image, `ghcr.io/neteye-platform/classis-packages:<version>`: a Package Repository at
+  # `/repository` holding the Client's own Package of this release and of the one before it, and a
+  # `cp`. The NetEye Operator copies it into the Server's pod with an init container. `classisctl package
+  # repository` lays the repository out and checks every signature up to the Package Roots; the
+  # previous release's archives come from its GitHub release, and its attestation verifies before
+  # the run uses them. Before the image is pushed it is run as the init container runs it, and a
+  # Server reads what it copied. A dry run has no signatures, so its own Package is written
+  # unsigned, and the image is built and checked and never pushed. A release pushes it by digest and
+  # without a tag, and hands the digest to `publish`, which tags it only once its attestation has
+  # verified.
+  packages:
+    needs: [version, build, build-windows, sign]
+    # `sign` runs on a release alone, and a dry run builds the image all the same.
+    if: ${{ !cancelled() && !failure() && needs.version.result == 'success' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Pushing the untagged image to ghcr.io, and nothing more: only publish may attest.
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{signatures,${{ env.ARTIFACT }}_*,${{ env.OPERATOR_TOOL }}_*_linux_amd64.tar.gz,server-linux-amd64}'
+          path: release
+          merge-multiple: true
+      # The highest released version below this one, found among the tags of the releases, so no
+      # file names it. None is a first release: the repository then holds this one's Package alone.
+      - name: Find the previous release
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          released=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --limit 1000 --json tagName --jq '.[].tagName' | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')
+          previous=$(printf '%s\n%s\n' "$released" "$VERSION" | sort -uV \
+            | awk -v v="$VERSION" '$0 == v { print prev; exit } { prev = $0 }')
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "the previous release is '${previous:-none}'"
+      # Verified before the run uses an asset, and an asset that does not verify stops it, named.
+      - name: Download the previous release and verify its attestation
+        if: steps.previous.outputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.previous.outputs.previous }}
+        run: |
+          set -euo pipefail
+          mkdir previous
+          gh release download "v$PREVIOUS" --repo "$GITHUB_REPOSITORY" --dir previous \
+            --pattern "${ARTIFACT}_${PREVIOUS}_*.tar.gz" --pattern "${ARTIFACT}_${PREVIOUS}_*.tar.gz.sig"
+          cd previous
+          shopt -s nullglob
+          archives=(*.tar.gz)
+          if [ "${#archives[@]}" -eq 0 ]; then
+            echo "::error::the release v$PREVIOUS has no ${ARTIFACT}_${PREVIOUS}_*.tar.gz"
+            exit 1
+          fi
+          for f in "${archives[@]}"; do
+            if [ ! -e "$f.sig" ]; then
+              echo "::error::the release v$PREVIOUS has no $f.sig"
+              exit 1
+            fi
+            for asset in "$f" "$f.sig"; do
+              if ! gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+                --deny-self-hosted-runners > /dev/null; then
+                echo "::error::the attestation of $asset, an asset of the release v$PREVIOUS, does not verify"
+                exit 1
+              fi
+              echo "verified $asset"
+            done
+          done
+      # The tool is this run's own, the archive the `build` row of its platform made.
+      - name: Lay out the repository
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ steps.previous.outputs.previous }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+        run: |
+          set -euo pipefail
+          tar -xzf "release/${OPERATOR_TOOL}_${VERSION}_linux_amd64.tar.gz" -C release "$OPERATOR_TOOL"
+          args=(--package "${ARTIFACT}@${VERSION}=release")
+          if [ -n "$PREVIOUS" ]; then
+            args+=(--package "${ARTIFACT}@${PREVIOUS}=previous")
+          fi
+          # A dry run signs nothing, so its own Package is unsigned. A release is never.
+          if [ "$PUBLISH" != true ]; then
+            args+=(--unsigned "${ARTIFACT}@${VERSION}")
+          fi
+          mkdir context
+          "./release/$OPERATOR_TOOL" package repository --out context/repository "${args[@]}"
+          # The init container runs as 65532 and copies what it reads.
+          chmod -R a=rX context/repository
+          find context/repository -type f | sort
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          docker buildx create --name release --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea \
+            --use
+          docker buildx build \
+            --file packaging/container/packages.Containerfile \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION='${{ needs.version.outputs.version }}' \
+            --build-arg REVISION="$GITHUB_SHA" \
+            context
+          # The amd64 image again, from the builder's cache, into the runner's Docker to check it.
+          docker buildx build \
+            --file packaging/container/packages.Containerfile \
+            --platform linux/amd64 \
+            --build-arg VERSION='${{ needs.version.outputs.version }}' \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --load --tag classis-packages:check \
+            context
+      # The init container's own command, run as the operator runs it: as 65532, on a read-only
+      # root, into an empty directory. A Server then reads what it copied.
+      - name: The image checks out
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ steps.previous.outputs.previous }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+        run: |
+          set -euo pipefail
+          img=classis-packages:check
+          inspect() { docker image inspect --format "$1" "$img"; }
+          user=$(inspect '{{.Config.User}}')
+          if [ "$user" != "65532:65532" ]; then
+            echo "::error::the image runs as '$user', not 65532:65532"
+            exit 1
+          fi
+          test "$(inspect '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
+          test "$(inspect '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+
+          copied=$(mktemp -d)
+          chmod 777 "$copied"
+          docker run --rm --user 65532:65532 --read-only --volume "$copied:/srv/repository" \
+            "$img" cp -R /repository/. /srv/repository/
+          if [ -n "$(find "$copied" -type l)" ]; then
+            echo "::error::the repository holds a symbolic link"
+            exit 1
+          fi
+
+          # The Server this run built, on what the image's `cp` wrote.
+          chmod +x release/server-linux-amd64
+          config=$(mktemp)
+          printf 'data_dir = "%s"\n[packages.repository]\npath = "%s"\n' "$(mktemp -d)" "$copied" > "$config"
+          ./release/server-linux-amd64 --config "$config" > server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=false
+          for _ in $(seq 1 150); do
+            if curl -fsS http://127.0.0.1:4321/readyz > /dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            kill -0 "$server" 2>/dev/null || break
+            sleep 0.2
+          done
+          if [ "$ready" != true ]; then
+            cat server.log
+            echo "::error::the Server did not become ready on the repository the image's cp wrote"
+            exit 1
+          fi
+          listed=$(curl -fsS http://127.0.0.1:4321/api/v1/packages | jq -r '.[] | "\(.agent_type)@\(.version)"' | sort)
+          expected=$(printf '%s\n' "${ARTIFACT}@${VERSION}" ${PREVIOUS:+"${ARTIFACT}@${PREVIOUS}"} | sort)
+          if [ "$listed" != "$expected" ]; then
+            cat server.log
+            echo "::error::the Server lists '$listed', the repository holds '$expected'"
+            exit 1
+          fi
+          # A release's entries are all signed; a dry run's own Package is not.
+          if [ "$PUBLISH" = true ]; then
+            invalid=$(curl -fsS http://127.0.0.1:4321/api/v1/packages | jq '[.[].entries[] | select(.signature_state != "valid")] | length')
+            if [ "$invalid" -ne 0 ]; then
+              cat server.log
+              echo "::error::$invalid entries of the repository are not valid"
+              exit 1
+            fi
+          fi
+          echo "the image's own cp wrote a repository the Server lists: $listed"
+      - name: Push the image by digest
+        id: push
+        if: needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username '${{ github.actor }}' --password-stdin
+          v='${{ needs.version.outputs.version }}'
+          base=$(sed -n 's/^FROM //p' packaging/container/packages.Containerfile)
+          annotations=()
+          for kv in \
+            "org.opencontainers.image.source=$GITHUB_SERVER_URL/${{ github.repository }}" \
+            "org.opencontainers.image.version=$v" \
+            "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "org.opencontainers.image.licenses=Apache-2.0" \
+            "org.opencontainers.image.base.name=${base%@*}" \
+            "org.opencontainers.image.base.digest=${base#*@}"; do
+            annotations+=(--annotation "index,manifest:$kv")
+          done
+          # No tag: the image is named by its digest until publish has verified it.
+          docker buildx build \
+            --file packaging/container/packages.Containerfile \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$v" \
+            --build-arg REVISION="$GITHUB_SHA" \
+            "${annotations[@]}" \
+            --output "type=image,name=$PACKAGES_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file metadata.json \
+            context
+          docker logout ghcr.io
+          digest=$(jq -r '."containerimage.digest"' metadata.json)
+          case "$digest" in
+            sha256:????????????????????????????????????????????????????????????????) ;;
+            *) echo "::error::no index digest in the build's metadata: $digest"; exit 1 ;;
+          esac
+          echo "pushed $PACKAGES_IMAGE@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
   publish:
     # A dry run builds and packs everything and stops here, so it attests nothing.
     if: needs.version.outputs.publish == 'true'
-    needs: [version, build, build-windows, sbom, image, sign, sign-msi]
+    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi]
     runs-on: ubuntu-latest
     # The only job that may attest. It checks out no code
     # and builds nothing; its only actions are download-artifact and attest, and every other step,
@@ -1215,6 +1445,13 @@ jobs:
           subject-digest: ${{ needs.image.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+      - name: Attest the Packages' image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.PACKAGES_IMAGE }}
+          subject-digest: ${{ needs.packages.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
       # Nothing is published that does not verify as an operator will verify it.
       - name: Every asset verifies
         env:
@@ -1238,6 +1475,16 @@ jobs:
             --signer-workflow "${{ github.repository }}/.github/workflows/release.yml" \
             --deny-self-hosted-runners > /dev/null
           echo "verified ${IMAGE}@${{ needs.image.outputs.digest }}"
+      - name: The Packages' image verifies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://${PACKAGES_IMAGE}@${{ needs.packages.outputs.digest }}" \
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/release.yml" \
+            --deny-self-hosted-runners > /dev/null
+          echo "verified ${PACKAGES_IMAGE}@${{ needs.packages.outputs.digest }}"
       # The exact version, and only after the attestation verified. A single
       # index as the source is copied as it is, so the tag names the attested digest — checked below.
       - name: Tag the image
@@ -1246,6 +1493,18 @@ jobs:
           digest='${{ needs.image.outputs.digest }}'
           tag="${IMAGE}:${{ needs.version.outputs.version }}"
           docker buildx imagetools create --tag "$tag" "${IMAGE}@${digest}"
+          tagged=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ "$tagged" != "$digest" ]; then
+            echo "::error::$tag names $tagged, the attested image is $digest"
+            exit 1
+          fi
+          echo "tagged $tag = $digest"
+      - name: Tag the Packages' image
+        run: |
+          set -euo pipefail
+          digest='${{ needs.packages.outputs.digest }}'
+          tag="${PACKAGES_IMAGE}:${{ needs.version.outputs.version }}"
+          docker buildx imagetools create --tag "$tag" "${PACKAGES_IMAGE}@${digest}"
           tagged=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
           if [ "$tagged" != "$digest" ]; then
             echo "::error::$tag names $tagged, the attested image is $digest"

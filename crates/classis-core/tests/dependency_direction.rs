@@ -57,6 +57,9 @@ const ROLES: &[(&str, &[(&str, Role)])] = &[
             // Verifying a PackageSignature up to the Package Roots: `rustls-webpki`,
             // the clock, and the debug build's Root from the environment.
             ("package::chain", Adapter),
+            // The manifest of a Package on the filesystem, as `serde` writes it: the Server and
+            // `classisctl` share the one format.
+            ("package::manifest", Adapter),
             // A test Package Root and Package Signers, with `rcgen` and `ring`.
             ("package::testing", Adapter),
             ("platform", Core),
@@ -186,6 +189,7 @@ const ROLES: &[(&str, &[(&str, Role)])] = &[
             ("fetch", Adapter),
             ("package", Adapter),
             ("pki", Adapter),
+            ("repository", Adapter),
             ("signing", Adapter),
         ],
     ),

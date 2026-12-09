@@ -11,6 +11,7 @@
 use std::fmt;
 
 pub mod chain;
+pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 

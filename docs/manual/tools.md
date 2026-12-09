@@ -344,6 +344,27 @@ Every entry gains its `signature`, written back into the file (or to
 is not 64 lowercase hex characters, a platform named twice or a field the format
 does not define signs nothing.
 
+### Laying out a Package Repository
+
+`classisctl package repository` writes a directory a Server can read as a Package
+Repository, from the archives and `.sig` files of releases:
+
+```console
+$ classisctl package repository --out repository \
+    --package supervisor@0.4.0=release-0.4.0 \
+    --package supervisor@0.3.0=release-0.3.0
+```
+
+Each directory holds `<agent_type>_<version>_<os>_<arch>.tar.gz` archives with a
+`.sig` beside each. The command checks every signature up to the Package Roots
+compiled into it, and writes `packages/<agent_type>@<version>.json` and
+`blobs/<sha256>` into `--out`, which must not exist or must be empty. An archive
+with no `.sig`, or whose signature does not verify, stops it before anything is
+written, and the message names the archive. `--unsigned <agent_type>@<version>`
+writes a Package whose archives have no `.sig`, its entries listed and offered
+to nobody: for a dry run of a release, never for a repository that is published.
+The release uses this command to build the [Packages' image](server.md#the-packages-image).
+
 ## `pki`
 
 The server CA, the certificate the reverse proxy in front of the Server

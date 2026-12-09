@@ -104,7 +104,8 @@ Eight crates in one workspace:
 - **`classis-agent`** — the Client, the program `supervisor`.
 - **`classis-tools`** — the operator tool, the one program `classisctl`: its
   `package` commands fetch, pack, hash and sign package artifacts — or sign a
-  Package's signing file — its `pki` commands make the server CA, the
+  Package's signing file, or lay out a Package Repository from releases'
+  archives and signatures — its `pki` commands make the server CA, the
   certificate the reverse proxy in front of the Server presents, and the package
   signing key.
 - **`classis-admin`** — the operator's commands for Spaces, the program
@@ -556,7 +557,12 @@ that alters one edits its line here ([`AGENTS.md`
   a reviewed `v<version>` tag reaches. Every release asset carries a
   build-provenance attestation, and every program a CycloneDX SBOM.
 - The Server ships as a container image built from its attested release binary,
-  carrying `classis-server-cli` beside it on Linux.
+  carrying `classis-server-cli` beside it on Linux. A second image,
+  `classis-packages`, holds a Package Repository at `/repository` with the
+  Client's Package of the release and of the one before it, laid out once by
+  `classisctl package repository` after every signature verified up to the
+  Package Roots; a deployment copies it into a directory the Server reads, and
+  nothing writes a repository at run time.
 - Every GitHub Action is pinned to a commit SHA, and Renovate keeps it and every
   Cargo dependency current.
 - The Dev Container mounts no host Docker socket, and its Features are locked.

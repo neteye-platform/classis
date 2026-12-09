@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use classis_core::package::manifest::{Manifest, ManifestEntry};
 
 use crate::packages::{Entry, Package, PackageBackend, PackageId, Platform};
 
@@ -49,7 +49,7 @@ pub(crate) fn too_large(file_name: &str) -> String {
 /// One Package from its manifest `text`, the file `name` whose stem is `stem`. Every signature is
 /// `Withheld`: offered to nobody until the store's verifier has checked it.
 fn parse_manifest(stem: &str, name: &str, text: &[u8]) -> Result<Package, String> {
-    let meta: PackageMeta =
+    let meta: Manifest =
         serde_json::from_slice(text).map_err(|e| format!("cannot parse {name}: {e}"))?;
     let id = PackageId::load(&meta.agent_type, &meta.version)
         .map_err(|e| format!("invalid identity in {name}: {e}"))?;
@@ -125,8 +125,7 @@ impl PackageBackend for FsPackageBackend {
     }
 
     fn put(&self, package: &Package) -> Result<(), String> {
-        let meta =
-            serde_json::to_vec_pretty(&PackageMeta::of(package)).expect("package serializes");
+        let meta = serde_json::to_vec_pretty(&manifest_of(package)).expect("package serializes");
         super::replace_owner_only(&self.path(&package.id), &meta)
     }
 
@@ -135,52 +134,22 @@ impl PackageBackend for FsPackageBackend {
     }
 }
 
-/// A Package as persisted: `packages/<agent_type>@<version>.json`, entries inline.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PackageMeta {
-    agent_type: String,
-    version: String,
-    #[serde(default)]
-    entries: Vec<EntryMeta>,
-}
-
-/// One entry as persisted: its platform, the blob that holds its bytes, named by hash only,
-/// their size, and the operator's signature.
-///
-/// Unknown fields are refused, so an entry an older Server wrote — a reference to a source, or a
-/// `content_hash_hex` beside an artifact file — fails the open naming the file rather than loading
-/// as something it is not.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EntryMeta {
-    os: String,
-    arch: String,
-    /// The SHA-256 of the artifact, lowercase hex: the blob's name, and what the Agent verifies.
-    sha256: String,
-    size: u64,
-    /// The operator's Ed25519 signature over this entry, hex; absent while unsigned.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    signature_hex: Option<String>,
-}
-
-impl PackageMeta {
-    fn of(package: &Package) -> Self {
-        PackageMeta {
-            agent_type: package.id.agent_type.clone(),
-            version: package.id.version.clone(),
-            entries: package
-                .entries
-                .values()
-                .map(|entry| EntryMeta {
-                    os: entry.platform.os.clone(),
-                    arch: entry.platform.arch.clone(),
-                    sha256: hex::encode(&entry.content_hash),
-                    size: entry.size,
-                    signature_hex: entry.signature.as_ref().map(|s| hex::encode(s.bytes())),
-                })
-                .collect(),
-        }
+/// The manifest a Package persists as.
+fn manifest_of(package: &Package) -> Manifest {
+    Manifest {
+        agent_type: package.id.agent_type.clone(),
+        version: package.id.version.clone(),
+        entries: package
+            .entries
+            .values()
+            .map(|entry| ManifestEntry {
+                os: entry.platform.os.clone(),
+                arch: entry.platform.arch.clone(),
+                sha256: hex::encode(&entry.content_hash),
+                size: entry.size,
+                signature_hex: entry.signature.as_ref().map(|s| hex::encode(s.bytes())),
+            })
+            .collect(),
     }
 }
 
