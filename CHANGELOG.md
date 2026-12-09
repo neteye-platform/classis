@@ -18,8 +18,9 @@ its tag exists.
   its package downloads under it, for a reverse proxy that forwards the path as
   it is. Point the Agents at `wss://<host>/classis/v1/opamp` and enrol hosts
   against `https://<host>/classis` (`supervisor enrol <base-url> <key>`): the
-  root answers `404`. Nothing changes while it is empty, and the Operator plane
-  does not move.
+  root answers `404`. `public_url`, when set along with it, must have that same
+  path, or the Server refuses to start. Nothing changes while it is empty, and
+  the Operator plane does not move.
 
 ## [0.3.0]
 

@@ -572,6 +572,14 @@ impl PackageStore {
         self
     }
 
+    /// The path the downloads are offered under: what [`with_base_path`](Self::with_base_path)
+    /// set, empty by default. The Agent plane is served under the same path, which it reads from
+    /// here, so the offered URLs and the routes cannot name two.
+    #[must_use]
+    pub fn base_path(&self) -> &str {
+        &self.base_path
+    }
+
     /// Replaces the Package Roots the signatures are checked against — tests pass a test Root —
     /// and checks every stored signature now, as at load.
     #[must_use]

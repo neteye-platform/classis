@@ -492,7 +492,9 @@ async fn main() {
     // downloads their offers point at; operators reach the REST API, its docs, and the UI.
     let agents = classis_server::under_base_path(
         classis_server::agent_app(state.clone(), enrolment),
-        &config.base_path,
+        // The prefix the store offers its downloads under, so the routes and the offered URLs
+        // cannot name two.
+        state.base_path(),
     );
     let operator_auth = match config
         .rest

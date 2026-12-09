@@ -1086,6 +1086,27 @@ fn check_public_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Holds `public_url` to the path the Server answers under when `base_path` is set: the proxy
+/// forwards that path as it is, so a host that enrols against another path reaches a route the
+/// Server does not have, and every enrol and download behind it answers `404`. With `base_path`
+/// empty the URL's path is the proxy's to strip, and any is accepted.
+fn check_public_url_under_base_path(url: &str, base_path: &str) -> Result<(), String> {
+    if base_path.is_empty() {
+        return Ok(());
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    let path = parsed.path().trim_end_matches('/');
+    if path == base_path {
+        Ok(())
+    } else {
+        Err(format!(
+            "public_url {url} has the path {path:?}, but base_path is {base_path:?}: the proxy \
+             forwards the path as it is, so hosts enrolling against the public URL would reach \
+             routes the Server does not serve; make the two paths the same"
+        ))
+    }
+}
+
 impl ServerConfig {
     /// Loads `path` alone, with no environment: [`load_layered`](Self::load_layered) with the file
     /// and no variables.
@@ -1321,6 +1342,7 @@ impl ServerConfig {
         // one is refused at load, by name, and not at the first `enrol-command`.
         if let Some(url) = &self.public_url {
             check_public_url(url)?;
+            check_public_url_under_base_path(url, &self.base_path)?;
         }
         self.check_secure()
     }
@@ -1729,6 +1751,40 @@ mod tests {
         ] {
             let err = with(bad).expect_err(bad);
             assert!(err.contains("base_path"), "names the key for {bad}: {err}");
+        }
+    }
+
+    /// With `base_path` set, `public_url` names the same path: the proxy forwards it verbatim, so
+    /// a URL under another path, or none, would send every enrol and download to a `404`. With
+    /// `base_path` empty any path is the proxy's to strip.
+    #[test]
+    fn the_public_url_names_the_base_path_when_there_is_one() {
+        let with = |base_path: &str, url: &str| {
+            let cfg: ServerConfig = toml::from_str(&format!(
+                "base_path = \"{base_path}\"\npublic_url = \"{url}\"\n"
+            ))
+            .expect("parse");
+            cfg.check()
+        };
+        for (base_path, url) in [
+            ("/classis", "https://fleet.example/classis"),
+            ("/classis", "https://fleet.example/classis/"),
+            ("/a/b", "https://fleet.example:8443/a/b"),
+            ("", "https://fleet.example"),
+            ("", "https://fleet.example/stripped/by/the/proxy"),
+        ] {
+            with(base_path, url).unwrap_or_else(|e| panic!("{base_path} {url}: {e}"));
+        }
+        for (base_path, url) in [
+            ("/classis", "https://fleet.example"),
+            ("/classis", "https://fleet.example/other"),
+            ("/classis", "https://fleet.example/classis/more"),
+        ] {
+            let err = with(base_path, url).expect_err(url);
+            assert!(
+                err.contains("public_url") && err.contains("base_path"),
+                "names both keys for {url}: {err}"
+            );
         }
     }
 

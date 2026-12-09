@@ -10,20 +10,34 @@ use opamp::frame;
 use opamp::proto::{AgentToServer, ServerToAgent};
 use opamp::uid::InstanceUid;
 use prost::Message;
-use support::{full_report, state_on};
+use support::full_report;
 use tokio_tungstenite::tungstenite::Message as Frame;
 
 const PROTOBUF: &str = "application/x-protobuf";
 
-/// The Agent plane alone, without admission, wrapped as the binary wraps it for `base_path`.
+/// A state whose package store offers its downloads under `base_path`: the one place the prefix is
+/// given, which `under_base_path` reads back from the state, as the binary does.
+fn state_under(dir: &std::path::Path, base_path: &str) -> classis_server::fleet::AppState {
+    let packages = support::open_store(&dir.join("packages")).with_base_path(base_path.to_string());
+    classis_server::fleet::AppState::new(dir.join("fleet-configs"))
+        .expect("open the configuration store")
+        .with_packages(Some(
+            classis_server::fleet::PackageOffering::new(&dir.join("packages"), packages)
+                .expect("deployments"),
+        ))
+}
+
+/// The Agent plane alone, every request admitted as one host, wrapped as the binary wraps it for `base_path`.
 /// Answers with the address and the state's directory, which the caller keeps for as long as it
 /// uses the Server.
 async fn serve_under(base_path: &str) -> (std::net::SocketAddr, tempfile::TempDir) {
     opamp::tls::install_ring_provider();
     let dir = tempfile::tempdir().expect("tempdir");
-    let state = Arc::new(state_on(dir.path()));
-    let agents =
-        classis_server::under_base_path(classis_server::agent_app_open_for_tests(state), base_path);
+    let state = Arc::new(state_under(dir.path(), base_path));
+    let agents = classis_server::under_base_path(
+        classis_server::agent_app_admitted_as_for_tests(state.clone(), "h1"),
+        state.base_path(),
+    );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(
@@ -98,25 +112,16 @@ async fn without_a_base_path_the_plane_is_at_the_root() {
 /// its endpoint, is a route: the URL and the route share one prefix, they do not agree by chance.
 #[tokio::test]
 async fn the_offered_download_url_is_fetched_under_the_base_path() {
-    use classis_server::fleet::{AppState, PackageOffering};
     use classis_server::packages::{PackageId, Platform};
     use opamp::proto::{AgentCapabilities, AgentDescription};
 
     const OTELCOL: &str = "otelcol";
     opamp::tls::install_ring_provider();
     let dir = tempfile::tempdir().expect("tempdir");
-    let packages =
-        support::open_store(&dir.path().join("packages")).with_base_path("/classis".to_string());
-    let state = Arc::new(
-        AppState::new(dir.path().join("fleet-configs"))
-            .expect("open the configuration store")
-            .with_packages(Some(
-                PackageOffering::new(&dir.path().join("packages"), packages).expect("deployments"),
-            )),
-    );
+    let state = Arc::new(state_under(dir.path(), "/classis"));
     let agents = classis_server::under_base_path(
-        classis_server::agent_app_open_for_tests(state.clone()),
-        "/classis",
+        classis_server::agent_app_admitted_as_for_tests(state.clone(), "h1"),
+        state.base_path(),
     );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("local addr");
@@ -267,9 +272,11 @@ async fn a_host_enrols_and_is_admitted_under_the_base_path() {
         .create("lab")
         .expect("a space")
         .to_string();
-    let state = Arc::new(state_on(dir.path()));
-    let agents =
-        classis_server::under_base_path(classis_server::agent_app(state, enrolment), "/classis");
+    let state = Arc::new(state_under(dir.path(), "/classis"));
+    let agents = classis_server::under_base_path(
+        classis_server::agent_app(state.clone(), enrolment),
+        state.base_path(),
+    );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(
