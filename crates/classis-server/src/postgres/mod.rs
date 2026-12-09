@@ -2,7 +2,7 @@
 //! adapter shares, the lock that keeps one Server per database, and the schema the Server applies
 //! itself.
 //!
-//! The connection is TLS 1.3 on the *ring*-only client of `opamp::tls`, the database's
+//! The connection is TLS 1.3 on the aws-lc-rs client of `opamp::tls`, the database's
 //! certificate verified against the public roots or the root `ca_file` names and its host name
 //! checked — what libpq calls `verify-full`. Plaintext only to a loopback IP literal, and only when
 //! `tls = false` says so. Every setting comes from `[database.postgres]`: the configuration is
@@ -637,7 +637,7 @@ fn pg_config(
     pg
 }
 
-/// The TLS client: TLS 1.3 on *ring* alone, the database's certificate verified
+/// The TLS client: TLS 1.3 on aws-lc-rs alone, the database's certificate verified
 /// against the public roots, or against the roots of `ca_file` alone when it names one, and its
 /// host name checked by rustls. `None` — plaintext — only where `tls = false`, which the
 /// configuration allows on a loopback IP literal alone.

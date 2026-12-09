@@ -85,7 +85,7 @@ async fn serve_bytes(
 /// installs, once, even though these exchanges are plaintext. Redirects are off, as the client
 /// module requires of its caller.
 fn http() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
         .redirect(Policy::none())
         .build()

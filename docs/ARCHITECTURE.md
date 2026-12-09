@@ -74,7 +74,7 @@ Eight crates in one workspace:
   its bounds on connection setup, and `server::pace`, the floor every body and
   WebSocket message it serves is held to. The server side takes a WebSocket over
   through hyper's upgrade and reads its frames with `tokio-tungstenite`, the
-  library the client side uses too. `tls` reads PEM and installs the ring
+  library the client side uses too. `tls` reads PEM and installs the aws-lc-rs
   provider. It reads no file and knows nothing of this project.
 - **`classis-core`** — what the Server and the Client implement identically
   beyond the protocol: the version, the platform aliases, the statement a
@@ -148,9 +148,9 @@ module has no role.
   PostgreSQL adapter in `postgres` instead
   (`postgres::agents`, `configs`, `deployments`, `packages`, `spaces`,
   `clients`), each call one transaction; `postgres` holds the
-  connection they share — TLS 1.3 on _ring_, a pool on a `bridge` runtime of its
-  own, the advisory lock that keeps one Server per database — and applies the
-  schema embedded in `postgres::schema` as numbered migrations;
+  connection they share — TLS 1.3 on _aws-lc-rs_, a pool on a `bridge` runtime
+  of its own, the advisory lock that keeps one Server per database — and applies
+  the schema embedded in `postgres::schema` as numbered migrations;
   `postgres::import` is `server migrate-to-postgres`, which copies a `data_dir`
   into the database offline. The
   core's constructors take the ports — `AppState::with_stores`,

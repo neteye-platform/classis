@@ -1000,7 +1000,7 @@ mod the_windows_tls_run {
                 .self_signed(&key)
                 .expect("certificate");
             let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                rustls::crypto::aws_lc_rs::default_provider(),
             ))
             .with_protocol_versions(&[version])
             .expect("protocol version")

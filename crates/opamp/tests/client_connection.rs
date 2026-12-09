@@ -334,7 +334,7 @@ async fn a_tls12_only_server_fails_the_handshake() {
     let pki = Pki::new();
     let identity = pki.issue("localhost");
     let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_protocol_versions(&[&rustls::version::TLS12])
     .expect("tls 1.2")
