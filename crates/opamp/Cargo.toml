@@ -34,7 +34,7 @@ futures-util = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 # The TLS both sides build from the material an application hands them: rustls with
-# the ring provider, never a system library.
+# the aws-lc-rs provider, never a system library.
 rustls = { workspace = true, optional = true }
 # The operating system's trust store, which a client uses when the application names no CA of its own.
 rustls-platform-verifier = { workspace = true, optional = true }

@@ -325,7 +325,7 @@ mod tests {
     /// The workspace builds reqwest without a TLS provider of its own; install the one
     /// every binary installs, even though these exchanges are plaintext.
     fn install_ring_provider() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
 
     /// The Baseline: the Client MUST NOT make a request whose body exceeds the size limit — it

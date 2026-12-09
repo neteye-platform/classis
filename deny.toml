@@ -56,14 +56,11 @@ wildcards = "deny"
 # The workspace's own crates depend on each other by path; only unpublished crates may, so a path
 # never reaches crates.io as a wildcard.
 allow-wildcard-paths = true
-# The TLS stack is rustls on ring and nothing else: no system OpenSSL, and no aws-lc,
-# whose cmake and C build this project keeps out.
+# The TLS stack is rustls on aws-lc-rs and nothing else: no system OpenSSL.
 deny = [
-    { name = "openssl", reason = "TLS is rustls on ring" },
-    { name = "openssl-sys", reason = "TLS is rustls on ring" },
-    { name = "native-tls", reason = "TLS is rustls on ring" },
-    { name = "aws-lc-rs", reason = "TLS is rustls on ring" },
-    { name = "aws-lc-sys", reason = "TLS is rustls on ring" },
+    { name = "openssl", reason = "TLS is rustls on aws-lc-rs" },
+    { name = "openssl-sys", reason = "TLS is rustls on aws-lc-rs" },
+    { name = "native-tls", reason = "TLS is rustls on aws-lc-rs" },
     # Legacy ciphers nothing here uses; a PKCS#12 reader's legacy scheme would link them.
     { name = "rc2", reason = "a legacy cipher nothing here needs" },
     { name = "des", reason = "a legacy cipher nothing here needs" },
