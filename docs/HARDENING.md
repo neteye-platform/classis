@@ -95,7 +95,8 @@ the project already has:
   allows 100 concurrent streams per connection and drops a peer that leaves a
   ping unanswered.
 - **Connection setup bounded on both of the Server's planes**: a peer has 30
-  seconds to send its request line and headers before it is hung up on —
+  seconds to send its request line and headers, the first ones even if it sends
+  nothing at all, before it is hung up on —
   enforced below every other limit in this list, because it applies before a
   request exists and therefore before admission ever runs.
 - Package content hashed and verified up to the compiled-in Package Roots
