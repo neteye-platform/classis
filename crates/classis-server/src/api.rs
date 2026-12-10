@@ -358,9 +358,8 @@ pub fn download_router(state: Arc<AppState>) -> Router {
 const CLIENT_AGENT_TYPE: &str = "supervisor";
 
 /// The platforms a host installs the Client on: the Linux and Windows targets this project's
-/// release publishes. Every other token is `404` here whatever the store holds — the Client also
-/// ships for macOS, and a macOS host is not one this route installs onto. A new Linux or Windows
-/// target joins the release by joining this list.
+/// release publishes. Every other token is `404` here whatever the store holds. A new Linux or
+/// Windows target joins the release by joining this list.
 const CLIENT_PLATFORMS: [(&str, &str); 3] =
     [("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")];
 
@@ -1310,7 +1309,7 @@ struct PackageSetView {
 /// One platform's entry of a Package: an uploaded artifact and its signature.
 #[derive(Serialize, ToSchema)]
 struct PackageEntryView {
-    /// The operating system, as `os.type` reports it: `linux`, `darwin`, `windows`.
+    /// The operating system, as `os.type` reports it: `linux`, `windows`.
     os: String,
     /// The architecture, as `host.arch` reports it: `amd64`, `arm64`.
     arch: String,
@@ -1383,8 +1382,8 @@ impl PackageSetView {
 /// request naming bytes names the Platform they are for.
 #[derive(Deserialize)]
 struct PlatformQuery {
-    /// The operating system, as `os.type`: `linux`, `darwin`, `windows`. Other spellings — `macos`
-    /// off a release file name — are accepted and answered canonically.
+    /// The operating system, as `os.type`: `linux`, `windows`. Other spellings — `win64` off a
+    /// release file name — are accepted and answered canonically.
     os: String,
     /// The architecture, as `host.arch`: `amd64`, `arm64`. Other spellings — `x86_64`, `aarch64` —
     /// are accepted and answered canonically.
@@ -1586,7 +1585,7 @@ async fn delete_package_set(
     params(
         ("agent_type" = String, Path, description = "The Agent type"),
         ("version" = String, Path, description = "The version"),
-        ("os" = String, Path, description = "The operating system this artifact is built for, as `os.type`: `linux`, `darwin`, `windows`"),
+        ("os" = String, Path, description = "The operating system this artifact is built for, as `os.type`: `linux`, `windows`"),
         ("arch" = String, Path, description = "The architecture, as `host.arch`: `amd64`, `arm64`")
     ),
     request_body(content = Vec<u8>, description = "The artifact bytes", content_type = "application/octet-stream"),

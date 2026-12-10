@@ -156,8 +156,8 @@ tracing-opentelemetry = "0.34"
 opentelemetry-http = { version = "0.33", default-features = false, features = ["reqwest"] }
 async-trait = "0.1"
 
-# Process CPU and memory for a pid on Linux, macOS, and Windows — the one gap the SDK leaves, and
-# three platform APIs not worth hand-rolling. Pure Rust over libc.
+# Process CPU and memory for a pid on Linux and Windows — the one gap the SDK leaves, and two
+# platform APIs not worth hand-rolling. Pure Rust over libc.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 # The built-in root store, for the Server's S3 and PostgreSQL connections when no `ca_file` names one.
 # Data, not code — and already in the tree via the TLS stack.
@@ -180,12 +180,12 @@ tokio-postgres = { version = "0.7.18", default-features = false, features = ["ru
 deadpool-postgres = { version = "0.14.2", default-features = false, features = ["rt_tokio_1"] }
 tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["aws-lc-rs"] }
 # Server-side TLS listener; `-no-provider` so it uses the provider we install, not one it picks itself.
-axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
-# The hyper timer the HTTP/1 header-read timeout needs to exist at all: hyper defaults
-# that timeout to 30 seconds but resolves it to *nothing* while no `Timer` is installed, and
-# neither axum nor axum-server installs one. `tokio` is the only feature asked for — it is what
-# `rt::TokioTimer` sits behind. The crate is already in the tree as axum's own dependency, so this
-# adds an entry to a manifest and no code to either binary.
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
+# The hyper timer the HTTP/1 header-read timeout needs: without one hyper ignores its 30-second
+# default, and panics on a timeout set explicitly. axum-server installs a timer but turns the
+# timeout off; `opamp` sets both, so neither rests on a library default. `tokio` is the only
+# feature asked for — it is what `rt::TokioTimer` sits behind. The crate is already in the tree
+# as axum's own dependency, so this adds an entry to a manifest and no code to either binary.
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 # The upgrade `opamp` takes a WebSocket over with, so it reads the frames itself. Already
 # in the tree as axum's own dependency, with these features.
@@ -201,11 +201,11 @@ git2 = { version = "0.21", default-features = false }
 # The Client's subcommand CLI. No `env` feature: the Client is file-configured,
 # never configured through environment variables.
 clap = { version = "4", features = ["derive"] }
-# Cross-platform service lifecycle — systemd, launchd, and the Windows SCM behind one API.
+# Cross-platform service lifecycle — systemd and the Windows SCM behind one API.
 # Pulls no TLS/crypto backends, so rustls stays the only TLS stack.
 service-manager = "0.11"
 # The questionnaire of `service install --interactive` and `service config`: validated answers,
-# defaults and a yes/no confirmation, the same on three operating systems.
+# defaults and a yes/no confirmation, the same on both operating systems.
 # No default features: it pulls no TLS/crypto backend, so rustls stays the only TLS stack.
 dialoguer = { version = "0.12", default-features = false }
 # The Windows-only SCM runtime shim: status reporting and the stop control handler,

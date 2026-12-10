@@ -64,8 +64,8 @@ fn bind() -> (std::net::TcpListener, u16) {
     (listener, port)
 }
 
-/// A TLS listener on an ephemeral port, and the port it is on.
-fn spawn_tls(pki: &Pki) -> u16 {
+/// A TLS listener on an ephemeral port, not yet serving, and the port it is on.
+fn tls_listener(pki: &Pki) -> (Listener, u16) {
     opamp::tls::install_ring_provider();
     let tls = ServerTls {
         identity: pki.issue("localhost"),
@@ -73,7 +73,13 @@ fn spawn_tls(pki: &Pki) -> u16 {
     .rustls_config()
     .expect("server config");
     let (listener, port) = bind();
-    spawn(Listener::new(listener, Handle::new()).with_tls(tls));
+    (Listener::new(listener, Handle::new()).with_tls(tls), port)
+}
+
+/// A TLS listener on an ephemeral port, and the port it is on.
+fn spawn_tls(pki: &Pki) -> u16 {
+    let (listener, port) = tls_listener(pki);
+    spawn(listener);
     port
 }
 
@@ -238,6 +244,44 @@ async fn connections_past_the_cap_are_refused_while_established_ones_keep_workin
         .await
         .expect("text");
     assert_eq!(text, "peer=127.0.0.1");
+}
+
+/// A TLS listener counts a connection from accept, not from a finished handshake: peers that
+/// never start one hold the cap, the next connection is closed well before the handshake timeout,
+/// and a slot freed by one of them serves a client over TLS.
+#[tokio::test]
+async fn a_tls_listener_counts_connections_that_never_finish_the_handshake() {
+    let pki = Pki::new();
+    let (listener, port) = tls_listener(&pki);
+    spawn(listener.with_max_connections(2));
+
+    let first = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("first");
+    let second = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("second");
+    // Give the listener time to accept both before the third arrives.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mut third = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("third");
+    let mut buffer = Vec::new();
+    let within = opamp::server::listen::TLS_HANDSHAKE_TIMEOUT / 2;
+    let closed = tokio::time::timeout(within, third.read_to_end(&mut buffer)).await;
+    assert!(
+        closed.is_ok(),
+        "a connection past the cap was held open while the cap was held by peers that never shook hands"
+    );
+
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let served = get_text(&client(&pki), port)
+        .await
+        .expect("a freed slot serves over TLS");
+    assert_eq!(served, "peer=127.0.0.1");
+    drop(second);
 }
 
 /// A listener without TLS on an address other than the loopback literals is refused before it
