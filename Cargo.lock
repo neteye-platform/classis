@@ -501,7 +501,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
- "plist",
  "prost",
  "rcgen",
  "reqwest",

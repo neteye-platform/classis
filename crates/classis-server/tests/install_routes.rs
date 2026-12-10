@@ -214,8 +214,8 @@ async fn no_other_identity_is_served() {
     assert_eq!(status(&served, "/v1/install/linux/amd64").await, 404);
 }
 
-/// Only the Linux and Windows targets of the release: macOS ships a Client and is no platform this
-/// route installs onto, and an unknown token is the same answer whatever the store holds.
+/// Only the Linux and Windows targets of the release: any other token, macOS included, is the same
+/// answer whatever the store holds.
 #[tokio::test]
 async fn only_the_platforms_the_client_installs_on() {
     let served = served().await;

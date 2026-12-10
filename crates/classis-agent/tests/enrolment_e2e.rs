@@ -1052,9 +1052,8 @@ impl service_manager::ServiceManager for Recording {
         Ok(true)
     }
     fn install(&self, ctx: service_manager::ServiceInstallCtx) -> std::io::Result<()> {
-        // A registration that asks for a start at boot is one that starts the service: launchd's
-        // `Disabled` plist key holds it back, where `service-manager` writes `RunAtLoad` anyway.
-        let at_boot = ctx.autostart && !cfg!(target_os = "macos");
+        // A registration that asks for a start at boot is one that starts the service.
+        let at_boot = ctx.autostart;
         ASKED
             .lock()
             .expect("asked")
