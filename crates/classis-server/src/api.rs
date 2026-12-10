@@ -358,9 +358,8 @@ pub fn download_router(state: Arc<AppState>) -> Router {
 const CLIENT_AGENT_TYPE: &str = "supervisor";
 
 /// The platforms a host installs the Client on: the Linux and Windows targets this project's
-/// release publishes. Every other token is `404` here whatever the store holds — the Client also
-/// ships for macOS, and a macOS host is not one this route installs onto. A new Linux or Windows
-/// target joins the release by joining this list.
+/// release publishes. Every other token is `404` here whatever the store holds. A new Linux or
+/// Windows target joins the release by joining this list.
 const CLIENT_PLATFORMS: [(&str, &str); 3] =
     [("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")];
 

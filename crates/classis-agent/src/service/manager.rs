@@ -1,8 +1,8 @@
 //! Cross-platform service lifecycle over the `service-manager` crate.
 //!
 //! `service-manager` targets the platform's native manager (systemd, Windows SCM) behind one
-//! API. This module wraps it in the project's vocabulary. There is **one service per build**
-//!: it is named after the product, takes no suffix, and nothing has to be looked up to
+//! API. This module wraps it in the project's vocabulary. There is **one service per build**:
+//! it is named after the product, takes no suffix, and nothing has to be looked up to
 //! address it. Where a process account is registered, a second service, `<PRODUCT_NAME>-agents`,
 //! runs beside it under that account, and every verb acts on both. The installed
 //! program is the layout's `current` pointer, so a self-update is a pointer switch — never a

@@ -668,7 +668,6 @@ fn a_managed_process_runs_under_the_process_account_and_reaches_only_what_it_run
     // starts the program again, under the process account.
     let first_pid: u32 = first["pid"].parse().expect("a pid");
     let agents = classis_agent::service::manager::agents_service_name();
-    #[cfg(target_os = "linux")]
     let restarted = Command::new("systemctl")
         .args(["restart", &format!("{agents}.service")])
         .status()
@@ -786,7 +785,6 @@ fn diagnosis(pid: u32, service: &str) -> String {
 /// Restarts the service named `name` through the service manager.
 #[cfg(target_os = "linux")]
 fn restart(name: &str) {
-    #[cfg(target_os = "linux")]
     let restarted = Command::new("systemctl")
         .args(["restart", &format!("{name}.service")])
         .status()

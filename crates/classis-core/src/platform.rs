@@ -117,6 +117,5 @@ mod tests {
         for os in ["macos", "osx", "darwin"] {
             assert_eq!(canonical_os(os), os);
         }
-        assert_ne!(canonical_os("macos"), canonical_os("darwin"));
     }
 }
