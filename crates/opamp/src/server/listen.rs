@@ -5,9 +5,9 @@
 //! Every other limit an endpoint enforces starts at a request. A peer that completes the TCP
 //! connection, sends a request line and falls silent reaches none of them, and would hold a task and
 //! hyper's read buffer for as long as it likes. hyper defaults its HTTP/1 `header_read_timeout` to
-//! 30 seconds, but the default is inert while no `Timer` is installed, and neither `axum::serve`
-//! nor `axum_server` installs one. Configuring the timeout without a timer is worse: hyper panics.
-//! So [`Listener::serve`] installs both, and every OpAMP listener goes through it.
+//! 30 seconds, but the default is inert while no `Timer` is installed. `axum_server` installs one;
+//! [`Listener::serve`] installs its own with the timeout it is given, so the bound does not rest on
+//! a library default, and every OpAMP listener goes through it.
 //!
 //! The bound is on **connection setup**, not on a request. A WebSocket session is long-lived and a
 //! package download is as large as its artifact; a request timeout would break exactly those and
@@ -270,14 +270,14 @@ impl Listener {
                     .await
             }
             Some(config) => {
+                // `Plain` runs on the TCP stream before the handshake, so a peer that never
+                // completes one still holds its slot.
                 let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(config))
-                    .handshake_timeout(TLS_HANDSHAKE_TIMEOUT);
-                bounded(
-                    server.acceptor(Tls(acceptor, slots)),
-                    self.header_read_timeout,
-                )
-                .serve(router.into_make_service())
-                .await
+                    .handshake_timeout(TLS_HANDSHAKE_TIMEOUT)
+                    .acceptor(Plain(slots));
+                bounded(server.acceptor(acceptor), self.header_read_timeout)
+                    .serve(router.into_make_service())
+                    .await
             }
         };
         // HTTP has drained. The sessions were told when the shutdown began; what is still open at
@@ -442,28 +442,6 @@ impl Accept<TcpStream, Router> for Plain {
         std::future::ready(match self.0.take(stream) {
             Some(stream) => Ok((stream, with_connection(service, peer, self.0.pace()))),
             None => Err(full()),
-        })
-    }
-}
-
-#[derive(Clone)]
-struct Tls(RustlsAcceptor, Slots);
-
-impl Accept<TcpStream, Router> for Tls {
-    type Stream = <RustlsAcceptor as Accept<Counted, Router>>::Stream;
-    type Service = Router;
-    type Future = Pin<Box<dyn Future<Output = io::Result<(Self::Stream, Router)>> + Send>>;
-
-    fn accept(&self, stream: TcpStream, service: Router) -> Self::Future {
-        let inner = self.0.clone();
-        let peer = stream.peer_addr().ok();
-        // The slot is taken before the handshake: a peer that never completes one still counts.
-        let counted = self.1.take(stream);
-        let pace = self.1.pace();
-        Box::pin(async move {
-            let stream = counted.ok_or_else(full)?;
-            let (stream, service) = inner.accept(stream, service).await?;
-            Ok((stream, with_connection(service, peer, pace)))
         })
     }
 }
