@@ -516,6 +516,70 @@ async fn a_package_the_repository_no_longer_holds_is_missing_not_deleted() {
     assert_eq!(downloaded.status(), 404);
 }
 
+/// A rollout refused for an unsigned entry points at the repository: the Packages tab writes
+/// nothing there.
+#[tokio::test]
+async fn an_unsigned_entry_is_refused_with_a_remedy_that_works_on_a_repository() {
+    let root = tempfile::tempdir().expect("repository");
+    let artifact: &[u8] = b"linux build";
+    let hash = Sha256::digest(artifact);
+    put(
+        root.path(),
+        &format!("blobs/{}", hex::encode(hash)),
+        artifact,
+    );
+    let manifest = serde_json::json!({
+        "agent_type": support::AGENT_TYPE,
+        "version": "1.0.0",
+        "entries": [{
+            "os": "linux",
+            "arch": "amd64",
+            "sha256": hex::encode(hash),
+            "size": artifact.len(),
+        }],
+    });
+    put(
+        root.path(),
+        &format!("packages/{}@1.0.0.json", support::AGENT_TYPE),
+        &serde_json::to_vec_pretty(&manifest).expect("manifest"),
+    );
+    let records = tempfile::tempdir().expect("records");
+    let (_addr, rest_addr, _server) = serve_on(records.path(), root.path()).await;
+
+    let client = reqwest::Client::new();
+    let deployment = format!("http://{rest_addr}/api/v1/deployments/stable");
+    let aimed = client
+        .put(&deployment)
+        .json(&serde_json::json!({ "selector": { "service.name": support::AGENT_TYPE } }))
+        .send()
+        .await
+        .expect("put the deployment");
+    assert_eq!(aimed.status(), 200);
+    let held = client
+        .put(format!(
+            "{deployment}/packages/{}/1.0.0",
+            support::AGENT_TYPE
+        ))
+        .send()
+        .await
+        .expect("put the package");
+    assert_eq!(held.status(), 200);
+    let refused = client
+        .post(format!("{deployment}/rollout"))
+        .send()
+        .await
+        .expect("roll out");
+    assert_eq!(refused.status(), 409);
+    let why: serde_json::Value = refused.json().await.expect("json");
+    let why = why["error"].as_str().expect("an error");
+    assert!(
+        why.contains("unsigned entries")
+            && why.contains("into the Package Repository and restart the Server")
+            && !why.contains("Packages tab"),
+        "{why}"
+    );
+}
+
 /// A named pipe where a Blob belongs holds no download: the request is answered at once, and the
 /// Server goes on serving.
 #[cfg(unix)]

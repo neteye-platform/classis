@@ -17,8 +17,8 @@ pub(crate) const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 
 /// Reads the manifest of one Package, the file `file_name` of a Package Repository, from `bytes`:
 /// at most [`MAX_MANIFEST_BYTES`], which bounds what is held in memory before anything is parsed.
-/// The format is the one this adapter writes under `<data_dir>/packages/`, so the data directory
-/// of a Server is a repository too.
+/// The format is the one this adapter writes under `<data_dir>/packages/`, so that directory,
+/// with the `blobs/` beside it, is a Package Repository too.
 ///
 /// # Errors
 /// Returns an error naming `file_name` when the manifest is larger than the limit, cannot be read

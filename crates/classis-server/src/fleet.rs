@@ -3023,9 +3023,15 @@ fn refuse_unreleasable(
     if unsigned.is_empty() {
         return Ok(());
     }
+    // A Server on a Package Repository writes no signature: the Packages tab would get `409`.
+    let remedy = if store.refuse_write().is_ok() {
+        "sign every entry on the Packages tab"
+    } else {
+        "write a signature that verifies for every entry into the Package Repository and restart \
+         the Server"
+    };
     Err(RolloutError::NotApplicable(format!(
-        "deployment {:?} holds packages with unsigned entries: {} — sign every entry on the \
-         Packages tab before rolling it out",
+        "deployment {:?} holds packages with unsigned entries: {} — {remedy} before rolling it out",
         deployment.name,
         unsigned.join("; ")
     )))
