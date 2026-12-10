@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::config::ClientConfig;
 use crate::credentials::Credentials;
 use crate::nofollow::HeldDir;
-use crate::service::run_as::{RunAs, Source};
+use crate::service::run_as::{is_local_system, RunAs, Source};
 use crate::service::{manager, ServiceControl, ServiceLevel};
 
 /// The file in the state directory that makes a host what it is to its Server.
@@ -368,8 +368,10 @@ impl ServiceHost for NativeHost {
             return Ok(None);
         }
         let run_as = match manager::registration(level)? {
+            // `LocalSystem` is what a registration naming no account runs as: no one to hand to.
             Some(registration) => registration
                 .account
+                .filter(|account| !is_local_system(account))
                 .map(|account| {
                     RunAs::resolve(
                         &account,
