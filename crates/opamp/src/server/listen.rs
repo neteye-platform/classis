@@ -5,9 +5,8 @@
 //! Every other limit an endpoint enforces starts at a request. A peer that completes the TCP
 //! connection, sends a request line and falls silent reaches none of them, and would hold a task and
 //! hyper's read buffer for as long as it likes. hyper defaults its HTTP/1 `header_read_timeout` to
-//! 30 seconds, but the default is inert while no `Timer` is installed. `axum_server` installs one;
-//! [`Listener::serve`] installs its own with the timeout it is given, so the bound does not rest on
-//! a library default, and every OpAMP listener goes through it.
+//! 30 seconds, but `axum_server` turns that default off. [`Listener::serve`] sets the timeout it
+//! is given, with the timer it needs, and every OpAMP listener goes through it.
 //!
 //! The bound is on **connection setup**, not on a request. A WebSocket session is long-lived and a
 //! package download is as large as its artifact; a request timeout would break exactly those and
@@ -252,8 +251,6 @@ impl Listener {
                 ));
             }
         }
-        // The runtime polls the listener; a blocking one would stall the worker it accepts on.
-        self.listener.set_nonblocking(true)?;
         let server = axum_server::from_tcp(self.listener)?.handle(self.handle.server.clone());
         let slots = Slots::new(self.max_connections, self.pace);
         let sessions = Sessions {
@@ -299,9 +296,9 @@ impl Listener {
     }
 }
 
-/// The header-read bound, with the timer it needs first: without the timer hyper discards the
-/// default, and with the timeout set but no timer it panics. HTTP/2 has no header phase to time,
-/// so it is bounded by its streams and its pings instead.
+/// The header-read bound, which `axum_server` leaves off, with the timer it needs: without one
+/// hyper ignores the timeout, and with the timeout set it panics. HTTP/2 has no header phase to
+/// time, so it is bounded by its streams and its pings instead.
 fn bounded<A>(
     mut server: Server<SocketAddr, A>,
     header_read_timeout: Duration,
