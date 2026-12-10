@@ -61,7 +61,7 @@ every host trusts.
 
 The operator tool `classisctl` makes the certificate the proxy presents for the
 Server with its `pki` commands; no other tool is needed. Every release publishes
-it for Linux and macOS ([Getting it](tools.md#getting-it)); download it to the
+it for Linux ([Getting it](tools.md#getting-it)); download it to the
 machine where the offline keys are to stay, typically your own, not the Server
 host.
 
@@ -394,7 +394,7 @@ The base URL is the Server's origin on the Agent plane: `https://`, or `http://`
 to `127.0.0.1` or `::1` alone, with no credentials, query or fragment; a path
 prefix is kept. The Client resolves `/v1/enrol` and `/v1/token` against it, and
 trusts what `[tls] ca_file` names. Run it with the rights that start a service:
-`sudo` on Linux and macOS, an elevated prompt on Windows. The key stands on the
+`sudo` on Linux, an elevated prompt on Windows. The key stands on the
 command line, so it reaches your shell's history and the process list; clear it
 from the first.
 
