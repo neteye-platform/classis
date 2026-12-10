@@ -6,7 +6,10 @@
 //! connection, sends a request line and falls silent reaches none of them, and would hold a task and
 //! hyper's read buffer for as long as it likes. hyper defaults its HTTP/1 `header_read_timeout` to
 //! 30 seconds, but `axum_server` turns that default off. [`Listener::serve`] sets the timeout it
-//! is given, with the timer it needs, and every OpAMP listener goes through it.
+//! is given, with the timer it needs, and every OpAMP listener goes through it. Before that timeout
+//! starts, hyper reads the first bytes to tell HTTP/1 from HTTP/2, and that read has no timeout of
+//! its own: a peer that sends nothing would wait there for ever. So the same bound also limits the
+//! time to the first request.
 //!
 //! The bound is on **connection setup**, not on a request. A WebSocket session is long-lived and a
 //! package download is as large as its artifact; a request timeout would break exactly those and
@@ -38,7 +41,8 @@ use crate::endpoint::is_loopback_literal;
 use crate::tls::{certificates, private_key, server_builder, Identity};
 
 /// How long a connection may take to send its request line and headers: hyper's own default,
-/// with the timer that makes it take effect. It bounds the request line and the headers only.
+/// with the timer that makes it take effect. It bounds the request line and the headers only, and,
+/// on a new connection, the wait for the first request.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The connections a listener holds at once unless the application states another cap
@@ -251,7 +255,9 @@ impl Listener {
                 ));
             }
         }
-        let server = axum_server::from_tcp(self.listener)?.handle(self.handle.server.clone());
+        let server = axum_server::from_tcp(self.listener)?
+            .handle(self.handle.server.clone())
+            .first_request_timeout(self.header_read_timeout);
         let slots = Slots::new(self.max_connections, self.pace);
         let sessions = Sessions {
             shutdown: self.handle.shutdown.subscribe(),
