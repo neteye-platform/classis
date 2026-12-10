@@ -112,6 +112,10 @@ pub enum Command {
         /// The artifact to hash, exactly as the Agents will fetch it.
         artifact: PathBuf,
     },
+    /// Lay out a Package Repository — manifests and Blobs — from the archives and `.sig` files of
+    /// releases, after checking every signature up to the Package Roots. A Server reads it with
+    /// `[packages.repository]`.
+    Repository(crate::repository::Args),
 }
 
 /// The package container formats a Client can open.
@@ -142,6 +146,7 @@ pub fn run(command: Command) -> Result<(), String> {
     match command {
         // One thread: fetching is a sequence of downloads with a question between them, and the
         // prompts block by nature — there is nothing for a multi-threaded runtime to overlap.
+        Command::Repository(args) => crate::repository::run(args),
         Command::Fetch(args) => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

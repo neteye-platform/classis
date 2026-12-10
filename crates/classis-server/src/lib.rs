@@ -26,6 +26,7 @@ pub mod listen;
 pub mod migrate;
 pub mod packages;
 pub mod postgres;
+pub mod repository;
 pub mod s3;
 pub mod space_store;
 pub mod spaces;
@@ -63,11 +64,11 @@ impl Records {
     pub fn open(config: &config::ServerConfig) -> Result<Self, String> {
         match config.database.postgres() {
             None => {
-                fs::open_data_dir(&config.data_dir, config.blobs.s3().is_none())?;
+                fs::open_data_dir(&config.data_dir, config.filesystem_blobs())?;
                 Ok(Records::Files(config.data_dir.clone()))
             }
             Some(database) => {
-                fs::open_data_dir_beside_database(&config.data_dir, config.blobs.s3().is_none())?;
+                fs::open_data_dir_beside_database(&config.data_dir, config.filesystem_blobs())?;
                 Ok(Records::Postgres(postgres::Database::open(database)?))
             }
         }
@@ -236,6 +237,43 @@ impl packages::PackageStore {
             &store,
         )?;
         Self::with_backend(backend, Box::new(store))
+    }
+
+    /// Opens the store on the Package Repository `repository` names, read once, here. The records
+    /// hold no Package of their own then, and one they hold stops the startup naming it rather
+    /// than being hidden. The store is armed with no verifier yet, as from a backend.
+    ///
+    /// # Errors
+    /// Returns an error when the records hold a Package, or when the repository has no path, does
+    /// not exist, or cannot be listed.
+    pub fn on_repository(
+        records: &Records,
+        repository: &config::RepositoryConfig,
+    ) -> Result<Self, String> {
+        let uploaded = records.packages()?.load()?;
+        if !uploaded.is_empty() {
+            let named: Vec<String> = uploaded.iter().map(|p| p.id.to_string()).collect();
+            return Err(format!(
+                "the records hold uploaded Packages ({}), and [packages.repository] is set — \
+                 with a Package Repository the Server reads no Package from its records; move \
+                 them into the repository and out of the records, as \"Moving uploaded \
+                 Packages into a Package Repository\" in the Server manual says, and start the \
+                 Server again",
+                named.join(", ")
+            ));
+        }
+        let repository = repository::Repository::open(repository.path()?)?;
+        let packages = repository.read()?;
+        tracing::info!(
+            repository = %repository.name(),
+            packages = packages.len(),
+            "read the Packages from the Package Repository, which the Server does not write"
+        );
+        Ok(Self::from_repository(
+            repository.name(),
+            packages,
+            Box::new(repository.blobs()),
+        ))
     }
 }
 

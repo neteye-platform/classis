@@ -11,6 +11,7 @@
 mod fetch;
 mod package;
 mod pki;
+mod repository;
 mod signing;
 
 use std::process::ExitCode;
@@ -79,7 +80,15 @@ mod tests {
         let tree = |name| cli.find_subcommand(name).expect(name);
         assert_eq!(
             subcommands(tree("package")),
-            ["fetch", "keygen", "sign", "public-key", "pack", "sha256"]
+            [
+                "fetch",
+                "keygen",
+                "sign",
+                "public-key",
+                "pack",
+                "sha256",
+                "repository"
+            ]
         );
         assert_eq!(subcommands(tree("pki")), ["init", "server-cert", "status"]);
     }

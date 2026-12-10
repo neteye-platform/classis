@@ -358,6 +358,7 @@ fn only_the_publish_job_may_attest() {
         [
             "actions/download-artifact",
             "actions/attest",
+            "actions/attest",
             "actions/attest"
         ]
     );
@@ -410,8 +411,9 @@ fn the_publish_job_attests_and_verifies_every_asset_before_it_publishes() {
     let workflow = workflow();
     let publish = job(&workflow, "publish");
     assert!(
-        publish
-            .contains("    needs: [version, build, build-windows, sbom, image, sign, sign-msi]\n"),
+        publish.contains(
+            "    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi]\n"
+        ),
         "{publish}"
     );
 
@@ -944,7 +946,8 @@ fn the_image_job_builds_checks_and_pushes_by_digest_alone() {
                 .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
         "not a SHA-256 digest: {digest}"
     );
-    assert_eq!(workflow.matches("docker buildx create").count(), 1);
+    // One builder in the Server's job and one in the Packages' image's.
+    assert_eq!(workflow.matches("docker buildx create").count(), 2);
     assert!(
         build.contains("--file packaging/container/Containerfile"),
         "{build}"
@@ -1056,7 +1059,7 @@ fn the_publish_job_attests_and_verifies_the_image_before_it_tags_it() {
         tag.contains("docker buildx imagetools create --tag \"$tag\" \"${IMAGE}@${digest}\""),
         "{tag}"
     );
-    assert_eq!(workflow.matches("imagetools create").count(), 1);
+    assert_eq!(workflow.matches("imagetools create").count(), 2);
     assert!(!workflow.contains(":latest"), "a latest tag");
 
     let order: Vec<usize> = [
@@ -1722,5 +1725,227 @@ fn the_two_authenticode_jobs_share_their_setup_steps_word_for_word() {
                 .find("smctl sign --fingerprint")
                 .expect("the signing call"),
         "signtool must be on the PATH before smctl signs"
+    );
+}
+
+#[test]
+fn the_packages_job_lays_out_the_repository_only_from_verified_archives() {
+    let workflow = workflow();
+    let packages = job(&workflow, "packages");
+
+    // After the signing, and a dry run builds it too: `sign` is skipped there, which is no failure.
+    assert!(
+        packages.contains("    needs: [version, build, build-windows, sign]\n"),
+        "{packages}"
+    );
+    assert!(
+        packages.contains("!cancelled() && !failure()"),
+        "{packages}"
+    );
+
+    // The previous release is found among the releases' tags, and each of its assets verifies as
+    // an operator would verify it before anything is built from it, naming the asset that fails.
+    let find = step(packages, "Find the previous release");
+    assert!(
+        find.contains("--exclude-drafts --exclude-pre-releases"),
+        "{find}"
+    );
+    assert!(find.contains("sort -uV"), "{find}");
+    let download = step(
+        packages,
+        "Download the previous release and verify its attestation",
+    );
+    assert!(
+        download.contains("if: steps.previous.outputs.previous != ''"),
+        "{download}"
+    );
+    for line in [
+        "gh release download \"v$PREVIOUS\"",
+        "gh attestation verify \"$asset\" --repo \"$GITHUB_REPOSITORY\"",
+        "--signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/release.yml\"",
+        "--deny-self-hosted-runners",
+        "the attestation of $asset, an asset of the release v$PREVIOUS, does not verify",
+    ] {
+        assert!(download.contains(line), "{line} in {download}");
+    }
+
+    // The signatures are checked by the tool, up to the Package Roots; only a dry run, which has no
+    // signatures, writes its own Package unsigned, and never the previous one.
+    let layout = step(packages, "Lay out the repository");
+    assert!(
+        layout.contains("--package \"${ARTIFACT}@${VERSION}=release\""),
+        "{layout}"
+    );
+    assert!(
+        layout.contains("--package \"${ARTIFACT}@${PREVIOUS}=previous\""),
+        "{layout}"
+    );
+    assert!(
+        layout.contains("if [ \"$PUBLISH\" != true ]; then\n            args+=(--unsigned \"${ARTIFACT}@${VERSION}\")"),
+        "{layout}"
+    );
+    assert_eq!(layout.matches("--unsigned").count(), 1, "{layout}");
+    assert!(
+        layout.contains("chmod -R a=rX context/repository"),
+        "{layout}"
+    );
+
+    let order: Vec<usize> = [
+        "Find the previous release",
+        "Download the previous release and verify its attestation",
+        "Lay out the repository",
+        "Build the image",
+        "The image checks out",
+        "Push the image by digest",
+    ]
+    .iter()
+    .map(|name| {
+        packages
+            .find(&format!("- name: {name}\n"))
+            .unwrap_or_else(|| panic!("no step {name:?} in packages"))
+    })
+    .collect();
+    assert!(order.is_sorted(), "{order:?}");
+}
+
+#[test]
+fn the_packages_image_is_tried_as_the_init_container_runs_it_before_it_is_pushed() {
+    let workflow = workflow();
+    let packages = job(&workflow, "packages");
+
+    let build = step(packages, "Build the image");
+    assert!(
+        build.contains("--file packaging/container/packages.Containerfile"),
+        "{build}"
+    );
+    assert!(
+        build.contains("--platform linux/amd64,linux/arm64"),
+        "{build}"
+    );
+    // Its builder runs the BuildKit the Server's image is built on, so a bump of one pin cannot
+    // leave the other behind.
+    let pins: Vec<&str> = workflow
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix("--driver-opt image=moby/buildkit:")
+        })
+        .collect();
+    assert_eq!(pins.len(), 2, "{pins:?}");
+    assert_eq!(pins[0], pins[1], "two BuildKit images: {pins:?}");
+    assert!(build.contains(pins[0]), "{build}");
+
+    // The init container's own command, as 65532 on a read-only root with no capability, into an
+    // empty directory.
+    let check = step(packages, "The image checks out");
+    for line in [
+        "--user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges",
+        "cp -R /repository/. /srv/repository/",
+        "[ -n \"$(find \"$copied\" -type l)\" ]",
+        // The Server hashes no Blob again: each is held to its name here.
+        "sha256sum --check --strict",
+        "release/server-linux-amd64 --config",
+        // The runner cannot create the default /run/classis/admin.sock.
+        "admin_socket = ",
+        "[packages.repository]",
+        "/api/v1/packages",
+    ] {
+        assert!(check.contains(line), "{line} in {check}");
+    }
+    // A release's entries must all be valid, and its Server hands out its own Client, the bytes
+    // the release built, from the image.
+    let release_only = check
+        .split("if [ \"$PUBLISH\" = true ]; then")
+        .nth(1)
+        .expect("a check for a release alone");
+    for line in [
+        "select(.signature_state != \"valid\")",
+        "http://127.0.0.1:4320/v1/install/linux/amd64",
+        "cmp -s \"$served\" \"release/${ARTIFACT}_${VERSION}_linux_amd64.tar.gz\"",
+    ] {
+        assert!(release_only.contains(line), "{line} in {release_only}");
+    }
+
+    // Pushed by digest and without a tag, on a release alone.
+    let push = step(packages, "Push the image by digest");
+    assert!(
+        push.contains("if: needs.version.outputs.publish == 'true'"),
+        "{push}"
+    );
+    assert!(push.contains("push-by-digest=true"), "{push}");
+    assert!(push.contains("name=$PACKAGES_IMAGE"), "{push}");
+    assert!(!push.contains("--tag"), "{push}");
+    assert!(!workflow.contains("classis-packages:latest"));
+
+    // The job attests nothing, and has no way to: `publish` does, then tags.
+    assert!(!packages.contains("id-token:"), "{packages}");
+    assert!(!packages.contains("actions/attest"), "{packages}");
+    assert!(permissions(packages).contains("      packages: write\n"));
+    assert!(!permissions(packages).contains("contents: write"));
+}
+
+#[test]
+fn the_publish_job_tags_the_packages_image_only_after_its_attestation_verifies() {
+    let workflow = workflow();
+    let publish = job(&workflow, "publish");
+
+    let attest = step(publish, "Attest the Packages' image");
+    for line in [
+        "subject-name: ${{ env.PACKAGES_IMAGE }}",
+        "subject-digest: ${{ needs.packages.outputs.digest }}",
+        "push-to-registry: true",
+    ] {
+        assert!(attest.contains(line), "{line} in {attest}");
+    }
+    let verify = step(publish, "The Packages' image verifies");
+    assert!(
+        verify.contains("gh attestation verify \"oci://${PACKAGES_IMAGE}@${{ needs.packages.outputs.digest }}\""),
+        "{verify}"
+    );
+    assert!(verify.contains("--deny-self-hosted-runners"), "{verify}");
+    let tag = step(publish, "Tag the Packages' image");
+    assert!(
+        tag.contains("tag=\"${PACKAGES_IMAGE}:${{ needs.version.outputs.version }}\""),
+        "{tag}"
+    );
+
+    let order: Vec<usize> = [
+        "Attest the Packages' image",
+        "Every asset verifies",
+        "The Packages' image verifies",
+        "Tag the Packages' image",
+        "Publish the release",
+    ]
+    .iter()
+    .map(|name| {
+        publish
+            .find(&format!("- name: {name}\n"))
+            .unwrap_or_else(|| panic!("no step {name:?} in publish"))
+    })
+    .collect();
+    assert!(order.is_sorted(), "{order:?}");
+}
+
+#[test]
+fn the_packages_containerfile_copies_a_repository_onto_a_pinned_busybox_and_runs_nothing() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packaging/container/packages.Containerfile"
+    ))
+    .expect("packaging/container/packages.Containerfile");
+    let instructions = instructions(&text);
+    let from = all(&instructions, "FROM");
+    assert_eq!(from.len(), 1);
+    let (name, digest) = from[0].split_once("@sha256:").expect("a digest");
+    assert_eq!(name, "busybox:1.37.0");
+    assert_eq!(digest.len(), 64);
+    assert!(digest
+        .chars()
+        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+    assert_eq!(all(&instructions, "COPY"), ["repository /repository"]);
+    assert_eq!(all(&instructions, "USER"), ["65532:65532"]);
+    assert!(
+        all(&instructions, "RUN").is_empty(),
+        "the image runs nothing"
     );
 }

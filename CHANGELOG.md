@@ -11,16 +11,30 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.5.0]
+
 ### Added
 
-- **The Server can be published under a path.** `base_path` in `server.toml`,
-  such as `"/classis"`, makes the Agent plane answer under that path and offer
-  its package downloads under it, for a reverse proxy that forwards the path as
-  it is. Point the Agents at `wss://<host>/classis/v1/opamp` and enrol hosts
-  against `https://<host>/classis` (`supervisor enrol <base-url> <key>`): the
-  root answers `404`. `public_url`, when set along with it, must have that same
-  path, or the Server refuses to start. Nothing changes while it is empty, and
-  the Operator plane does not move.
+- **`server.toml` section `[packages.repository]`, key `path`** — the Server
+  reads its Packages once, at startup, from a Package Repository in that
+  directory (`packages/<agent_type>@<version>.json` and `blobs/<sha256>`) and
+  writes none to it; every REST write or delete of a Package, an entry or a
+  signature then gets `409`. Optional; without it nothing changes. It stops the
+  start beside `[blobs]`, without `path`, on a directory that does not exist,
+  and beside records that hold an uploaded Package. **Before switching a Server
+  with uploaded Packages to it:** move them into the repository and out of the
+  records, as the Server manual's "Moving uploaded Packages into a Package
+  Repository" says.
+- **A Deployment's view gives each Package an `availability`**, `present` or
+  `absent`. `absent` is a Package the Package Repository the Server started on
+  does not hold; a rollout of that Deployment is refused with `409`.
+- **The `classis-packages` image**,
+  `ghcr.io/neteye-platform/classis-packages:<version>`, released and attested
+  beside the Server's. It holds a Package Repository at `/repository` with the
+  Client's Package of the release and of the one before it; an init container
+  copies it with `cp -R /repository/. <dir>/` into the directory
+  `[packages.repository] path` names. The Server manual's "The Packages' image"
+  gives its contract.
 
 ### Removed
 
@@ -31,6 +45,19 @@ its tag exists.
   `darwin` archive, a Collector's included. A delivered block's `env` may now
   set a `DYLD_*` variable where `delivered_env` allows it, since no Client runs
   where one is read.
+
+## [0.4.0]
+
+### Added
+
+- **The Server can be published under a path.** `base_path` in `server.toml`,
+  such as `"/classis"`, makes the Agent plane answer under that path and offer
+  its package downloads under it, for a reverse proxy that forwards the path as
+  it is. Point the Agents at `wss://<host>/classis/v1/opamp` and enrol hosts
+  against `https://<host>/classis` (`supervisor enrol <base-url> <key>`): the
+  root answers `404`. `public_url`, when set along with it, must have that same
+  path, or the Server refuses to start. Nothing changes while it is empty, and
+  the Operator plane does not move.
 
 ## [0.3.0]
 
