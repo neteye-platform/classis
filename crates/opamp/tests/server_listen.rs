@@ -122,6 +122,70 @@ async fn a_connection_that_never_finishes_its_headers_is_hung_up_on() {
     assert!(closed.is_ok(), "the listener left a silent connection open");
 }
 
+/// A peer that connects and sends nothing is hung up on as well: hyper reads the first bytes to
+/// tell HTTP/1 from HTTP/2 before its header timeout starts, and that read has no timeout of its own.
+#[tokio::test]
+async fn a_connection_that_sends_nothing_is_hung_up_on() {
+    let bound = Duration::from_secs(1);
+    let (listener, port) = bind();
+    spawn(Listener::new(listener, Handle::new()).with_header_read_timeout(bound));
+
+    let mut socket = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let mut buffer = Vec::new();
+    let closed = tokio::time::timeout(bound * 8, socket.read_to_end(&mut buffer)).await;
+    assert!(
+        closed.is_ok(),
+        "the listener left open a connection that sent nothing"
+    );
+}
+
+/// The same holds over TLS once the handshake is done: a peer that completes it and then sends
+/// nothing is hung up on.
+#[tokio::test]
+async fn a_tls_connection_that_sends_nothing_after_the_handshake_is_hung_up_on() {
+    let bound = Duration::from_secs(1);
+    let pki = Pki::new();
+    let (listener, port) = tls_listener(&pki);
+    spawn(listener.with_header_read_timeout(bound));
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in opamp::tls::certificates(pki.ca_pem.as_bytes()).expect("ca") {
+        roots.add(cert).expect("anchor");
+    }
+    let config = std::sync::Arc::new(
+        rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+
+    let closed = tokio::task::spawn_blocking(move || {
+        let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let name = rustls::pki_types::ServerName::try_from("localhost").expect("name");
+        let mut tls = rustls::ClientConnection::new(config, name).expect("client");
+        while tls.is_handshaking() {
+            tls.complete_io(&mut socket).expect("handshake");
+        }
+        socket
+            .set_read_timeout(Some(bound * 8))
+            .expect("read timeout");
+        let mut buffer = [0; 1];
+        match std::io::Read::read(&mut rustls::Stream::new(&mut tls, &mut socket), &mut buffer) {
+            Ok(read) => read == 0,
+            Err(error) => !matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+        }
+    })
+    .await
+    .expect("client");
+    assert!(
+        closed,
+        "the listener left open a TLS connection that sent nothing after the handshake"
+    );
+}
+
 /// A plain listener puts the peer's address into the request.
 #[tokio::test]
 async fn a_plain_listener_carries_the_peer() {
