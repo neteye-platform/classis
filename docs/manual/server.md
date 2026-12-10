@@ -1635,7 +1635,8 @@ the Package and one entry per platform:
   release holds it. An entry without one is listed, and offered to nobody.
 
 This is the format of the files under `<data_dir>/packages/` of a Server that
-keeps its Packages on the filesystem, so its data directory is a repository too.
+keeps its Packages on the filesystem, so its `packages/` and `blobs/` are a
+repository too.
 
 Under `packages/`, the Server reads only names that end in `.json` and do not
 start with `.`. Under `blobs/`, it reads only names of 64 lowercase hex digits.
@@ -1683,7 +1684,7 @@ starts on does not hold — written by an earlier release, and left out of this
 one. That Package is missing, not deleted:
 
 - **The Deployments that hold it do not change.** Their view marks it, in each
-  entry of `packages`, with `"availability": "missing"` in place of
+  entry of `packages`, with `"availability": "absent"` in place of
   `"present"`.
 - **A rollout of such a Deployment gets `409`**, and the message names the
   missing Packages, as it names unsigned entries.
@@ -1704,13 +1705,14 @@ With `[packages.repository]`, the Server reads no Package from its records. If
 the records hold an uploaded Package, the start stops and names it, so that no
 Package is hidden.
 
-This procedure is for a Server whose records are on the filesystem. Its data
-directory is a repository already:
+This procedure is for a Server whose records are on the filesystem. Its
+`packages/` and `blobs/` are laid out as a repository already:
 
 1. Stop the Server. Copy `<data_dir>/packages/` and `<data_dir>/blobs/` into
-   the repository, or set `path` to a copy of the data directory. Where
-   [`[blobs]`](#blobs) keeps the artifacts in a bucket, copy its
-   `<prefix>blobs/` into the repository's `blobs/` instead.
+   the repository, and nothing else of the data directory: `spaces/` holds
+   every Space's whole enrolment key. Where [`[blobs]`](#blobs) keeps the
+   artifacts in a bucket, copy its `<prefix>blobs/` into the repository's
+   `blobs/` instead.
 2. Delete the files under `<data_dir>/packages/`. The Deployments and the
    assignments are other files, and they stay as they are.
 3. Remove `[blobs]`, set `[packages.repository]`, and start the Server.
@@ -1786,7 +1788,7 @@ On a Server that reads its Packages from a
 [Package Repository](#a-package-repository-packages-another-party-writes), every
 `PUT` and `DELETE` of a Package, an entry or a signature is answered `409`,
 naming the repository. Each Package of a Deployment carries `availability`,
-`present` or `missing`, and a rollout of a Deployment that holds a `missing` one
+`present` or `absent`, and a rollout of a Deployment that holds an `absent` one
 is answered `409`, naming it
 ([A Package the repository no longer holds](#a-package-the-repository-no-longer-holds)).
 

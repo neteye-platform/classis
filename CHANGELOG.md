@@ -26,8 +26,8 @@ its tag exists.
   records, as the Server manual's "Moving uploaded Packages into a Package
   Repository" says.
 - **A Deployment's view gives each Package an `availability`**, `present` or
-  `missing`. `missing` is a Package the Package Repository the Server started
-  on does not hold; a rollout of that Deployment is refused with `409`.
+  `absent`. `absent` is a Package the Package Repository the Server started on
+  does not hold; a rollout of that Deployment is refused with `409`.
 - **The `classis-packages` image**,
   `ghcr.io/neteye-platform/classis-packages:<version>`, released and attested
   beside the Server's. It holds a Package Repository at `/repository` with the

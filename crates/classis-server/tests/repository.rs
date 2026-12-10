@@ -426,7 +426,7 @@ async fn every_write_to_a_package_is_refused_naming_the_repository() {
 
 /// A Package that a Deployment holds and an Agent's assignment pins, and that the repository no
 /// longer holds when the Server starts again on the same records, is missing, not deleted: the
-/// list lacks it, the Deployment marks it missing, a rollout is refused naming it, the Agent is
+/// list lacks it, the Deployment marks it absent, a rollout is refused naming it, the Agent is
 /// offered nothing and so keeps what it runs, and the download is `404`.
 #[tokio::test]
 async fn a_package_the_repository_no_longer_holds_is_missing_not_deleted() {
@@ -480,7 +480,7 @@ async fn a_package_the_repository_no_longer_holds_is_missing_not_deleted() {
 
     let listed = get_json(format!("http://{rest_addr}/api/v1/packages")).await;
     assert_eq!(listed, serde_json::json!([]), "the list lacks the Package");
-    assert_eq!(availability(rest_addr).await, "missing");
+    assert_eq!(availability(rest_addr).await, "absent");
     let refused = reqwest::Client::new()
         .post(format!("{}/rollout", deployment(rest_addr)))
         .send()

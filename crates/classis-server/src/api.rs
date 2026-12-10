@@ -2089,7 +2089,7 @@ struct DeploymentPackageView {
     version: String,
     /// What an operator reads: the Agent type and the version together.
     display_name: String,
-    /// Whether the Server holds the Package. `missing` when the Package Repository the Server
+    /// Whether the Server holds the Package. `absent` when the Package Repository the Server
     /// started on does not hold it: a rollout of the Deployment is refused, and an Agent whose
     /// assignment pins it is offered nothing and keeps what it runs.
     availability: Availability,
@@ -2103,7 +2103,7 @@ enum Availability {
     Present,
     /// The Package Repository the Server started on does not hold the Package, and the
     /// Deployment still holds it.
-    Missing,
+    Absent,
 }
 
 impl DeploymentView {
@@ -2123,7 +2123,7 @@ impl DeploymentView {
                 availability: if store.is_some_and(|store| store.holds(id)) {
                     Availability::Present
                 } else {
-                    Availability::Missing
+                    Availability::Absent
                 },
             })
             .collect();
