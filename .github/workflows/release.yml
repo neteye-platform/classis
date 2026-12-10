@@ -1300,10 +1300,17 @@ jobs:
 
           copied=$(mktemp -d)
           chmod 777 "$copied"
-          docker run --rm --user 65532:65532 --read-only --volume "$copied:/srv/repository" \
-            "$img" cp -R /repository/. /srv/repository/
+          docker run --rm --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --volume "$copied:/srv/repository" "$img" cp -R /repository/. /srv/repository/
           if [ -n "$(find "$copied" -type l)" ]; then
             echo "::error::the repository holds a symbolic link"
+            exit 1
+          fi
+          # The Server hashes no Blob again, so a Blob that is not what its name says reaches the
+          # Agents unless it is caught here.
+          if ! (cd "$copied/blobs" && for blob in *; do printf '%s  %s\n' "$blob" "$blob"; done \
+            | sha256sum --check --strict --quiet); then
+            echo "::error::a Blob of the repository does not hash to its name"
             exit 1
           fi
 
@@ -1337,12 +1344,21 @@ jobs:
             echo "::error::the Server lists '$listed', the repository holds '$expected'"
             exit 1
           fi
-          # A release's entries are all signed; a dry run's own Package is not.
+          # A release's entries are all signed; a dry run's own Package is not. A release's Server
+          # also hands out its own Client from the image, which is what the install route of a pod
+          # depends on: a dry run's Server is a `-dev` build, and no Package has its version.
           if [ "$PUBLISH" = true ]; then
             invalid=$(curl -fsS http://127.0.0.1:4321/api/v1/packages | jq '[.[].entries[] | select(.signature_state != "valid")] | length')
             if [ "$invalid" -ne 0 ]; then
               cat server.log
               echo "::error::$invalid entries of the repository are not valid"
+              exit 1
+            fi
+            served=$(mktemp)
+            if ! curl -fsS -o "$served" http://127.0.0.1:4320/v1/install/linux/amd64 \
+              || ! cmp -s "$served" "release/${ARTIFACT}_${VERSION}_linux_amd64.tar.gz"; then
+              cat server.log
+              echo "::error::the Server does not hand out its own Client, ${ARTIFACT}_${VERSION}_linux_amd64.tar.gz, from the image"
               exit 1
             fi
           fi

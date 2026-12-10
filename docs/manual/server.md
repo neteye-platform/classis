@@ -255,13 +255,13 @@ release's exact version and attested like the Server's. Deploy it by its digest
 too, and verify it the same way. It is a data image: it holds no Server and has
 no entrypoint of its own.
 
-| Property | Value                                                                                                                                                      |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Path     | `/repository`, the contract of the image                                                                                                                   |
-| Holds    | `packages/<agent_type>@<version>.json`, one manifest per Package, and `blobs/<sha256>`, one Blob per artifact; no symbolic link, readable by every account |
-| Packages | the Client's own Package, `supervisor`, of the release and of the highest release below it; a first release holds its own alone                            |
-| Base     | `busybox`, pinned by digest, for its `cp` and nothing else                                                                                                 |
-| User     | UID and GID `65532`, numeric                                                                                                                               |
+| Property | Value                                                                                                                           |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Path     | `/repository`, the contract of the image                                                                                        |
+| Holds    | a Package Repository, laid out as [Its layout](#its-layout) says; no symbolic link, readable by every account                   |
+| Packages | the Client's own Package, `supervisor`, of the release and of the highest release below it; a first release holds its own alone |
+| Base     | `busybox`, pinned by digest, for its `cp` and nothing else                                                                      |
+| User     | UID and GID `65532`, numeric                                                                                                    |
 
 Every entry in it is signed: the release lays the repository out with
 `classisctl package repository`, which refuses an archive whose `.sig` is
@@ -1725,7 +1725,8 @@ Deployment that held it.
 
 A directory is fit for production when one party writes it once, before the
 Server starts, and nothing changes it while the Server runs: for example a
-volume that a step before the Server fills from a release image.
+volume that a step before the Server fills from
+[the Packages' image](#the-packages-image).
 
 - **The Server reads it once.** What is written into it later reaches the fleet
   only after a restart, and what changes under a running Server is served as it

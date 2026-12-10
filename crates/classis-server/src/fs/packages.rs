@@ -107,7 +107,8 @@ impl FsPackageBackend {
     }
 
     fn path(&self, id: &PackageId) -> PathBuf {
-        self.dir.join(format!("{id}.json"))
+        self.dir
+            .join(Manifest::file_name(&id.agent_type, &id.version))
     }
 }
 

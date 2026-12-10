@@ -1,9 +1,16 @@
 //! The manifest of a Package on the filesystem: `packages/<agent_type>@<version>.json`, its entries
 //! inline, each naming its artifact by SHA-256 — the file a Server keeps under its data directory
 //! and the file a Package Repository holds. The Server reads and writes it, and `classisctl`
-//! writes it when a release builds a repository, so the format has this one definition.
+//! writes it when a release builds a repository, so the format and the layout around it have this
+//! one definition.
 
 use serde::{Deserialize, Serialize};
+
+/// The directory of a Package Repository that holds the manifests, one per Package.
+pub const MANIFESTS_DIR: &str = "packages";
+
+/// The directory of a Package Repository that holds the Blobs, each named by its SHA-256.
+pub const BLOBS_DIR: &str = "blobs";
 
 /// A Package as persisted.
 ///

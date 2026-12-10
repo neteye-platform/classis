@@ -30,10 +30,11 @@ use std::path::{Path, PathBuf};
 pub const CONFIGURATIONS: &str = "configurations";
 /// One Deployment per file.
 pub const DEPLOYMENTS: &str = "deployments";
-/// One Package per file: its identity and entries, no bytes.
-pub const PACKAGES: &str = "packages";
+/// One Package per file: its identity and entries, no bytes. The layout of a Package Repository,
+/// so a data directory is one too.
+pub const PACKAGES: &str = classis_core::package::manifest::MANIFESTS_DIR;
 /// The artifacts, each named by its SHA-256.
-pub const BLOBS: &str = "blobs";
+pub const BLOBS: &str = classis_core::package::manifest::BLOBS_DIR;
 /// One Agent record per file.
 pub const AGENTS: &str = "agents";
 /// One Space per file, named by its lowercase name: the name and the whole enrolment key.

@@ -16,14 +16,11 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use classis_core::package::manifest::{BLOBS_DIR as BLOBS, MANIFESTS_DIR as MANIFESTS};
+
 use crate::blobs::{is_hash, BlobStore};
 use crate::fs::{read_manifest, too_large, MAX_MANIFEST_BYTES};
 use crate::packages::{read_only, Package};
-
-/// Where the manifests are, under the root of the repository.
-const MANIFESTS: &str = "packages";
-/// Where the Blobs are, under the root of the repository.
-const BLOBS: &str = "blobs";
 
 /// One Package Repository in a directory.
 #[derive(Debug)]

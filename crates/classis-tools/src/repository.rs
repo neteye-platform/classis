@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use classis_core::package::chain;
-use classis_core::package::manifest::{Manifest, ManifestEntry};
+use classis_core::package::manifest::{Manifest, ManifestEntry, BLOBS_DIR, MANIFESTS_DIR};
 use classis_core::package::{statement, Roots};
 
 /// The arguments of `classisctl package repository`.
@@ -85,8 +85,8 @@ pub fn run(args: Args) -> Result<(), String> {
 }
 
 /// Writes the repository into `out`. Everything is read and verified before the first byte is
-/// written, so a failure leaves `out` as it was. Returns each Package's identity and its entry
-/// count.
+/// written, so an archive that does not verify leaves `out` as it was; an I/O error while writing
+/// can leave it written in part. Returns each Package's identity and its entry count.
 fn build(out: &Path, sources: &[Source], roots: &Roots) -> Result<Vec<(String, usize)>, String> {
     require_empty(out)?;
     let mut seen = std::collections::BTreeSet::new();
@@ -99,8 +99,8 @@ fn build(out: &Path, sources: &[Source], roots: &Roots) -> Result<Vec<(String, u
         planned.push((id, plan(source, roots)?));
     }
 
-    let packages = out.join("packages");
-    let blobs = out.join("blobs");
+    let packages = out.join(MANIFESTS_DIR);
+    let blobs = out.join(BLOBS_DIR);
     for dir in [&packages, &blobs] {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -368,6 +368,38 @@ mod tests {
         let err = build(&out, &[source("0.4.0", &dir)], &root.roots()).unwrap_err();
         assert!(err.contains("supervisor_0.4.0_linux_amd64.tar.gz"), "{err}");
         assert!(!out.exists());
+    }
+
+    /// An archive or a `.sig` that is a symbolic link, or no file at all, builds nothing and is
+    /// named, even when what the link points at would verify.
+    #[cfg(unix)]
+    #[test]
+    fn an_archive_or_a_signature_that_is_not_a_regular_file_builds_nothing() {
+        let root = TestRoot::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        release(&real, "0.4.0", &PLATFORMS, &root.signer());
+        let archive = "supervisor_0.4.0_linux_amd64.tar.gz";
+        let signature = "supervisor_0.4.0_linux_amd64.tar.gz.sig";
+        for (n, (name, link)) in [(archive, true), (signature, true), (archive, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = tmp.path().join(format!("release-{n}"));
+            release(&dir, "0.4.0", &PLATFORMS, &root.signer());
+            std::fs::remove_file(dir.join(name)).unwrap();
+            if link {
+                std::os::unix::fs::symlink(real.join(name), dir.join(name)).unwrap();
+            } else {
+                std::fs::create_dir(dir.join(name)).unwrap();
+            }
+            let out = tmp.path().join(format!("repo-{n}"));
+
+            let err = build(&out, &[source("0.4.0", &dir)], &root.roots()).unwrap_err();
+            assert!(err.contains("is not a regular file"), "{err}");
+            assert!(err.contains(name), "{err}");
+            assert!(!out.exists(), "nothing is written");
+        }
     }
 
     #[test]

@@ -86,7 +86,9 @@ Eight crates in one workspace:
   key (`enrolment_key`). The `PackageSignature` and its parser are core;
   verifying one up to the compiled-in Package Roots, with `rustls-webpki`, the
   clock and a debug build's Root from the environment, is the adapter
-  `package::chain`.
+  `package::chain`. The manifest a Package is kept as on disk and the layout of
+  a Package Repository, which the Server and `classisctl` share, are the adapter
+  `package::manifest`, with `serde`.
 - **`oauth-registration`** — RFC 7591 dynamic client registration and nothing
   more, with no word of Classis in it: a `server` module, the registration
   route over a storage trait the application implements, and a `client` module,
