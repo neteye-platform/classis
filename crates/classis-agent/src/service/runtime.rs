@@ -343,7 +343,10 @@ pub async fn run_until_shutdown(spec: RunSpec, mut shutdown: Shutdown) -> Result
     // destinations outlive a connection: a reconnect must not tear the exporters down, and a
     // verified new offer is what replaces them.
     let telemetry = crate::telemetry::Telemetry::new();
-    let mut system = sysinfo::System::new();
+    // Never an error on Linux or Windows; a platform where it is samples no process metrics.
+    let mut system = sysinfo::System::new()
+        .inspect_err(|error| tracing::warn!(%error, "not sampling process metrics"))
+        .ok();
     let sampling = engine.sampling_handle();
 
     if let Some(stored) = connection::load(&config.state_dir) {
@@ -375,9 +378,12 @@ pub async fn run_until_shutdown(spec: RunSpec, mut shutdown: Shutdown) -> Result
             telemetry.sample_interval(),
             || telemetry.reporting(),
             || {
+                let Some(system) = system.as_mut() else {
+                    return;
+                };
                 let targets = sampling.lock().map(|t| t.clone()).unwrap_or_default();
                 for target in &targets {
-                    telemetry.sample(&mut system, target);
+                    telemetry.sample(system, target);
                 }
             },
         )
