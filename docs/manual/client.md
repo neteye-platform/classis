@@ -2449,6 +2449,8 @@ second. `https://` polls every `poll_interval_secs`, which is the option for a
 host that cannot hold a long-lived connection. Nothing else differs: both carry
 the same messages, and the Server accepts both at once.
 
+![A Client talking to the Server directly: enrolment at /v1/enrol and /v1/token, the access token on the WebSocket upgrade, on every poll and on a package download, a report and its reply, push and heartbeat, and a token replacement closing the session with 1008 before the Client gets a new token](../images/communication-direct.png)
+
 **TLS 1.3, and plaintext on the loopback alone**. Every connection the Client
 makes off the host is TLS 1.3, so a peer that speaks only TLS 1.2 cannot be
 reached. `ws://` and `http://` are accepted only when the endpoint's host is the
