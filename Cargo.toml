@@ -7,7 +7,7 @@ resolver = "2"
 members = ["crates/opamp", "crates/classis-core", "crates/classis-server", "crates/classis-agent", "crates/classis-tools", "crates/classis-admin", "crates/oauth-token", "crates/oauth-registration"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
