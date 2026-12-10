@@ -40,7 +40,7 @@ jobs:
   # other release with TLS 1.3. No hosted runner has Windows Server 2019, the host the choice is for:
   # the 2019 branch is run here with its build number faked, and was run by hand on a real 2019.
   client-windows-tls:
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
