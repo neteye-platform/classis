@@ -143,10 +143,12 @@ fn listing(dir: &Path, shown: &str, repository: &str) -> Result<Vec<(String, Pat
     Ok(found)
 }
 
-/// Whether `name` under `packages/` is a manifest: it ends in `.json` and is not hidden. Anything
-/// else there — a writer's temporary file among them — is not.
+/// Whether `name` under `packages/` is a manifest: it ends in `.json` after a stem. Anything else
+/// there — a writer's `<name>.json.tmp` among them — is not. A leading dot does not matter: an
+/// Agent type may begin with one (`.otelcol@1.0.0.json`), and the filesystem backend writes it.
 fn is_manifest(name: &str) -> bool {
-    name.ends_with(".json") && !name.starts_with('.')
+    name.strip_suffix(".json")
+        .is_some_and(|stem| !stem.is_empty())
 }
 
 /// Reads the manifest at `path`, the file `file_name`: refused unread when it is not a regular
@@ -638,7 +640,6 @@ mod tests {
         );
         writer.put("README", b"written by hand");
         writer.put("agents/whatever.json", b"{}");
-        writer.put("packages/.otelcol@2.0.0.json", b"half written");
         writer.put("packages/otelcol@2.0.0.json.tmp", b"half written");
         writer.put("packages/notes.txt", b"not a manifest");
         writer.put("packages/nested/otelcol@3.0.0.json", b"{}");
@@ -837,6 +838,15 @@ mod tests {
             .put_signature(&package, &linux(), signed(&package, b"linux build"))
             .expect("sign");
         uploaded.create(&id("empty", "1.0.0")).expect("create");
+        // An Agent type may begin with a dot, and the backend writes `.hidden@1.0.0.json`.
+        let dotted = id(".hidden", "1.0.0");
+        uploaded.create(&dotted).expect("create");
+        uploaded
+            .put_entry(&dotted, &linux(), b"dotted build".to_vec())
+            .expect("upload");
+        uploaded
+            .put_signature(&dotted, &linux(), signed(&dotted, b"dotted build"))
+            .expect("sign");
 
         let read = store_on(&Repository::open(dir.path()).expect("open"), armed());
         // Each Package, and each of its entries as its platform, its hash and its state.
@@ -858,5 +868,9 @@ mod tests {
                 .collect()
         };
         assert_eq!(view(&read), view(&uploaded));
+        assert!(
+            view(&read).iter().any(|(id, _)| id == ".hidden@1.0.0"),
+            "the dot-prefixed Package is read"
+        );
     }
 }

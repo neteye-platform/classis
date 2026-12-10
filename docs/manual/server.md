@@ -1692,7 +1692,10 @@ one. That Package is missing, not deleted:
 - **Its downloads get `404`.**
 
 Started again on a repository that holds the Package, the Server offers it again
-with no other act. To move on instead, put the Package that replaces it into the
+with no other act, to every Agent that has not acknowledged the earlier offer. An
+Agent whose download failed with `404` while the Package was missing has
+acknowledged it: restart its Client once the Package is back, and it downloads
+again. To move on instead, put the Package that replaces it into the
 Deployment, or take the missing one out, and roll the Deployment out.
 
 ### Moving uploaded Packages into a Package Repository

@@ -42,6 +42,15 @@ pub struct Source {
     unsigned: bool,
 }
 
+/// The Server's rule for the Agent type of a Package identity (`validate_identity_token`): a
+/// Package it would set aside is not one this command may lay out.
+fn is_agent_type(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
 fn parse_source(text: &str) -> Result<Source, String> {
     let (identity, dir) = text
         .split_once('=')
@@ -49,8 +58,10 @@ fn parse_source(text: &str) -> Result<Source, String> {
     let (agent_type, version) = identity
         .split_once('@')
         .ok_or_else(|| format!("{identity:?} is not <agent_type>@<version>"))?;
-    if agent_type.is_empty() || agent_type.contains(['/', '_', '@']) {
-        return Err(format!("{agent_type:?} is not an Agent type"));
+    if !is_agent_type(agent_type) {
+        return Err(format!(
+            "{agent_type:?} is not an Agent type: 1–64 letters, digits, '.', '_', '+' or '-'"
+        ));
     }
     if !classis_core::version::is_semver(version) {
         return Err(format!("the version {version:?} is not SemVer"));
@@ -110,9 +121,7 @@ fn build(out: &Path, sources: &[Source], roots: &Roots) -> Result<Vec<(String, u
         for (path, sha256) in files {
             let blob = blobs.join(&sha256);
             if !blob.exists() {
-                std::fs::copy(&path, &blob).map_err(|e| {
-                    format!("cannot copy {} to {}: {e}", path.display(), blob.display())
-                })?;
+                stage(&path, &blob, &sha256)?;
             }
         }
         let name = Manifest::file_name(&manifest.agent_type, &manifest.version);
@@ -122,6 +131,30 @@ fn build(out: &Path, sources: &[Source], roots: &Roots) -> Result<Vec<(String, u
         built.push((id, manifest.entries.len()));
     }
     Ok(built)
+}
+
+/// Copies `path` to `blob`, which is named by `sha256`, and answers only once the bytes that
+/// landed hash to it: the archive was verified earlier, by its path, and may have changed since.
+/// The bytes are checked where they were copied to, under a name no reader takes for a Blob.
+fn stage(path: &Path, blob: &Path, sha256: &str) -> Result<(), String> {
+    let staged = blob.with_extension("staging");
+    std::fs::copy(path, &staged).map_err(|e| {
+        format!(
+            "cannot copy {} to {}: {e}",
+            path.display(),
+            staged.display()
+        )
+    })?;
+    let landed = crate::package::sha256_file(&staged).map(hex::encode);
+    if landed.as_deref() != Ok(sha256) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!(
+            "{} changed while it was copied: the bytes written do not hash to {sha256}",
+            path.display()
+        ));
+    }
+    std::fs::rename(&staged, blob)
+        .map_err(|e| format!("cannot move {} into place: {e}", staged.display()))
 }
 
 fn require_empty(out: &Path) -> Result<(), String> {
@@ -266,6 +299,47 @@ mod tests {
             dir: dir.into(),
             unsigned: false,
         }
+    }
+
+    #[test]
+    fn an_agent_type_follows_the_servers_identity_rule() {
+        for good in [
+            "supervisor",
+            "my_agent",
+            ".otelcol",
+            "a+b-c.d",
+            &"a".repeat(64),
+        ] {
+            assert!(parse_source(&format!("{good}@1.0.0=dir")).is_ok(), "{good}");
+        }
+        for bad in ["", "my agent", "a/b", "a@b", "ü", &"a".repeat(65)] {
+            assert!(
+                parse_source(&format!("{bad}@1.0.0=dir")).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_copy_that_does_not_hash_to_the_verified_bytes_is_refused_and_leaves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("a.tar.gz");
+        std::fs::write(&archive, b"AAAA").unwrap();
+        let blob = tmp.path().join("blob");
+
+        let wrong = hex::encode(Sha256::digest(b"BBBB"));
+        let refusal = stage(&archive, &blob, &wrong).unwrap_err();
+        assert!(refusal.contains("changed while it was copied"), "{refusal}");
+        assert!(!blob.exists());
+        assert_eq!(
+            std::fs::read_dir(tmp.path()).unwrap().count(),
+            1,
+            "no leftover"
+        );
+
+        stage(&archive, &blob, &hex::encode(Sha256::digest(b"AAAA"))).unwrap();
+        assert_eq!(std::fs::read(&blob).unwrap(), b"AAAA");
+        assert!(!blob.with_extension("staging").exists());
     }
 
     const PLATFORMS: [(&str, &str); 2] = [("linux", "amd64"), ("darwin", "arm64")];
