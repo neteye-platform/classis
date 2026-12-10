@@ -118,6 +118,22 @@ pub fn decide(
     }
 }
 
+/// Whether `account` is `LocalSystem` on Windows — the account a registration that names none runs
+/// as, and so no account to hand anything over to.
+#[cfg(any(not(unix), test))]
+#[must_use]
+pub fn is_local_system(account: &str) -> bool {
+    crate::win32::known_account_sid(account)
+        .is_some_and(|sid| sid.as_str() == crate::win32::LOCAL_SYSTEM)
+}
+
+/// On Unix there is no such account.
+#[cfg(all(unix, not(test)))]
+#[must_use]
+pub fn is_local_system(_account: &str) -> bool {
+    false
+}
+
 /// The order on Windows: `--run-as`, else the logon account the SCM holds for the service, where
 /// it holds one other than `LocalSystem`, which a registration that names none runs as. A
 /// re-registration — an upgrade of the MSI among them — keeps the account, and with it what the
@@ -132,9 +148,7 @@ fn choose_on_windows(
     }
     let registration = registration?;
     let account = registration.account.as_ref()?;
-    let system = crate::win32::known_account_sid(account)
-        .is_some_and(|sid| sid.as_str() == crate::win32::LOCAL_SYSTEM);
-    (!system).then(|| {
+    (!is_local_system(account)).then(|| {
         (
             account.clone(),
             Source::Registered(registration.file.clone()),
@@ -1647,6 +1661,10 @@ mod tests {
             Some((r"NT AUTHORITY\LocalService".to_string(), Source::Flag))
         );
         assert_eq!(choose_on_windows(None, Some(&held("LocalSystem"))), None);
+        assert!(is_local_system("LocalSystem"));
+        assert!(is_local_system(r"NT AUTHORITY\SYSTEM"));
+        assert!(!is_local_system(r"NT AUTHORITY\LocalService"));
+        assert!(!is_local_system("bob"));
         assert_eq!(choose_on_windows(None, None), None);
     }
 
