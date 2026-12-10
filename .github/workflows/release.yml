@@ -1307,10 +1307,12 @@ jobs:
             exit 1
           fi
 
-          # The Server this run built, on what the image's `cp` wrote.
+          # The Server this run built, on what the image's `cp` wrote. The runner is not root, so the
+          # operator's socket goes beside the records rather than under /run/classis.
           chmod +x release/server-linux-amd64
           config=$(mktemp)
-          printf 'data_dir = "%s"\n[packages.repository]\npath = "%s"\n' "$(mktemp -d)" "$copied" > "$config"
+          data=$(mktemp -d)
+          printf 'data_dir = "%s"\nadmin_socket = "%s/admin.sock"\n[packages.repository]\npath = "%s"\n' "$data" "$data" "$copied" > "$config"
           ./release/server-linux-amd64 --config "$config" > server.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

@@ -1830,6 +1830,8 @@ fn the_packages_image_is_tried_as_the_init_container_runs_it_before_it_is_pushed
         "cp -R /repository/. /srv/repository/",
         "[ -n \"$(find \"$copied\" -type l)\" ]",
         "release/server-linux-amd64 --config",
+        // The runner cannot create the default /run/classis/admin.sock.
+        "admin_socket = ",
         "[packages.repository]",
         "/api/v1/packages",
     ] {
