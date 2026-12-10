@@ -41,7 +41,10 @@ impl HostFacts for SystemHost {
 
 /// The host's network addresses, enumerated live from the platform.
 fn host_addresses() -> (Vec<String>, Vec<String>) {
-    let networks = sysinfo::Networks::new_with_refreshed_list();
+    // Never an error on Linux or Windows; a platform where it is reports no address.
+    let Ok(networks) = sysinfo::Networks::new_with_refreshed_list() else {
+        return (Vec::new(), Vec::new());
+    };
     collect_host_addresses(networks.values().map(|data| {
         (
             data.mac_address().0,
@@ -157,7 +160,7 @@ fn cpu_model() -> Option<&'static str> {
     static MODEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     MODEL
         .get_or_init(|| {
-            let mut system = sysinfo::System::new();
+            let mut system = sysinfo::System::new().ok()?;
             system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
             system
                 .cpus()

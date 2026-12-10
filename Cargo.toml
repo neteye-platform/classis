@@ -158,7 +158,7 @@ async-trait = "0.1"
 
 # Process CPU and memory for a pid on Linux and Windows — the one gap the SDK leaves, and two
 # platform APIs not worth hand-rolling. Pure Rust over libc.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # The built-in root store, for the Server's S3 and PostgreSQL connections when no `ca_file` names one.
 # Data, not code — and already in the tree via the TLS stack.
 webpki-roots = "1"
