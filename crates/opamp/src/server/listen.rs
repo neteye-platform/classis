@@ -297,8 +297,8 @@ impl Listener {
 }
 
 /// The header-read bound, which `axum_server` leaves off, with the timer it needs: without one
-/// hyper ignores the timeout, and with the timeout set it panics. HTTP/2 has no header phase to
-/// time, so it is bounded by its streams and its pings instead.
+/// hyper ignores its default timeout, and panics on one set explicitly. HTTP/2 has no header
+/// phase to time, so it is bounded by its streams and its pings instead.
 fn bounded<A>(
     mut server: Server<SocketAddr, A>,
     header_read_timeout: Duration,
