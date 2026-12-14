@@ -823,3 +823,57 @@ async fn the_binary_reads_the_repository_its_configuration_names() {
         Started::Serving(..) => panic!("records holding an uploaded Package started"),
     }
 }
+
+/// A Space created on a Server with a Package Repository gets a Space Deployment holding the
+/// newest Package of each Agent type, by SemVer precedence. A Server started again on a
+/// repository with a newer one puts that one into it, and releases nothing.
+#[test]
+fn a_space_deployment_holds_the_newest_packages_of_the_repository() {
+    let records = tempfile::tempdir().expect("records");
+    let root = tempfile::tempdir().expect("repository");
+    let artifact: &[(&str, &str, &[u8])] = &[("linux", "amd64", b"build")];
+    for version in ["1.2.0", "1.10.0", "1.9.9"] {
+        publish(root.path(), version, artifact);
+    }
+    publish_as(root.path(), "supervisor", "0.5.0", artifact);
+    classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
+    let spaces = classis_server::spaces::Spaces::new(
+        classis_server::Records::Files(records.path().to_path_buf())
+            .spaces()
+            .expect("the spaces"),
+    );
+    let held = |state: &AppState| {
+        state
+            .deployment_store()
+            .expect("deliveries")
+            .get("space-lab")
+            .expect("the space deployment")
+            .packages
+            .values()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    let state = state_on(records.path(), root.path());
+    classis_server::spaces::create_space(&state, &spaces, "lab").expect("the space");
+    assert_eq!(
+        held(&state),
+        [
+            format!("{}@1.10.0", support::AGENT_TYPE),
+            "supervisor@0.5.0".to_string()
+        ]
+    );
+    drop(state);
+
+    publish(root.path(), "2.0.0", artifact);
+    let state = state_on(records.path(), root.path());
+    assert_eq!(held(&state)[0], format!("{}@1.10.0", support::AGENT_TYPE));
+    state.refresh_space_deployments().expect("refresh");
+    assert_eq!(held(&state)[0], format!("{}@2.0.0", support::AGENT_TYPE));
+    let reopened = state_on(records.path(), root.path());
+    assert_eq!(
+        held(&reopened)[0],
+        format!("{}@2.0.0", support::AGENT_TYPE),
+        "the refresh is persisted"
+    );
+}

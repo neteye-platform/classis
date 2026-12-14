@@ -17,6 +17,15 @@ its tag exists.
   command against the given base URL in place of `public_url`, for hosts that
   reach the Server through different proxies. The URL is held to the rules of
   `public_url`. `enrol-command` now refuses only when both are missing.
+- **Space Deployments** — `space create` also creates the Deployment
+  `space-<space>`, aimed at the new attribute `fleet.space`, which the Server
+  sets on every Agent to the Space of its host. The Server keeps its Selector
+  and, with a Package Repository, puts the newest Package of each Agent type
+  into it at each start, releasing nothing. REST refuses a write to its
+  Selector or its Packages and its deletion with `409`; the UI shows them
+  read-only. The prefix `space-` is refused to other Deployments (`400`).
+- **PostgreSQL schema step 2** adds `agents.space` and
+  `deployments.managed`; the Server applies it at startup.
 
 ## [0.5.0]
 

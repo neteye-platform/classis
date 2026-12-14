@@ -10,6 +10,8 @@ use std::sync::Arc;
 use classis_server::admin::{bind, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
+use classis_server::fleet::{AppState, PackageOffering};
+use classis_server::packages::PackageStore;
 use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
@@ -29,9 +31,11 @@ struct Outcome {
     err: String,
 }
 
-/// A Server's enrolment on a temporary data directory, with the operator's socket served beside it.
+/// A Server's enrolment and fleet on a temporary data directory, with the operator's socket served
+/// beside them.
 struct Rig {
     enrolment: Arc<Enrolment>,
+    state: Arc<AppState>,
     socket: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
@@ -51,7 +55,7 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
     let dir = tempfile::tempdir().expect("tempdir");
     let data = dir.path().join("data");
     classis_server::fs::open_data_dir(&data, true).expect("the data directory");
-    let records = Records::Files(data);
+    let records = Records::Files(data.clone());
     let clock = Arc::new(SystemClock);
     let enrolment = Arc::new(
         Enrolment::on(
@@ -69,18 +73,28 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
         )
         .expect("the enrolment"),
     );
+    let store = PackageStore::open(data.join("packages")).expect("the package store");
+    let state = Arc::new(
+        AppState::new(data.join("fleet-configs"))
+            .expect("the fleet")
+            .with_packages(Some(
+                PackageOffering::on(&records, store).expect("the deployments"),
+            )),
+    );
     let socket = dir.path().join("admin.sock");
     let listener = bind(&socket).expect("the operator's socket");
     tokio::spawn(classis_admin::server::serve(
         listener,
         Arc::new(AdminSpaces::new(
             enrolment.clone(),
+            state.clone(),
             public_url.map(str::to_string),
             base_path.to_owned(),
         )),
     ));
     Rig {
         enrolment,
+        state,
         socket,
         _dir: dir,
     }
@@ -136,6 +150,35 @@ async fn space_create_prints_the_key_the_servers_own_spaces_holds() {
     assert_eq!(outcome.err, "");
     assert!(outcome.out.starts_with("cle1_acme_"), "{}", outcome.out);
     assert_eq!(outcome.out, format!("{}\n", rig.key_of("acme")));
+}
+
+/// `space create` creates the Space's Deployment with it, which the Server keeps and an Agent of
+/// the Space matches; a second Space of that name, ignoring case, creates neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_create_creates_the_space_deployment_with_the_space() {
+    let rig = rig();
+
+    assert_eq!(rig.cli(&["space", "create", "Prod_EU"]).await.code, 0);
+
+    let deployments = rig.state.deployment_store().expect("deliveries");
+    let created = deployments
+        .get("space-prod-eu")
+        .expect("the space deployment");
+    assert!(created.managed);
+    assert_eq!(
+        created.selector,
+        std::collections::BTreeMap::from([("fleet.space".to_string(), "Prod_EU".to_string())])
+    );
+    assert!(created.packages.is_empty(), "uploads put nothing into it");
+
+    let again = rig.cli(&["space", "create", "prod_eu"]).await;
+    assert_eq!(again.code, 1);
+    assert_eq!(
+        again.err,
+        "classis-server-cli: a space of that name exists, ignoring case\n"
+    );
+    assert_eq!(deployments.list().len(), 1);
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "Prod_EU\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -491,12 +491,19 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    // A new image brings a new Package Repository: every Space Deployment offers its newest
+    // Packages from the start, and nothing is released.
+    if let Err(e) = state.refresh_space_deployments() {
+        eprintln!("cannot put the newest packages into the space deployments: {e}");
+        std::process::exit(1);
+    }
     // The operator's socket: `classis-server-cli` administers the Spaces through the Server's own
     // enrolment, so a key it replaces holds in this process at once, and prints its command against
     // the public URL this Server was configured with.
     #[cfg(unix)]
     let admin_spaces = Arc::new(classis_server::admin::AdminSpaces::new(
         enrolment.clone(),
+        state.clone(),
         config.public_url.clone(),
         config.base_path.clone(),
     ));

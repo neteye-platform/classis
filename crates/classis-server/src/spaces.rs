@@ -77,6 +77,29 @@ fn new_key(name: &str) -> Zeroizing<String> {
     text
 }
 
+/// Creates the Space `name` in `spaces` and, where `state` delivers Packages, its Space Deployment,
+/// both written together. It releases nothing.
+///
+/// # Errors
+/// As [`Spaces::create`].
+pub fn create_space(
+    state: &crate::fleet::AppState,
+    spaces: &Spaces,
+    name: &str,
+) -> Result<Zeroizing<String>, SpaceError> {
+    validate_space_name(name).map_err(|e| SpaceError::InvalidName(e.to_string()))?;
+    state
+        .create_space_deployment(name, |deployment| match deployment {
+            Some(deployment) => spaces.create_with_deployment(name, deployment),
+            None => spaces.create(name),
+        })
+        .map_err(|e| match e {
+            // Only a Space of that name, ignoring case, gave its Deployment that name.
+            crate::deployments::DeploymentError::Conflict(_) => SpaceError::Exists,
+            other => SpaceError::Store(other.to_string()),
+        })?
+}
+
 impl Spaces {
     /// The Spaces kept in `store`.
     #[must_use]
@@ -94,12 +117,34 @@ impl Spaces {
     /// [`SpaceError::InvalidName`] outside the pattern, [`SpaceError::Exists`] when a Space of that
     /// name ignoring ASCII case exists, [`SpaceError::Store`] when it cannot be written.
     pub fn create(&self, name: &str) -> Result<Zeroizing<String>, SpaceError> {
+        self.create_by(name, |store, space| store.create(space))
+    }
+
+    /// [`create`](Self::create), writing `deployment`, the Space's Deployment, with the Space.
+    ///
+    /// # Errors
+    /// As [`create`](Self::create).
+    pub fn create_with_deployment(
+        &self,
+        name: &str,
+        deployment: &crate::deployments::Deployment,
+    ) -> Result<Zeroizing<String>, SpaceError> {
+        self.create_by(name, |store, space| {
+            store.create_with_deployment(space, deployment)
+        })
+    }
+
+    fn create_by(
+        &self,
+        name: &str,
+        write: impl FnOnce(&dyn SpaceStore, &SpaceRecord) -> Result<bool, String>,
+    ) -> Result<Zeroizing<String>, SpaceError> {
         validate_space_name(name).map_err(|e| SpaceError::InvalidName(e.to_string()))?;
         let space = SpaceRecord {
             name: name.to_string(),
             key: new_key(name),
         };
-        if self.store.create(&space)? {
+        if write(self.store.as_ref(), &space)? {
             Ok(space.key)
         } else {
             Err(SpaceError::Exists)
@@ -456,6 +501,13 @@ pub(crate) mod tests {
         }
         fn create(&self, space: &SpaceRecord) -> Result<bool, String> {
             self.inner.create(space)
+        }
+        fn create_with_deployment(
+            &self,
+            space: &SpaceRecord,
+            deployment: &crate::deployments::Deployment,
+        ) -> Result<bool, String> {
+            self.inner.create_with_deployment(space, deployment)
         }
         fn get(&self, name: &str) -> Result<Option<SpaceRecord>, String> {
             self.inner.get(name)

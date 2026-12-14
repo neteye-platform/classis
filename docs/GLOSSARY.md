@@ -70,6 +70,10 @@ terms below are the ones it uses without defining.
 - **Space** — a named grouping of Hosts on one Server, into which its Space
   enrolment key admits new Hosts. A Space is not a separate Fleet or a
   tenant-isolation boundary. _Avoid:_ tenant, fleet (for a Space).
+- **Space Deployment** — the Deployment the Server creates and keeps for one
+  Space, named `space-<space>` and aimed at `fleet.space = <space>`: the
+  Server sets its Selector and its Packages, the operator only its
+  Configurations. _Avoid:_ managed deployment, default deployment.
 - **Space enrolment key** — the reusable initial registration key of one Space:
   each Space has its own, and exactly one is current at a time. Replacing it
   invalidates the old key for new registrations while enrolled Hosts keep their

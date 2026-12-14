@@ -115,6 +115,8 @@ pub struct AgentRecord {
     /// The Host this Agent last arrived over. For the fleet view and label
     /// inheritance; it grants nothing.
     pub host: Option<String>,
+    /// The Space of that Host, which the Server sets on the Agent as `fleet.space`.
+    pub space: Option<String>,
     /// Where the Client Agent places this Agent — derived, never persisted.
     pub placement: Placement,
     /// What the operator's last rollout released to this Agent. **Every offer
@@ -180,6 +182,7 @@ impl AgentRecord {
             reported: self.description.as_ref(),
             own: &self.labels,
             inherited: &self.placement.inherited,
+            space: self.space.as_deref(),
         }
     }
 
@@ -228,6 +231,7 @@ impl AgentRecord {
             assignment: self.assignment.clone(),
             labels: self.labels.clone(),
             host: self.host.clone(),
+            space: self.space.clone(),
         }
     }
 
@@ -252,6 +256,7 @@ impl AgentRecord {
             owner: None,
             labels: persisted.labels,
             host: persisted.host,
+            space: persisted.space,
             placement: Placement::default(),
             assignment: persisted.assignment,
         }
@@ -464,6 +469,15 @@ impl PackageOffering {
 /// The Agents a host may speak for at most, which the limit has to carry at
 /// the fleet's heartbeat.
 pub const AGENTS_PER_HOST: u64 = 256;
+
+/// The host a report arrived over, as its admission proved it.
+#[derive(Clone, Copy, Debug)]
+pub struct Host<'a> {
+    /// The `client_id` of the token that admitted the report.
+    pub id: &'a str,
+    /// The Space whose key registered that client.
+    pub space: &'a str,
+}
 
 /// Shared state behind every handler: the fleet, the Configuration store, and the push channel
 /// WebSocket loops subscribe to.
@@ -1430,8 +1444,9 @@ impl AppState {
         msg: AgentToServer,
         transport: Transport,
         conn: Option<ConnId>,
-        host: Option<&str>,
+        host: Option<Host<'_>>,
     ) -> Processed {
+        let host_id = host.map(|host| host.id);
         let Some(mut uid) = InstanceUid::from_wire(&msg.instance_uid) else {
             warn!(
                 len = msg.instance_uid.len(),
@@ -1456,7 +1471,7 @@ impl AppState {
         // An instance_uid belongs to the host its record names: another host
         // does not speak for it. The report is refused outright: the reporter is adopted under no
         // identity, nothing is recorded for it, and the owner's record stays as it is.
-        if let Some(host) = host {
+        if let Some(host) = host_id {
             let claimed = fleet
                 .get(&uid)
                 .and_then(|record| record.host.as_deref())
@@ -1543,7 +1558,7 @@ impl AppState {
         }
         // A host owns at most AGENTS_PER_HOST of the records: one more, whether new or taken over
         // from no host, is refused.
-        if let Some(host) = host {
+        if let Some(host) = host_id {
             let owned = fleet
                 .get(&uid)
                 .is_some_and(|r| r.host.as_deref() == Some(host));
@@ -1576,6 +1591,7 @@ impl AppState {
             AgentRecord {
                 labels: BTreeMap::new(),
                 host: None,
+                space: None,
                 placement: Placement::default(),
                 sequence_num: msg.sequence_num,
                 capabilities: 0,
@@ -1606,10 +1622,12 @@ impl AppState {
             reply_flags |= ServerToAgentFlags::ReportFullState as u64;
         }
 
-        // The Host it arrived over.
-        let arrived_over = host.map(str::to_string);
-        let moved = record.host != arrived_over;
+        // The Host it arrived over, and the Space of that Host.
+        let arrived_over = host.map(|host| host.id.to_string());
+        let in_space = host.map(|host| host.space.to_string());
+        let moved = record.host != arrived_over || record.space != in_space;
         record.host = arrived_over;
+        record.space = in_space;
         let described = msg.agent_description.is_some();
 
         record.sequence_num = msg.sequence_num;
@@ -1926,6 +1944,55 @@ impl AppState {
 
     /// Package delivery, or the error every package route and rollout act answers when it is not
     /// configured.
+    /// Has `persist` write a new Space `space` together with its Space Deployment, which holds the
+    /// newest Packages of the Package Repository: `persist` is given the Deployment, or `None`
+    /// where this Server delivers no Packages and keeps no Deployment. It releases nothing.
+    ///
+    /// # Errors
+    /// [`DeploymentError::Conflict`] when the Space Deployment exists already; what `persist`
+    /// answers is the inner result.
+    pub fn create_space_deployment<T, E>(
+        &self,
+        space: &str,
+        persist: impl FnOnce(Option<&Deployment>) -> Result<T, E>,
+    ) -> Result<Result<T, E>, DeploymentError> {
+        let Some(offering) = self.packages.as_ref() else {
+            return Ok(persist(None));
+        };
+        let packages = offering.store().for_space_deployments();
+        let created = offering
+            .deployments()
+            .create_for_space(space, packages, |deployment| persist(Some(deployment)))?;
+        if created.is_ok() {
+            info!(space = %space, "created the space deployment with its space");
+        }
+        Ok(created)
+    }
+
+    /// Puts the newest Packages of the Package Repository into every Space Deployment, as at
+    /// startup. It releases nothing: the Agents see the change as pending.
+    ///
+    /// # Errors
+    /// Returns why a Space Deployment cannot be written.
+    pub fn refresh_space_deployments(&self) -> Result<(), String> {
+        let Some(offering) = self.packages.as_ref() else {
+            return Ok(());
+        };
+        let packages = offering.store().for_space_deployments();
+        let changed = offering
+            .deployments()
+            .put_in_space_deployments(&packages)
+            .map_err(|e| e.to_string())?;
+        if !changed.is_empty() {
+            info!(
+                deployments = ?changed,
+                packages = ?packages.values().map(ToString::to_string).collect::<Vec<_>>(),
+                "put the newest packages into the space deployments"
+            );
+        }
+        Ok(())
+    }
+
     fn offering(&self) -> Result<&PackageOffering, String> {
         self.packages
             .as_ref()
@@ -1993,6 +2060,10 @@ impl AppState {
     pub fn delete_deployment(&self, name: &str) -> Result<bool, DeploymentError> {
         let store = self.deployment_store().ok_or(DeploymentError::NotFound)?;
         let fleet = self.fleet.lock().expect("fleet lock");
+        if store.get(name).is_some_and(|deployment| deployment.managed) {
+            // The store's refusal, before the pins: a Space Deployment is never deleted at all.
+            return store.delete(name);
+        }
         let pinning = self.agent_store.pinning(Pin::Deployment(name));
         if pinning > 0 {
             return Err(DeploymentError::Conflict(format!(
@@ -3223,6 +3294,7 @@ mod tests {
             owner: None,
             labels: BTreeMap::new(),
             host: None,
+            space: None,
             placement: Placement::default(),
             assignment: None,
         }
@@ -3641,6 +3713,11 @@ mod tests {
 
     use super::*;
 
+    /// A host of the Space `lab`, as admission would name it.
+    fn on(id: &str) -> Option<Host<'_>> {
+        Some(Host { id, space: "lab" })
+    }
+
     #[test]
     fn capability_names_decode_known_bits_and_surface_undefined_ones() {
         use opamp::proto::AgentCapabilities as C;
@@ -3768,7 +3845,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some("h1"),
+            on("h1"),
         );
         assert_eq!(own.uid, Some(victim));
         assert!(own.reply.agent_identification.is_none());
@@ -3783,7 +3860,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some("h2"),
+            on("h2"),
         );
         assert_eq!(
             claimed.uid, None,
@@ -3816,7 +3893,7 @@ mod tests {
             ..Default::default()
         };
         let conn = state.connection_id();
-        let first = state.process_for_host(message(), Transport::WebSocket, Some(conn), Some("h1"));
+        let first = state.process_for_host(message(), Transport::WebSocket, Some(conn), on("h1"));
         assert_eq!(first.uid, Some(uid));
         assert_eq!(view(&state, &uid).host, "h1");
         state.mark_disconnected(&[uid], conn);
@@ -3830,7 +3907,7 @@ mod tests {
             message(),
             Transport::WebSocket,
             Some(state.connection_id()),
-            Some("h2"),
+            on("h2"),
         );
         assert_eq!(other.uid, Some(uid), "bound by h2, not re-keyed");
         assert!(other.reply.agent_identification.is_none());
@@ -3847,14 +3924,14 @@ mod tests {
             .expect("state")
             .with_max_agents(1);
         let first = InstanceUid::default();
-        let accepted = state.process_for_host(report(&first, 1), Transport::Http, None, Some("h1"));
+        let accepted = state.process_for_host(report(&first, 1), Transport::Http, None, on("h1"));
         assert!(accepted.reply.error_response.is_none());
 
         for flags in [0, AgentToServerFlags::RequestInstanceUid as u64] {
             let refused_uid = InstanceUid::default();
             let mut refused = report(&refused_uid, 1);
             refused.flags = flags;
-            let refused = state.process_for_host(refused, Transport::Http, None, Some("h2"));
+            let refused = state.process_for_host(refused, Transport::Http, None, on("h2"));
             assert_eq!(
                 refused.reply.instance_uid,
                 refused_uid.as_bytes(),
@@ -3958,7 +4035,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some(host),
+            on(host),
         )
     }
 
@@ -3980,7 +4057,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some("h2"),
+            on("h2"),
         );
 
         assert!(state.offers_artifact("h1", &id, &linux()));
@@ -4020,7 +4097,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some("h1"),
+            on("h1"),
         );
         assert!(reply.reply.packages_available.is_none(), "no offer");
         assert!(!state.offers_artifact("h1", &id, &linux()), "and no fetch");
@@ -4105,7 +4182,7 @@ mod tests {
             },
             Transport::Http,
             None,
-            Some("h1"),
+            on("h1"),
         )
     }
 
@@ -4590,7 +4667,7 @@ mod tests {
             .iter()
             .map(|(key, value)| opamp::attributes::string_attr(key, value))
             .collect();
-        state.process_for_host(message, Transport::Http, None, Some(host))
+        state.process_for_host(message, Transport::Http, None, on(host))
     }
 
     /// Whether a Selector of `pairs` matches this Agent — the one test every Selector is decided by.
@@ -4638,7 +4715,7 @@ mod tests {
             "fleet.host.organization",
             "Kunde GmbH",
         )];
-        state.process_for_host(message, Transport::Http, None, Some("h1"));
+        state.process_for_host(message, Transport::Http, None, on("h1"));
         assert!(!selects(
             &state,
             &uid,
@@ -4649,6 +4726,30 @@ mod tests {
             view(&state, &uid).ignored_attributes,
             ["fleet.host.organization"]
         );
+    }
+
+    /// The Server sets `fleet.space` to the Space of the host an Agent arrived over: a Selector
+    /// matches it, what the Agent reports under that key counts for nothing, and the Space
+    /// survives a restart.
+    #[test]
+    fn an_agent_carries_the_space_of_its_host_as_fleet_space() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let uid = InstanceUid::default();
+        {
+            let state = AppState::new(dir.path().join("configs")).expect("state");
+            report_over(&state, "h1", uid, &[("fleet.space", "other")]);
+            assert!(selects(&state, &uid, &[("fleet.space", "lab")]));
+            assert!(!selects(&state, &uid, &[("fleet.space", "other")]));
+            assert_eq!(view(&state, &uid).ignored_attributes, ["fleet.space"]);
+        }
+        let state = AppState::new(dir.path().join("configs")).expect("state");
+        assert!(
+            selects(&state, &uid, &[("fleet.space", "lab")]),
+            "restored with the Space of its host"
+        );
+        let unhosted = InstanceUid::default();
+        state.process(report(&unhosted, 1), Transport::Http, None);
+        assert!(!selects(&state, &unhosted, &[("fleet.space", "lab")]));
     }
 
     /// A Supervisor Agent matches a Selector on a label set only on its Client Agent, its own label
@@ -4750,7 +4851,7 @@ mod tests {
             ..Default::default()
         };
         let rekeyed = state
-            .process_for_host(rekey, Transport::Http, None, Some("client-a"))
+            .process_for_host(rekey, Transport::Http, None, on("client-a"))
             .uid
             .expect("the new identity");
         assert_ne!(rekeyed, client);

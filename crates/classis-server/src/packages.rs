@@ -634,6 +634,29 @@ impl PackageStore {
         }
     }
 
+    /// What goes into every Space Deployment: from a Package Repository, the newest SemVer
+    /// Package of each Agent type it holds; from uploads, nothing.
+    #[must_use]
+    pub fn for_space_deployments(&self) -> BTreeMap<String, PackageId> {
+        if !matches!(self.source, Source::Repository(_)) {
+            return BTreeMap::new();
+        }
+        let mut newest: BTreeMap<String, PackageId> = BTreeMap::new();
+        for id in self.sets.read().expect("sets lock").keys() {
+            if !id.is_semver() {
+                continue;
+            }
+            let newer = newest.get(&id.agent_type).is_none_or(|held| {
+                classis_core::version::precedence(&id.version, &held.version)
+                    == Some(std::cmp::Ordering::Greater)
+            });
+            if newer {
+                newest.insert(id.agent_type.clone(), id.clone());
+            }
+        }
+        newest
+    }
+
     /// The gate every write to a Package, an entry or a signature passes first.
     ///
     /// # Errors
@@ -1566,6 +1589,7 @@ mod tests {
             selector: BTreeMap::from([("channel".to_string(), "stable".to_string())]),
             packages: BTreeMap::from([(id.agent_type.clone(), id.clone())]),
             configurations: Default::default(),
+            managed: false,
         }
     }
 

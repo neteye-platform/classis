@@ -360,7 +360,9 @@ the Agents of the same Host. It keeps that placement per Host and places a
 Host's Agents again when a report, a label or a forget changes it, so every
 Selector match reads the same description without a fleet-wide pass. An
 attribute an Agent reports under the Server's own `fleet.` prefix selects
-nothing and is listed as ignored. A report whose `instance_uid` is recorded
+nothing and is listed as ignored. The one such attribute the Server sets is
+`fleet.space`, the Space of the Host, which admission names beside the client
+and the Agent record keeps. A report whose `instance_uid` is recorded
 under another client is refused, and one client owns at most 256
 `instance_uid`s.
 
@@ -530,6 +532,10 @@ that alters one edits its line here ([`AGENTS.md`
   out. A rollout is an explicit act per Agent that pins what it releases;
   nothing an assignment pins can be deleted. A Configuration is named content
   for one Agent type, targeted by Selector.
+- Each Space has a Space Deployment, created with the Space and aimed at the
+  `fleet.space` the Server sets on its Agents; the Server keeps its Selector
+  and puts the newest Packages of the Package Repository into it at startup,
+  and the operator changes only its Configurations.
 - The Server keeps a persisted record per Agent, derives its status, labels it,
   and forgets it only on request. An Agent's effective description takes its
   Client Agent's labels.

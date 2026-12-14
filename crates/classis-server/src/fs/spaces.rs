@@ -15,6 +15,8 @@ use crate::space_store::{check_key, SpaceRecord, SpaceStore};
 /// that ignores case, and creating the second finds the first; the name as it was created, case
 /// and all, is inside the file. Nothing is kept in memory: every call reads the file.
 pub struct FsSpaceStore {
+    /// The data directory, where the Space Deployments are written too.
+    root: PathBuf,
     dir: PathBuf,
     /// One writer at a time, so two creations of one name, or a creation and a rotation, cannot
     /// interleave their check and their write.
@@ -47,6 +49,7 @@ impl FsSpaceStore {
         let dir = root.join(super::SPACES);
         super::create_private_dir(&dir)?;
         let store = FsSpaceStore {
+            root: root.to_path_buf(),
             dir,
             writing: Mutex::new(()),
         };
@@ -112,6 +115,22 @@ impl SpaceStore for FsSpaceStore {
             return Ok(false);
         }
         self.write(&space.name, &space.key)?;
+        Ok(true)
+    }
+
+    /// The Space first, then its Deployment: two files, so not one step. The filesystem store
+    /// serves tests and development alone.
+    fn create_with_deployment(
+        &self,
+        space: &SpaceRecord,
+        deployment: &crate::deployments::Deployment,
+    ) -> Result<bool, String> {
+        use crate::deployments::DeploymentBackend as _;
+        let deployments = super::FsDeploymentBackend::open(&self.root)?;
+        if !self.create(space)? {
+            return Ok(false);
+        }
+        deployments.put(deployment)?;
         Ok(true)
     }
 

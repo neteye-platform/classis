@@ -1237,9 +1237,11 @@ can evaluate by looking at anything.
 hosts" is not a writable Selector, so disjoint channels come from _membership_:
 an attribute every Agent carries.
 
-**The Server prescribes no key.** There is no reserved word and no special
-handling anywhere — a Selector is equality over whatever the Agent reports, and
-the key is one you invent. What follows are examples, not a schema.
+**The Server prescribes no key for your channels.** A Selector is equality over
+whatever the Agent reports, and the key is one you invent; the one key the
+Server fills itself, `fleet.space`, aims the
+[Space Deployments](#space-deployments). What follows are examples, not a
+schema.
 
 ```console
 # at provisioning, in the host's supervisor.toml
@@ -1280,6 +1282,33 @@ no "roll out to everyone" any more.** A fleet-wide delivery needs every Agent to
 carry the same value, and a freshly enrolled host belongs to no Deployment until
 it is labelled. That host shows on the fleet view with no deployment, which is
 the ordinary state after an enrolment and not a fault.
+
+### Space Deployments
+
+**Each Space has a Deployment that the Server keeps.** `space create` creates
+the Space and its **Space Deployment** together: on PostgreSQL in one
+transaction. The Space Deployment is named `space-` and the Space's name in
+lower case, with `_` written `-` (`Prod_EU` gives `space-prod-eu`), and its
+Selector is `{"fleet.space": "<space>"}`.
+
+**`fleet.space` is the one attribute the Server sets.** Every Agent carries the
+Space of the host it arrived over as `fleet.space`, which a Selector can match.
+An Agent cannot report it: a reported `fleet.space` is ignored, as every
+`fleet.*` attribute an Agent reports is. A label cannot set it either.
+
+**The Server keeps its Selector and its Packages.** With a Package Repository,
+the Server puts the newest Package of each Agent type into every Space
+Deployment, when it creates one and at each start. That releases nothing: the
+Agents show the new version as pending until a rollout act. Without a Package
+Repository, a Space Deployment holds no Package. A write to its Selector or its
+Packages, and its deletion, are refused `409`; its Configurations are yours, as
+on every Deployment, and so is its rollout. No Deployment that you create may
+take the prefix `space-` (`400`).
+
+**A Deployment of your own conflicts with it.** Every enrolled Agent is in a
+Space, so a Deployment whose Selector also matches such an Agent makes two
+Deployments claim it: that Agent is offered nothing new until the conflict is
+resolved.
 
 ### Create the Package, upload its entries, sign them
 
@@ -2129,7 +2158,8 @@ $ classis-server-cli space rotate-key lab
 cle1_lab_…
 ```
 
-`create` prints the Space's new enrolment key, `list` one name per line,
+`create` prints the Space's new enrolment key and creates its
+[Space Deployment](#space-deployments), `list` one name per line,
 `rotate-key` the replacement; the old key enrols nothing from then on.
 `--socket <path>` names another socket and must name the one the Server's
 `admin_socket` names, since a relative path resolves against the working

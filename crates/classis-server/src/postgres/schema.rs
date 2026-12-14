@@ -43,11 +43,26 @@ pub const TABLES: [&str; 10] = [
 ];
 
 /// The schema, in order.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    oldest_server: "0.1.0",
-    sql: RECORDS,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        oldest_server: "0.1.0",
+        sql: RECORDS,
+    },
+    Migration {
+        version: 2,
+        oldest_server: "0.1.0",
+        sql: SPACE_DEPLOYMENTS,
+    },
+];
+
+/// The Space of each Agent's host, and which Deployments the Server keeps for a Space. Both
+/// columns only add: an older Server writes no Space, and every Deployment it wrote is one an
+/// operator made.
+const SPACE_DEPLOYMENTS: &str = r"
+ALTER TABLE agents ADD COLUMN space text;
+ALTER TABLE deployments ADD COLUMN managed boolean NOT NULL DEFAULT false;
+";
 
 /// The first schema: one table per kind of record, the parts of a record that are many in tables
 /// of their own. A Space's enrolment key is kept whole in

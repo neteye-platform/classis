@@ -63,6 +63,25 @@ impl SpaceStore for PgSpaceStore {
         })
     }
 
+    fn create_with_deployment(
+        &self,
+        space: &SpaceRecord,
+        deployment: &crate::deployments::Deployment,
+    ) -> Result<bool, String> {
+        space.check()?;
+        let (space, deployment) = (space.clone(), deployment.clone());
+        self.database.run(move |pool| async move {
+            let mut client = client(&pool).await?;
+            let transaction = client.transaction().await.map_err(sql)?;
+            if !write(&*transaction, &space).await? {
+                return Ok(false);
+            }
+            super::deployments::write(&*transaction, &deployment).await?;
+            transaction.commit().await.map_err(sql)?;
+            Ok(true)
+        })
+    }
+
     fn get(&self, name: &str) -> Result<Option<SpaceRecord>, String> {
         let name = name.to_string();
         self.database.run(move |pool| async move {
@@ -245,6 +264,56 @@ mod tests {
             &|| test.refuse("spaces", "NEW.name = 'prod'"),
             &|| test.mend("spaces"),
         );
+    }
+
+    /// A Space and its Space Deployment are written in one transaction: when the Deployment's
+    /// write fails, the Space is not kept either; once it succeeds, both are there, and a second
+    /// Space of the name, ignoring case, writes neither.
+    #[test]
+    fn a_space_and_its_deployment_are_written_together_on_postgres() {
+        use crate::deployments::DeploymentBackend as _;
+        let Some(test) = TestDatabase::named() else {
+            return;
+        };
+        let database = test.open();
+        let store = PgSpaceStore::new(database.clone());
+        let deployments = crate::postgres::deployments::PgDeploymentBackend::new(database);
+        let deployment = crate::deployments::Deployment {
+            name: "space-lab".to_string(),
+            selector: std::collections::BTreeMap::from([(
+                "fleet.space".to_string(),
+                "lab".to_string(),
+            )]),
+            packages: std::collections::BTreeMap::new(),
+            configurations: std::collections::BTreeSet::new(),
+            managed: true,
+        };
+
+        test.refuse("deployments", "true");
+        store
+            .create_with_deployment(&space("lab", 'a'), &deployment)
+            .expect_err("the Deployment's write fails");
+        assert_eq!(
+            store.get("lab").expect("get"),
+            None,
+            "the Space is not kept"
+        );
+        test.mend("deployments");
+
+        assert!(store
+            .create_with_deployment(&space("lab", 'a'), &deployment)
+            .expect("create"));
+        assert_eq!(store.get("lab").expect("get"), Some(space("lab", 'a')));
+        assert_eq!(deployments.load().expect("load"), [deployment.clone()]);
+
+        let mut other = deployment.clone();
+        other
+            .selector
+            .insert("fleet.space".to_string(), "LAB".to_string());
+        assert!(!store
+            .create_with_deployment(&space("LAB", 'b'), &other)
+            .expect("a clash is no error"));
+        assert_eq!(deployments.load().expect("load"), [deployment]);
     }
 
     /// A replacement that fails leaves the key as it was, on either store.

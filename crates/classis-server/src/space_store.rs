@@ -75,6 +75,19 @@ pub trait SpaceStore: Send + Sync {
     /// Returns an error when `space` is not a record a store may hold, or cannot be written.
     fn create(&self, space: &SpaceRecord) -> Result<bool, String>;
 
+    /// [`create`](Self::create), and writes `deployment`, the Space Deployment of the Space,
+    /// with it: on a database in one transaction, so that neither is kept without the other.
+    /// Nothing is written when the Space exists already.
+    ///
+    /// # Errors
+    /// Returns an error when `space` is not a record a store may hold, or either cannot be
+    /// written.
+    fn create_with_deployment(
+        &self,
+        space: &SpaceRecord,
+        deployment: &crate::deployments::Deployment,
+    ) -> Result<bool, String>;
+
     /// The Space called exactly `name`: `None` for a name that is unknown, and for one that
     /// differs from a Space's only in case.
     ///

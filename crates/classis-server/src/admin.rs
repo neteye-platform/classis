@@ -15,23 +15,32 @@ use std::sync::Arc;
 use classis_admin::spaces::{Refusal, Spaces};
 
 use crate::enrolment::Enrolment;
+use crate::fleet::AppState;
 use crate::spaces::SpaceError;
 
 /// The operator's view of the Server's Spaces.
 pub struct AdminSpaces {
     enrolment: Arc<Enrolment>,
+    state: Arc<AppState>,
     public_url: Option<String>,
     base_path: String,
 }
 
 impl AdminSpaces {
-    /// The Spaces of `enrolment`, the one the running Server holds, and the `public_url` and
+    /// The Spaces of `enrolment`, the one the running Server holds, the fleet `state` that keeps
+    /// their Space Deployments, and the `public_url` and
     /// `base_path` its configuration was loaded with: `enrol-command` prints its command against
     /// that URL unless given one, and a given one is held to the same rules.
     #[must_use]
-    pub fn new(enrolment: Arc<Enrolment>, public_url: Option<String>, base_path: String) -> Self {
+    pub fn new(
+        enrolment: Arc<Enrolment>,
+        state: Arc<AppState>,
+        public_url: Option<String>,
+        base_path: String,
+    ) -> Self {
         AdminSpaces {
             enrolment,
+            state,
             public_url,
             base_path,
         }
@@ -44,9 +53,7 @@ fn refusal(error: SpaceError) -> Refusal {
 
 impl Spaces for AdminSpaces {
     fn create(&self, name: &str) -> Result<String, Refusal> {
-        self.enrolment
-            .spaces()
-            .create(name)
+        crate::spaces::create_space(&self.state, self.enrolment.spaces(), name)
             .map(|key| key.to_string())
             .map_err(refusal)
     }
