@@ -79,11 +79,12 @@ the project already has:
   registration. An absent or unsupported credential is answered `401` with
   `Bearer realm="fleet"`, a wrong, replaced or expired token `401` with
   `error="invalid_token"`, and a malformed request `400` with
-  `error="invalid_request"`. Refused authentications on `/v1/enrol`,
-  `/v1/token`, `/v1/opamp` and the download are counted per address in one
-  table, and an address past `max_failures` is answered `429` before anything
-  else is checked, as on the Operator plane, which has its own table. The two
-  OAuth routes read at most 8 KiB of body.
+  `error="invalid_request"`. The enrolment key, the client secret and the
+  access token are each 256 random bits from the operating system's generator,
+  so no number of attempts guesses one, and the Agent plane puts no address in
+  back-off for its refusals: a back-off by address would lock out every host
+  behind the same proxy or NAT as a refused one. The two OAuth routes read at
+  most 8 KiB of body.
 - **Nothing installed unsigned, and downloads only from the Client's own
   Server**: every package is verified up to the Package Roots compiled into the
   Client, the Server offers no entry that carries no signature, and every
@@ -256,9 +257,9 @@ worth seeing at a glance. ✅ in force, ⚠️ partial, ❌ absent.
     `/v1/enrol` and `/v1/token` bodies ≤ 8 KiB
   - ✅ connections capped (`max_connections`) · ✅ HTTP/2 streams and pings
     bounded
-  - ✅ failed admissions, enrolments and token requests throttled per address,
-    the right-most `X-Forwarded-For` entry ·
-    ✅ admitted hosts rate-limited per host, and a peer without one per address
+  - ✅ credentials of 256 random bits, so refusals back no address off ·
+    ✅ admitted hosts rate-limited per host, and a peer without one per address,
+    the right-most `X-Forwarded-For` entry
 - **Operator plane** — `127.0.0.1:4321` until an operator publishes it.
   - ✅ headers ≤ 30 s · ✅ Basic over the whole plane, required beyond the
     loopback · ✅ Fetch-Metadata CSRF guard on the body-less
@@ -268,8 +269,9 @@ worth seeing at a glance. ✅ in force, ⚠️ partial, ❌ absent.
     no subdomains) on every response · ✅ `/api/v1` answers never cached
   - ✅ the package upload has no deadline, but is held to the floor above, and
     its size to `max_package_size_bytes` and the whole store, uploads still
-    arriving included, to `max_total_package_bytes` · ✅ capped, HTTP/2-bounded
-    and throttled as above
+    arriving included, to `max_total_package_bytes` · ✅ capped and
+    HTTP/2-bounded as above · ✅ failed sign-ins throttled per address, the
+    right-most `X-Forwarded-For` entry
 - **Client → Server**, outbound (`opamp::client::connection`).
   - ✅ request timeout 30 s on the polling transport · ✅ redirects refused
     outright · ✅ reconnect backoff · ✅ message size in both directions

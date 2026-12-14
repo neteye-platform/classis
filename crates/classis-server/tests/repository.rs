@@ -313,11 +313,7 @@ async fn the_install_route_serves_the_client_archive_from_the_repository() {
     let enrolment = classis_server::enrolment::Enrolment::on(
         &classis_server::Records::Files(data_dir),
         oauth_token::server::Lifetime::Never,
-        clock.clone(),
-        Arc::new(classis_server::throttle::Throttle::new(
-            classis_server::throttle::Limits::default(),
-            clock,
-        )),
+        clock,
     )
     .expect("the enrolment");
     let (addr, _) = support::serve_enrolled(state, Arc::new(enrolment), None).await;

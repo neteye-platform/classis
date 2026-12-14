@@ -10,7 +10,6 @@ use std::sync::Arc;
 use classis_server::admin::{bind, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
-use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
 const NO_ENDPOINT: &str =
@@ -45,20 +44,8 @@ fn rig_at_endpoint(public_url: Option<&str>) -> Rig {
     let records = Records::Files(data);
     let clock = Arc::new(SystemClock);
     let enrolment = Arc::new(
-        Enrolment::on(
-            &records,
-            oauth_token::server::Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(
-                Limits {
-                    max_failures: 10,
-                    window_secs: 60,
-                    backoff_secs: 300,
-                },
-                clock,
-            )),
-        )
-        .expect("the enrolment"),
+        Enrolment::on(&records, oauth_token::server::Lifetime::Never, clock)
+            .expect("the enrolment"),
     );
     let socket = dir.path().join("admin.sock");
     let listener = bind(&socket).expect("the operator's socket");

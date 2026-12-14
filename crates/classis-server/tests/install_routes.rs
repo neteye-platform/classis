@@ -7,20 +7,12 @@ mod support;
 use std::sync::Arc;
 
 use classis_server::enrolment::Enrolment;
-use classis_server::throttle::{Limits, Throttle};
 
 /// The Agent type of the Client's own Package, as this project's release packs it.
 const CLIENT: &str = "supervisor";
 
 /// The bytes of one Client archive.
 const ARCHIVE: &[u8] = b"the-client-archive";
-
-/// Refusals no test here reaches.
-const GENEROUS: Limits = Limits {
-    max_failures: u32::MAX,
-    window_secs: 60,
-    backoff_secs: 300,
-};
 
 /// One request per bucket, refilling one a second — the limit the test of the install routes' own
 /// meets on its second request.
@@ -37,20 +29,15 @@ fn release() -> String {
         .to_string()
 }
 
-/// The enrolment the Agent plane admits by: no Space, tokens that never expire, limits no test
-/// meets — none of these tests enrols a host.
+/// The enrolment the Agent plane admits by: no Space, tokens that never expire — none of these
+/// tests enrols a host.
 fn enrolment_on(data_dir: &std::path::Path) -> Arc<Enrolment> {
     classis_server::fs::open_data_dir(data_dir, true).expect("the data directory");
     let records = classis_server::Records::Files(data_dir.to_path_buf());
     let clock: Arc<dyn classis_server::fleet::Clock> = Arc::new(classis_server::clock::SystemClock);
     Arc::new(
-        Enrolment::on(
-            &records,
-            oauth_token::server::Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(GENEROUS, clock)),
-        )
-        .expect("the enrolment"),
+        Enrolment::on(&records, oauth_token::server::Lifetime::Never, clock)
+            .expect("the enrolment"),
     )
 }
 

@@ -302,8 +302,8 @@ impl PackageOffering {
 
 /// The **Agent plane**: the OpAMP endpoint and the package download route beside it,
 /// the routes that enrol a host and issue its token, the routes a host installs the Client from
-/// before it has one, and the bearer admission that guards the first two, with the back-off round
-/// all of them.
+/// before it has one, and the bearer admission that guards the first two. No refusal puts a peer
+/// address in back-off.
 ///
 /// The download lives here rather than with the rest of `/api/v1` because the split between the
 /// two planes is by *audience*, not by path: this route is the one an Agent calls, and its
@@ -318,8 +318,7 @@ impl PackageOffering {
 /// host, on the bucket of the peer address.
 pub fn agent_app(state: Arc<AppState>, enrolment: Arc<enrolment::Enrolment>) -> Router {
     // `/v1/enrol`, `/v1/token` and the install routes authenticate by what they carry (a key, a
-    // client secret) or by nothing, so they are not behind bearer admission; the back-off round all
-    // of them counts the refusals.
+    // client secret) or by nothing, so they are not behind bearer admission.
     let install_rate = state.agent_rate().cloned();
     let routes = transport::admit(agent_routes(state.clone()), enrolment.clone())
         .route(
@@ -335,7 +334,7 @@ pub fn agent_app(state: Arc<AppState>, enrolment: Arc<enrolment::Enrolment>) -> 
             api::install_router(state),
             install_rate,
         ));
-    transport::back_off(routes, enrolment.throttle().clone())
+    transport::log_refusals(routes)
 }
 
 /// What bearer admission guards: the OpAMP endpoint and the package download.

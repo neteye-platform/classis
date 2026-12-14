@@ -646,7 +646,8 @@ These stop the start, naming the keys or the path:
 
 ### `[admission_throttle]`
 
-Optional; absent means the defaults shown. See
+Optional; absent means the defaults shown. It bounds failed sign-ins on the
+Operator plane; the Agent plane backs off no address. See
 [Repeated failures are throttled](#repeated-failures-are-throttled).
 
 ```toml
@@ -1020,10 +1021,11 @@ every download, and for a WebSocket session once, at its upgrade.
   token, the Server closes every WebSocket session admitted with the old one,
   with close code `1008` (policy violation) and the reason `token replaced`.
   That is how a stolen token is cut off.
-- **Refusals are counted per address.** An authentication refusal on
-  `/v1/enrol`, `/v1/token`, `/v1/opamp` or the download counts toward the
-  back-off of the peer's address, the right-most `X-Forwarded-For` entry
-  ([Repeated failures are throttled](#repeated-failures-are-throttled)).
+- **No refusal backs an address off.** The enrolment key, the client secret
+  and the access token are each 256 random bits, which no number of attempts
+  guesses, so a refusal on `/v1/enrol`, `/v1/token`, `/v1/opamp` or the
+  download is answered and counted against nobody. A back-off by address would
+  lock out every host behind the same proxy or NAT as a refused one.
 
 The host of an admitted request is the client that holds its token. An Agent's
 record names the host it reported under, and an `instance_uid` belongs to the
@@ -1067,9 +1069,9 @@ The level says whether a peer can repeat it at will. Nothing aggregates the
 events and the log has no rate limit, so what a peer can cause as often as it
 likes stays out of the default `info`:
 
-- **`debug`** — a refusal or a throttle of a peer that was not admitted, on the
-  Agent plane (`admission.refused`, `admission.throttled`, `enrolment.refused`
-  and `token.refused`, with the status) and at an operator sign-in
+- **`debug`** — a refusal of a peer that was not admitted, on the Agent plane
+  (`admission.refused`, `enrolment.refused` and `token.refused`, with the
+  status), and a refusal or a throttle at an operator sign-in
   (`operator.refused`, `operator.throttled`); a message or a download over a
   host's rate (`agent_rate.throttled`); a download a host may not fetch
   (`download.refused`); and each admitted request (`admission.admitted`): a
@@ -1574,9 +1576,8 @@ with `check` `not offered`, the host, and the type, version and Platform asked
 for. The token is admitted before the route decides what it may fetch, so a
 refused fetch leaves both an `admission.admitted` and a `download.refused`
 event: an `admission.admitted` says the token was let in, not that an artifact
-was served. Such a refusal is no failed authentication, so it does not count
-toward [the throttle](#repeated-failures-are-throttled). Each download, served
-or refused, takes a token from the host's bucket
+was served. Each download, served or refused, takes a token from the host's
+bucket
 ([How often a host may be heard](#how-often-a-host-may-be-heard)).
 
 A `404` for an Agent that was offered an artifact therefore means one of three
@@ -1961,8 +1962,8 @@ fleet](#how-a-host-joins-the-fleet)).
 
 ### Repeated failures are throttled
 
-`[admission_throttle]` limits how often one peer address may fail to
-authenticate:
+`[admission_throttle]` limits how often one peer address may fail to sign in to
+the Operator plane:
 
 ```toml
 [admission_throttle]
@@ -1971,23 +1972,19 @@ window_secs = 60
 backoff_secs = 300     # how long the address is answered 429
 ```
 
-On the Agent plane a refused authentication counts as a failure of the peer's IP
-address: a `401`, or a `400` that carries a `WWW-Authenticate` challenge, from
-`/v1/enrol`, `/v1/token`, `/v1/opamp` (either transport) or the package
-download. An address that reaches `max_failures` within `window_secs` is in
-back-off for `backoff_secs`. During the back-off each request to those routes is
-answered `429` with `Retry-After` set to the seconds remaining, before anything
-else is checked. A WebSocket upgrade is refused the same way before it
-completes. A successful request clears nothing — behind a shared address one
-host's success would wipe another's count — so failures only age out of the
-window. An IPv6 address is counted by its /64.
+A `401` of the Operator plane counts as a failure of the peer's IP address. An
+address that reaches `max_failures` within `window_secs` is in back-off for
+`backoff_secs`. During the back-off each sign-in from it is answered `429` with
+`Retry-After` set to the seconds remaining, the right password included. A
+successful sign-in clears nothing — behind a shared address one operator's
+success would wipe a guesser's count — so failures only age out of the window.
+An IPv6 address is counted by its /64. `0` for any of the three keys is refused
+at startup.
 
-A refusal that comes after authentication counts for nothing: an
-`invalid_client_metadata` or an `invalid_scope`, a `400 invalid_request` of
-`/v1/token` that carries no challenge, or a download answered `404`. The
-Operator plane counts its own `401`s the same way, in a table of its own: an
-address in back-off on one plane is still answered on the other. `0` for any of
-the three keys is refused at startup.
+The Agent plane backs off no address. Its enrolment key, client secret and
+access token are each 256 random bits, which no number of attempts guesses,
+while a back-off by address would lock out every host behind the same proxy or
+NAT as a refused one.
 
 ### How often a host may be heard
 
@@ -2011,11 +2008,10 @@ with the message's own `instance_uid` and `error_response` `Unavailable` with
 `retry_info` of 30 seconds, on plain HTTP in the body of a `200`. The connection
 stays open. A Client waits the 30 seconds, and the next message the Server
 processes from that Agent is asked for a full report, so nothing is lost. A
-download past the limit is answered `429` with `Retry-After: 30`; it is no
-failure toward `[admission_throttle]`, and the Client waits it out before it
-asks again, for up to 30 minutes per download. Beyond this limit the Server
-honours the protocol's error and retry semantics as well, and answers malformed
-input with `BAD_REQUEST`.
+download past the limit is answered `429` with `Retry-After: 30`, and the Client
+waits it out before it asks again, for up to 30 minutes per download. Beyond
+this limit the Server honours the protocol's error and retry semantics as well,
+and answers malformed input with `BAD_REQUEST`.
 
 Every refusal is logged as `agent_rate.throttled`, naming the host, the peer
 address and the route (`opamp` with its `transport` and the `instance_uid`, or
@@ -2159,7 +2155,8 @@ share — a NetworkPolicy that lets only the proxy reach the Server's ports.
   Space enrolment key, client secret and access token, and every package.
 - **The peer is the address in `X-Forwarded-For`.** The right-most entry,
   when it is an address (`203.0.113.7`, `203.0.113.7:51000` or `[2001:db8::1]`),
-  is the peer the admission throttle counts; without the header, the
+  is the peer the Operator plane's admission throttle counts, and the rate
+  bucket of a request that names no host; without the header, the
   connection's address. **The proxy must append the address it saw to the
   header, or replace the header with it** (nginx: `$proxy_add_x_forwarded_for`
   or `$remote_addr`): everything to the left of its entry was written by the

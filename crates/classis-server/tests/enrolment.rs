@@ -1,7 +1,7 @@
 //! A host enrols with its Space's key and is admitted by a bearer token: the routes `/v1/enrol` and
 //! `/v1/token`, the admission of `/v1/opamp` on both transports and of the package download, the
-//! end of a session whose token is replaced, the ownership of an `instance_uid`, and the
-//! per-address back-off. Over the plaintext loopback, since TLS terminates elsewhere,
+//! end of a session whose token is replaced, the ownership of an `instance_uid`, and that no
+//! refusal puts an address in back-off. Over the plaintext loopback, since TLS terminates elsewhere,
 //! but for the one test that serves the Agent plane over TLS to show that it asks for no client
 //! certificate.
 
@@ -16,7 +16,6 @@ use std::time::Duration;
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::AppState;
 use classis_server::packages::{PackageId, Platform};
-use classis_server::throttle::{Limits, Throttle};
 use futures_util::{SinkExt, StreamExt};
 use opamp::frame;
 use opamp::proto::{
@@ -33,24 +32,9 @@ const PROTOBUF: &str = "application/x-protobuf";
 const OTELCOL: &str = "otelcol";
 const LIMIT: usize = frame::DEFAULT_MAX_MESSAGE_SIZE;
 
-/// Three refused authentications put an address in back-off for five minutes.
-const LIMITS: Limits = Limits {
-    max_failures: 3,
-    window_secs: 60,
-    backoff_secs: 300,
-};
-
-/// So many refusals that no test not about the back-off meets it.
-const GENEROUS: Limits = Limits {
-    max_failures: u32::MAX,
-    window_secs: 60,
-    backoff_secs: 300,
-};
-
 /// One Server with a Space called `lab`, on a clock the test moves.
 struct Rig {
     addr: SocketAddr,
-    rest_addr: SocketAddr,
     state: Arc<AppState>,
     enrolment: Arc<Enrolment>,
     clock: Arc<ManualClock>,
@@ -61,8 +45,6 @@ struct Rig {
 
 struct Setup {
     lifetime: oauth_token::server::Lifetime,
-    limits: Limits,
-    operator_auth: Option<classis_server::api::OperatorAuth>,
     agent_rate: Option<classis_server::agent_rate::Limits>,
     max_agents: Option<usize>,
 }
@@ -71,8 +53,6 @@ impl Default for Setup {
     fn default() -> Self {
         Setup {
             lifetime: oauth_token::server::Lifetime::Never,
-            limits: GENEROUS,
-            operator_auth: None,
             agent_rate: None,
             max_agents: None,
         }
@@ -97,15 +77,8 @@ async fn rig(setup: Setup) -> Rig {
     let records = classis_server::Records::Files(data);
     // The clock starts at the real time: a token's expiry is made from it by the token endpoint.
     let clock = Arc::new(ManualClock(AtomicU64::new(real_now_ms())));
-    let enrolment = Arc::new(
-        Enrolment::on(
-            &records,
-            setup.lifetime,
-            clock.clone(),
-            Arc::new(Throttle::new(setup.limits, clock.clone())),
-        )
-        .expect("the enrolment"),
-    );
+    let enrolment =
+        Arc::new(Enrolment::on(&records, setup.lifetime, clock.clone()).expect("the enrolment"));
     let key = enrolment
         .spaces()
         .create("lab")
@@ -121,11 +94,9 @@ async fn rig(setup: Setup) -> Rig {
             clock.clone(),
         ))
     })));
-    let (addr, rest_addr) =
-        support::serve_enrolled(state.clone(), enrolment.clone(), setup.operator_auth).await;
+    let (addr, _) = support::serve_enrolled(state.clone(), enrolment.clone(), None).await;
     Rig {
         addr,
-        rest_addr,
         state,
         enrolment,
         clock,
@@ -943,17 +914,10 @@ async fn a_host_downloads_only_what_its_own_agents_are_offered() {
 }
 
 /// A member over its rate is answered `429` with `Retry-After: 30` and not served the artifact;
-/// once its bucket refills the download is served again, and the refusals counted no failure
-/// toward the Agent plane's back-off, which here backs off after a single one: the host is admitted
-/// by its token throughout.
+/// once its bucket refills the download is served again.
 #[tokio::test]
 async fn a_download_past_the_limit_is_answered_429_after_thirty_seconds() {
     let rig = rig(Setup {
-        limits: Limits {
-            max_failures: 1,
-            window_secs: 60,
-            backoff_secs: 300,
-        },
         agent_rate: Some(classis_server::agent_rate::Limits {
             messages_per_sec: 1,
             burst: 1,
@@ -979,57 +943,14 @@ async fn a_download_past_the_limit_is_answered_429_after_thirty_seconds() {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok()),
             Some("30"),
-            "the rate limit's 30 s, never the failure back-off's 300"
+            "the rate limit's 30 s"
         );
         assert_ne!(refused.bytes().await.expect("body").as_ref(), b"the-binary");
     }
     rig.clock.advance(Duration::from_secs(1));
     let served = rig.fetch(Some(&host.token), &path).await;
-    assert_eq!(
-        served.status(),
-        200,
-        "no back-off for a member over its rate"
-    );
+    assert_eq!(served.status(), 200, "served again once the bucket refills");
     assert_eq!(served.bytes().await.expect("bytes").as_ref(), b"the-binary");
-}
-
-/// A download that is not offered to the host is answered `404` and counts for nothing toward the
-/// Agent plane's back-off, which here backs off after one refused authentication: the host is
-/// still admitted after two such fetches, while a refused credential does count.
-#[tokio::test]
-async fn a_refused_fetch_is_no_failure_the_throttle_counts() {
-    let rig = rig(Setup {
-        limits: Limits {
-            max_failures: 1,
-            window_secs: 60,
-            backoff_secs: 300,
-        },
-        ..Setup::default()
-    })
-    .await;
-    let (owner, other) = (rig.enrol().await, rig.enrol().await);
-    rig.report(&owner.token, &package_report(&InstanceUid([1; 16])))
-        .await;
-    rig.report(&other.token, &report(&InstanceUid([2; 16]), 1))
-        .await;
-    offer_otelcol(&rig);
-    let path = artifact_path("1.0.0");
-
-    for _ in 0..2 {
-        assert_eq!(rig.fetch(Some(&other.token), &path).await.status(), 404);
-    }
-    // Past the back-off's one failure, the same address is still admitted.
-    assert_eq!(rig.fetch(Some(&other.token), &path).await.status(), 404);
-    rig.report(&other.token, &report(&InstanceUid([2; 16]), 2))
-        .await;
-    assert_eq!(rig.fetch(Some(&owner.token), &path).await.status(), 200);
-
-    // A refused credential does count, so the back-off above was armed.
-    assert_eq!(
-        rig.fetch(Some("not-a-token-of-ours"), &path).await.status(),
-        401
-    );
-    assert_eq!(rig.fetch(Some(&owner.token), &path).await.status(), 429);
 }
 
 /// A message and a download both draw on the bucket of the client that was admitted, which is not
@@ -1244,7 +1165,7 @@ async fn the_routes_send_the_bearer_challenges_of_clauses_2_and_6() {
 }
 
 /// The Agent plane built as the binary builds it — from an enrolment and nothing else, no rate
-/// limit, no back-off, no package offering — answers a request without a credential at the OpAMP
+/// limit, no package offering — answers a request without a credential at the OpAMP
 /// endpoint (both transports) and at the download with `401` and the realm's challenge: there is no
 /// open path, whatever else the state carries.
 /// Verifies: Q-1
@@ -1259,7 +1180,6 @@ async fn the_agent_plane_as_built_for_production_has_no_open_path() {
             &classis_server::Records::Files(data),
             oauth_token::server::Lifetime::Never,
             ManualClock::new(),
-            Arc::new(Throttle::new(GENEROUS, ManualClock::new())),
         )
         .expect("the enrolment"),
     );
@@ -1358,7 +1278,7 @@ async fn the_scheme_is_case_insensitive_and_the_credential_value_is_not() {
     assert_eq!(wrong_key.status(), 401);
 }
 
-// ---- The back-off ----
+// ---- No back-off ----
 
 /// A request that is refused on `route`, as an address with no credential makes it.
 async fn refused_attempt(rig: &Rig, route: Route) -> reqwest::Response {
@@ -1386,205 +1306,50 @@ async fn token_request(rig: &Rig, id: &str, secret: &str, body: &str) -> reqwest
         .expect("send")
 }
 
-/// Repeated refusals from one address put it in back-off on each of the three routes, and it is
-/// then answered `429` with `Retry-After` on all of them — the table is one — until the back-off
-/// ends.
+/// Refused authentications put no address in back-off: after many refusals on every route from
+/// one address, a host behind that same address is still admitted, enrolled and issued a token.
+/// Every credential of this plane is 256 random bits, so a back-off would stop no guess; it would
+/// only lock out every host that shares an address with a refused one, as all those behind one
+/// proxy or one NAT do.
 #[tokio::test]
-async fn repeated_refusals_put_an_address_in_back_off_on_each_route() {
-    for route in [
-        Some(Route::Enrol),
-        Some(Route::OpampPost),
-        Some(Route::OpampUpgrade),
-        Some(Route::Download),
-        None,
-    ] {
-        let rig = rig(Setup {
-            limits: LIMITS,
-            ..Setup::default()
-        })
-        .await;
-        let host = rig.enrol().await;
-        for attempt in 0..3 {
-            let response = match route {
-                Some(route) => refused_attempt(&rig, route).await,
-                None => refused_token_request(&rig).await,
-            };
-            assert_eq!(response.status(), 401, "{route:?} attempt {attempt}");
-        }
-        for (what, response) in [
-            ("a token request", refused_token_request(&rig).await),
-            (
-                "an exchange",
-                rig.post(&host.token, &report(&InstanceUid::default(), 1))
-                    .await,
-            ),
-            ("an enrolment", refused_attempt(&rig, Route::Enrol).await),
-        ] {
+async fn refusals_put_no_address_in_back_off() {
+    let rig = rig(Setup::default()).await;
+    let mut host = rig.enrol().await;
+    // Twice the refusals that put an address in back-off before, within its window.
+    for attempt in 0..20 {
+        for route in ROUTES {
             assert_eq!(
-                response.status(),
-                429,
-                "{route:?}: {what} after the back-off"
-            );
-            assert_eq!(
-                response
-                    .headers()
-                    .get("retry-after")
-                    .map(|v| v.to_str().expect("ascii")),
-                Some("300"),
-                "{route:?}: {what}"
+                refused_attempt(&rig, route).await.status(),
+                401,
+                "{route:?} attempt {attempt}"
             );
         }
-        rig.clock.advance(Duration::from_secs(301));
         assert_eq!(
-            rig.post(&host.token, &report(&InstanceUid::default(), 1))
-                .await
-                .status(),
-            200,
-            "{route:?}: the back-off ends"
+            refused_token_request(&rig).await.status(),
+            401,
+            "token request {attempt}"
         );
-    }
-}
-
-/// A Bearer `400 invalid_request` is a refused authentication too and counts.
-#[tokio::test]
-async fn a_bearer_invalid_request_counts_as_a_refusal() {
-    let rig = rig(Setup {
-        limits: LIMITS,
-        ..Setup::default()
-    })
-    .await;
-    for _ in 0..3 {
-        let response = Route::OpampPost
+        let malformed = Route::OpampPost
             .request(&rig, &["Bearer one", "Bearer two"], "")
             .send()
             .await
             .expect("send");
-        assert_eq!(response.status(), 400);
-    }
-    assert_eq!(refused_attempt(&rig, Route::OpampPost).await.status(), 429);
-}
-
-/// What comes after authentication does not count: an enrolment with a valid key and metadata the
-/// Server does not support, and a token request with a missing grant, are `400`s however often they
-/// repeat; and a success clears nothing of the failures before it.
-#[tokio::test]
-async fn refusals_after_authentication_are_not_counted_and_a_success_clears_nothing() {
-    let rig = rig(Setup {
-        limits: LIMITS,
-        ..Setup::default()
-    })
-    .await;
-    let host = rig.enrol().await;
-    for _ in 0..5 {
-        let metadata = reqwest::Client::new()
-            .post(rig.url("/v1/enrol"))
-            .bearer_auth(&rig.key)
-            .header("content-type", "application/json")
-            .body(r#"{"grant_types":["authorization_code"]}"#)
-            .send()
-            .await
-            .expect("send");
-        assert_eq!(metadata.status(), 400);
-        let grantless = token_request(&rig, &host.client_id, &host.secret, "").await;
-        assert_eq!(grantless.status(), 400);
-        let scoped = token_request(
-            &rig,
-            &host.client_id,
-            &host.secret,
-            "grant_type=client_credentials&scope=admin",
-        )
-        .await;
-        assert_eq!(scoped.status(), 400);
+        assert_eq!(malformed.status(), 400, "invalid_request {attempt}");
     }
     assert_eq!(
         rig.post(&host.token, &report(&InstanceUid::default(), 1))
             .await
             .status(),
         200,
-        "no address was put in back-off by them"
+        "the host is admitted"
     );
-
-    // Two failures, a success, a third failure: the success did not clear the first two.
-    refused_attempt(&rig, Route::OpampPost).await;
-    refused_attempt(&rig, Route::OpampPost).await;
+    rig.enrol().await;
+    rig.renew(&mut host).await;
     assert_eq!(
-        rig.post(&host.token, &report(&InstanceUid::default(), 1))
-            .await
-            .status(),
-        200
-    );
-    refused_attempt(&rig, Route::OpampPost).await;
-    assert_eq!(
-        rig.post(&host.token, &report(&InstanceUid::default(), 1))
-            .await
-            .status(),
-        429
-    );
-}
-
-/// The Operator plane counts its failures in a table of its own: an address in back-off on one
-/// plane is still answered on the other.
-#[tokio::test]
-async fn the_agent_planes_back_off_is_a_table_of_its_own() {
-    let auth: classis_server::config::RestAuthConfig = toml::from_str(&format!(
-        "[basic_users]\nops = {:?}\n",
-        classis_server::credentials::hash_basic("s3cret").expect("hash")
-    ))
-    .expect("rest auth config");
-    let operator_clock = ManualClock::new();
-    let operator_auth = classis_server::api::OperatorAuth::from_config(&auth)
-        .expect("operator auth")
-        .with_throttle(Arc::new(Throttle::new(LIMITS, operator_clock)));
-    let rig = rig(Setup {
-        limits: LIMITS,
-        operator_auth: Some(operator_auth),
-        ..Setup::default()
-    })
-    .await;
-    let host = rig.enrol().await;
-    let operator = |sign_in: bool| {
-        let request = reqwest::Client::new().get(format!("http://{}/api/v1/agents", rig.rest_addr));
-        async move {
-            if sign_in {
-                request.basic_auth("ops", Some("s3cret"))
-            } else {
-                request
-            }
-            .send()
-            .await
-            .expect("send")
-        }
-    };
-
-    for _ in 0..3 {
-        assert_eq!(refused_attempt(&rig, Route::OpampPost).await.status(), 401);
-    }
-    assert_eq!(
-        rig.post(&host.token, &report(&InstanceUid::default(), 1))
-            .await
-            .status(),
-        429
-    );
-    assert_eq!(
-        operator(true).await.status(),
-        200,
-        "the Operator plane is not in back-off"
-    );
-
-    rig.clock.advance(Duration::from_secs(301));
-    for _ in 0..3 {
-        assert_eq!(operator(false).await.status(), 401);
-    }
-    assert_eq!(
-        operator(true).await.status(),
-        429,
-        "the Operator plane is in back-off"
-    );
-    assert_eq!(
-        rig.post(&host.token, &report(&InstanceUid::default(), 1))
+        rig.post(&host.token, &report(&InstanceUid::default(), 2))
             .await
             .status(),
         200,
-        "the Agent plane is not"
+        "the host is admitted under its new token"
     );
 }

@@ -13,7 +13,6 @@ use std::sync::Arc;
 use classis_agent::enrolment::{enrol, Installed, ServiceHost};
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::AppState;
-use classis_server::throttle::{Limits, Throttle};
 
 /// The sections of `supervisor.toml.fragment` that name what a host trusts.
 #[derive(serde::Deserialize)]
@@ -76,8 +75,7 @@ async fn a_fleet_made_by_pki_init_lets_a_host_enrol_through_the_proxy_over_tls()
             toml::from_str::<classis_server::config::ServerConfig>("")
                 .expect("the default configuration")
                 .token_lifetime(),
-            clock.clone(),
-            Arc::new(Throttle::new(Limits::default(), clock)),
+            clock,
         )
         .expect("the enrolment"),
     );

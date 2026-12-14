@@ -455,16 +455,11 @@ async fn main() {
         }
         classis_server::Records::Files(_) => None,
     };
-    // Enrolment and bearer admission of the Agent plane, counting its refusals in a
-    // table of its own, apart from the Operator plane's.
+    // Enrolment and bearer admission of the Agent plane.
     let enrolment = match classis_server::enrolment::Enrolment::on(
         &records,
         config.token_lifetime(),
         clock.clone(),
-        Arc::new(classis_server::throttle::Throttle::new(
-            limits,
-            clock.clone(),
-        )),
     ) {
         Ok(enrolment) => Arc::new(enrolment),
         Err(e) => {
