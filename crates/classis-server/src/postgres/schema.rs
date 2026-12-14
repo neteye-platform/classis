@@ -51,14 +51,14 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 2,
-        oldest_server: "0.1.0",
+        oldest_server: "0.6.0",
         sql: SPACE_DEPLOYMENTS,
     },
 ];
 
 /// The Space of each Agent's host, and which Deployments the Server keeps for a Space. Both
-/// columns only add: an older Server writes no Space, and every Deployment it wrote is one an
-/// operator made.
+/// columns only add, but a Server before 0.6.0 would let an operator change a Space Deployment,
+/// and refuses the name of one longer than 32 characters.
 const SPACE_DEPLOYMENTS: &str = r"
 ALTER TABLE agents ADD COLUMN space text;
 ALTER TABLE deployments ADD COLUMN managed boolean NOT NULL DEFAULT false;

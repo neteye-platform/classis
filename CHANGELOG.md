@@ -11,6 +11,8 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.6.0]
+
 ### Added
 
 - **`classis-server-cli enrol-command --url <base>`** — prints the install
@@ -21,17 +23,19 @@ its tag exists.
   `space-<space>`, aimed at the new attribute `fleet.space`, which the Server
   sets on every Agent to the Space of its host. The Server keeps its Selector
   and, with a Package Repository, puts the newest Package of each Agent type
-  into it at each start, releasing nothing. REST refuses a write to its
+  into it at each start, releasing nothing; it chooses only a release whose
+  entries are all signed. REST refuses a write to its
   Selector or its Packages and its deletion with `409`; the UI shows them
   read-only. The prefix `space-` is refused to other Deployments (`400`).
 - **`classis-server-cli agent list [--space <name>] [--json]` and
-  `agent update <agent-id> | --space <name>`** — list the Client Agents with
-  their Space, version, health, available update and a note for a Package that
+  `agent update <agent-id> | --space <name>`** — list the Agents with their
+  type, Space, version, health, available update and a note for a Package that
   left the repository, and give one Agent, or each Agent of a Space, the update
   of its Space Deployment. The REST view of an Agent gains `space` and
   `assigned_package_missing`. The socket's answers may now hold 16 MiB.
 - **PostgreSQL schema step 2** adds `agents.space` and
-  `deployments.managed`; the Server applies it at startup.
+  `deployments.managed`; the Server applies it at startup. A Server older than
+  0.6.0 does not start on the schema it leaves.
 
 ## [0.5.0]
 
