@@ -1223,6 +1223,22 @@ impl PackageStore {
     /// The upgrade test is the one [`resolve`] applies, so the act and the candidate agree: what
     /// is forbidden is aiming an act at an Agent it would move backwards, or not move at all —
     /// the count beside the button and the button itself answer the same question.
+    /// Whether the Agent already runs the Package `id`, or a newer version of it: by the rule
+    /// [`fits_agent`](Self::fits_agent) applies last, it is no upgrade for the Agent. `false` for a
+    /// Package the store does not hold.
+    pub fn runs_this_or_newer(
+        &self,
+        id: &PackageId,
+        description: Option<&AgentDescription>,
+        installed: &InstalledVersions,
+    ) -> bool {
+        self.sets
+            .read()
+            .expect("sets lock")
+            .get(id)
+            .is_some_and(|set| !upgrades(set, installed, description))
+    }
+
     pub fn fits_agent(
         &self,
         id: &PackageId,

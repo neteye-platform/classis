@@ -980,3 +980,40 @@ fn an_agent_update_refuses_a_package_that_left_the_repository() {
     assert!(view(&state).pending_packages.is_empty());
     assert_eq!(state.update_agent(&uid), Err(AgentUpdateError::UpToDate));
 }
+
+/// An Agent that runs a newer version than the Package of its Space — one installed by hand —
+/// is up to date for `agent update`, not refused: the Package is no upgrade for it.
+#[test]
+fn an_agent_newer_than_its_space_is_up_to_date() {
+    use classis_server::fleet::{AgentUpdateError, Host, Transport};
+    let records = tempfile::tempdir().expect("records");
+    let root = tempfile::tempdir().expect("repository");
+    publish(root.path(), "1.0.0", &[("linux", "amd64", b"build")]);
+    classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
+    let spaces = classis_server::spaces::Spaces::new(
+        classis_server::Records::Files(records.path().to_path_buf())
+            .spaces()
+            .expect("the spaces"),
+    );
+    let state = state_on(records.path(), root.path());
+    classis_server::spaces::create_space(&state, &spaces, "lab").expect("the space");
+    let uid = InstanceUid::default();
+    let mut report = agent_report(&uid, 1, None);
+    report
+        .agent_description
+        .as_mut()
+        .expect("described")
+        .identifying_attributes
+        .push(opamp::attributes::string_attr("service.version", "2.0.0"));
+    state.process_for_host(
+        report,
+        Transport::Http,
+        None,
+        Some(Host {
+            id: "h-lab",
+            space: "lab",
+        }),
+    );
+
+    assert_eq!(state.update_agent(&uid), Err(AgentUpdateError::UpToDate));
+}

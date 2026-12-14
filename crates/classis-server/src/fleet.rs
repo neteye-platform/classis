@@ -1135,8 +1135,22 @@ impl AppState {
         }
         let release = self.release(store, &deployment, record);
         if release == record.assignment {
-            refuse_a_package_left_out(store, &deployment, record, release.as_ref())
-                .map_err(AgentUpdateError::from)?;
+            // An Agent that runs its Space's Package already, or a newer one, is up to date; any
+            // other reason the Package does not reach it is said.
+            let effective = record.effective_description();
+            let runs_it = crate::packages::reported_agent_type(effective.as_deref())
+                .and_then(|agent_type| deployment.package_for(agent_type))
+                .is_some_and(|held| {
+                    store.runs_this_or_newer(
+                        held,
+                        effective.as_deref(),
+                        &record.installed_package_versions(),
+                    )
+                });
+            if !runs_it {
+                refuse_a_package_left_out(store, &deployment, record, release.as_ref())
+                    .map_err(AgentUpdateError::from)?;
+            }
             return Err(E::UpToDate);
         }
         self.release_to_one(fleet, uid, release, &deployment.name)
