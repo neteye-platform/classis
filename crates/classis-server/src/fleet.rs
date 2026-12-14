@@ -311,6 +311,8 @@ pub enum AgentUpdateError {
     Conflict(String),
     /// What a release would give it is what it was given.
     UpToDate,
+    /// Its Space Deployment holds no Package and no Configuration.
+    NothingToGive,
     /// A Package to release has an entry without a signature that verifies; the
     /// Packages and their platforms.
     Unsigned(Vec<String>),
@@ -1124,6 +1126,10 @@ impl AppState {
             // no Space Deployment; that one is the REST API's to roll out.
             .filter(|deployment| deployment.managed)
             .ok_or(E::NoSpaceDeployment)?;
+        // As the REST API's act refuses it: a release of nothing would clear what was given.
+        if deployment.holds_nothing() {
+            return Err(E::NothingToGive);
+        }
         let store = self.package_store().map_err(|_| E::NoSpaceDeployment)?;
         let missing = store.missing_in(&deployment);
         if !missing.is_empty() {
@@ -2040,8 +2046,6 @@ impl AppState {
         })
     }
 
-    /// Package delivery, or the error every package route and rollout act answers when it is not
-    /// configured.
     /// Has `persist` write a new Space `space` together with its Space Deployment, which holds the
     /// newest Packages of the Package Repository: `persist` is given the Deployment, or `None`
     /// where this Server delivers no Packages and keeps no Deployment. It releases nothing.
@@ -2091,6 +2095,8 @@ impl AppState {
         Ok(())
     }
 
+    /// Package delivery, or the error every package route and rollout act answers when it is not
+    /// configured.
     fn offering(&self) -> Result<&PackageOffering, String> {
         self.packages
             .as_ref()

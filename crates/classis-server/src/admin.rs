@@ -120,13 +120,31 @@ impl Agents for AdminAgents {
                 return Err(Refusal(crate::spaces::SpaceError::NotFound.to_string()));
             }
         }
+        // `agent update` releases only through a Space Deployment that holds something; the
+        // column shows nothing where it would refuse.
+        let releasing: std::collections::BTreeSet<String> = self
+            .state
+            .deployment_store()
+            .map(|store| {
+                store
+                    .list()
+                    .into_iter()
+                    .filter(|deployment| deployment.managed && !deployment.holds_nothing())
+                    .map(|deployment| deployment.name)
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(self
             .state
             .snapshot()
             .into_iter()
             .filter(|agent| space.is_none_or(|space| agent.space == space))
             .map(|agent| AgentRow {
-                update: pending(&agent),
+                update: if releasing.contains(&agent.deployment) {
+                    pending(&agent)
+                } else {
+                    Vec::new()
+                },
                 agent: agent.instance_uid,
                 agent_type: agent.service_name,
                 host: agent.host,
@@ -192,6 +210,9 @@ fn update_refusal(e: AgentUpdateError) -> String {
             the REST API — remove that claim before you update it"
             .to_owned(),
         AgentUpdateError::UpToDate => "already up to date".to_owned(),
+        AgentUpdateError::NothingToGive => {
+            "its Space has nothing to give: no Package and no Configuration".to_owned()
+        }
         AgentUpdateError::Unsigned(packages) => {
             format!("Package not signed: {}", packages.join("; "))
         }

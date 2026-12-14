@@ -974,11 +974,15 @@ fn an_agent_update_refuses_a_package_that_left_the_repository() {
         .expect("the space deployment")
         .packages
         .is_empty());
-    // What waits now is the Package's removal, and the update releases exactly that.
-    assert_eq!(view(&state).pending_packages[0].change, "kept");
-    state.update_agent(&uid).expect("the removal is released");
-    assert!(view(&state).pending_packages.is_empty());
-    assert_eq!(state.update_agent(&uid), Err(AgentUpdateError::UpToDate));
+    // A Space that holds nothing gives nothing, and does not clear what the Agent was given.
+    assert_eq!(
+        state.update_agent(&uid),
+        Err(AgentUpdateError::NothingToGive)
+    );
+    assert_eq!(
+        view(&state).assigned_package,
+        format!("{}@1.0.0", support::AGENT_TYPE)
+    );
 }
 
 /// An Agent that runs a newer version than the Package of its Space — one installed by hand —

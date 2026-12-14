@@ -2210,8 +2210,10 @@ $ classis-server-cli agent update --space lab
   others, and the command then exits `1`.
 
 A refusal names the Agent and says why in the words of Spaces and Agents:
-`not in a Space Deployment`, `Package not signed`, `Package not in
-repository`, or `the Agent is also claimed outside its Space, through the REST
+`not in a Space Deployment`, `its Space has nothing to give` (its Space
+Deployment holds no Package and no Configuration, so an update would only clear
+what the Agent was given), `Package not signed`, `Package not in repository`,
+or `the Agent is also claimed outside its Space, through the REST
 API` when a Deployment made through the REST API matches it too.
 
 None of this is on the Operator plane: no REST route creates a Space or touches

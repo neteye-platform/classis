@@ -2317,7 +2317,8 @@ async fn delete_deployment(
     responses(
         (status = 200, description = "The re-aimed Deployment", body = DeploymentView),
         (status = 400, description = "A Selector that names no pair", body = ErrorBody),
-        (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody)
+        (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody),
+        (status = 409, description = "It is a Space Deployment, whose Selector the Server keeps", body = ErrorBody)
     )
 )]
 async fn put_deployment_selector(

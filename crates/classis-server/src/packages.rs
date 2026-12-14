@@ -1212,17 +1212,6 @@ impl PackageStore {
         resolve(&sets, deployment, description, installed).map(|(set, _)| set.id.clone())
     }
 
-    /// Whether an explicit rollout act may release this Package to this Agent: it must exist,
-    /// hold an entry for the platform the Agent reports, be built for its type, and be an
-    /// **upgrade** over what the Agent reports installed under that type.
-    ///
-    /// Aim is not checked here: whom a Package reaches is its Deployment's business,
-    /// and the act names the Deployment, so the channel has already been decided by the time this
-    /// is asked.
-    ///
-    /// The upgrade test is the one [`resolve`] applies, so the act and the candidate agree: what
-    /// is forbidden is aiming an act at an Agent it would move backwards, or not move at all —
-    /// the count beside the button and the button itself answer the same question.
     /// Whether the Agent already runs the Package `id`, or a newer version of it: by the rule
     /// [`fits_agent`](Self::fits_agent) applies last, it is no upgrade for the Agent. `false` for a
     /// Package the store does not hold.
@@ -1239,6 +1228,17 @@ impl PackageStore {
             .is_some_and(|set| !upgrades(set, installed, description))
     }
 
+    /// Whether an explicit rollout act may release this Package to this Agent: it must exist,
+    /// hold an entry for the platform the Agent reports, be built for its type, and be an
+    /// **upgrade** over what the Agent reports installed under that type.
+    ///
+    /// Aim is not checked here: whom a Package reaches is its Deployment's business,
+    /// and the act names the Deployment, so the channel has already been decided by the time this
+    /// is asked.
+    ///
+    /// The upgrade test is the one [`resolve`] applies, so the act and the candidate agree: what
+    /// is forbidden is aiming an act at an Agent it would move backwards, or not move at all —
+    /// the count beside the button and the button itself answer the same question.
     pub fn fits_agent(
         &self,
         id: &PackageId,

@@ -554,9 +554,16 @@ async fn agent_update_releases_the_space_to_the_agent() {
         rig.update_column(&agent).await.is_empty(),
         "nothing to give"
     );
+    // A Space that holds nothing gives nothing, and clears nothing, as the REST API's act.
     let nothing = rig.cli(&["agent", "update", &agent]).await;
-    assert_eq!(nothing.code, 0, "{}", nothing.err);
-    assert_eq!(nothing.out, format!("{agent}: already up to date\n"));
+    assert_eq!(nothing.code, 1);
+    assert_eq!(
+        nothing.err,
+        format!(
+            "classis-server-cli: {agent}: its Space has nothing to give: no Package and no \
+             Configuration\n"
+        )
+    );
 
     rig.state
         .save_configuration(
@@ -616,5 +623,47 @@ async fn agent_update_releases_the_space_to_the_agent() {
         garbled.err.contains("is not an Agent ID"),
         "{}",
         garbled.err
+    );
+}
+
+/// An Agent whose Space has no Space Deployment, and which a Deployment of the REST API alone
+/// claims, is not updated by the CLI, and its update column shows nothing it would not do.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_claimed_only_by_the_rest_api_shows_no_update() {
+    let rig = rig();
+    let uid = opamp::uid::InstanceUid::default();
+    // A Space the store does not know, so no Space Deployment aims at it.
+    report_client_agent(&rig.state, &uid, "h-old", "old");
+    rig.state
+        .save_configuration(
+            "base",
+            classis_server::configs::Revision {
+                body: "receivers: {}\n".to_string(),
+                role: String::new(),
+                service_name: support::AGENT_TYPE.to_string(),
+            },
+        )
+        .expect("save");
+    rig.state
+        .deployment_store()
+        .expect("deliveries")
+        .put(
+            "canary",
+            std::collections::BTreeMap::from([(
+                "service.name".to_string(),
+                support::AGENT_TYPE.to_string(),
+            )]),
+        )
+        .expect("a channel of the REST API");
+    rig.state
+        .put_deployment_configuration("canary", "base")
+        .expect("held");
+    let agent = uid.to_string();
+
+    assert!(rig.update_column(&agent).await.is_empty());
+    let refused = rig.cli(&["agent", "update", &agent]).await;
+    assert_eq!(
+        refused.err,
+        format!("classis-server-cli: {agent}: not in a Space Deployment\n")
     );
 }

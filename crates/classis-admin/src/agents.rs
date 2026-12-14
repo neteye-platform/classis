@@ -4,7 +4,7 @@ use crate::protocol::{AgentRow, UpdateOutcome};
 use crate::spaces::Refusal;
 
 /// What `classis-server-cli` can ask of the Server's Agents. Every refusal is in words for an
-/// operator who knows Spaces and Agents, and names no Deployment.
+/// operator who knows Spaces and Agents, and names no Deployment but a Space Deployment.
 ///
 /// Like [`Spaces`](crate::spaces::Spaces), this trait is the CLI's own port, and its methods are
 /// blocking: the server calls them off the async runtime.
