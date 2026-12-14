@@ -1,5 +1,5 @@
 //! The Server's side of the socket: binds a Unix domain socket and
-//! answers one request per connection through `Spaces`. Nothing here logs a key.
+//! answers one request per connection through `Spaces` and `Agents`. Nothing here logs a key.
 
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -10,8 +10,16 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::agents::Agents;
 use crate::protocol::{Request, Response, MAX_MESSAGE_BYTES};
 use crate::spaces::Spaces;
+
+/// What the socket answers through.
+#[derive(Clone)]
+pub struct Ports {
+    pub spaces: Arc<dyn Spaces>,
+    pub agents: Arc<dyn Agents>,
+}
 
 /// A bound socket and the uid of the account that owns it: every peer is admitted against that uid,
 /// recorded at the bind, and never against the path.
@@ -40,15 +48,15 @@ pub fn bind(path: &Path) -> io::Result<Listener> {
 
 /// Answers connections on the socket, one task per connection. A failed accept is logged and
 /// retried: it must not leave the operator without a socket while both planes run on.
-pub async fn serve(listener: Listener, spaces: Arc<dyn Spaces>) -> io::Result<()> {
+pub async fn serve(listener: Listener, ports: Ports) -> io::Result<()> {
     let Listener { listener, owner } = listener;
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                let spaces = Arc::clone(&spaces);
+                let ports = ports.clone();
                 tokio::spawn(async move {
                     // A connection that breaks has no one left to tell.
-                    let _ = answer(stream, spaces, owner).await;
+                    let _ = answer(stream, ports, owner).await;
                 });
             }
             Err(e) => {
@@ -75,7 +83,7 @@ pub fn admit(peer_uid: u32, owner: u32) -> Result<(), String> {
     }
 }
 
-async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> io::Result<()> {
+async fn answer(mut stream: UnixStream, ports: Ports, owner: u32) -> io::Result<()> {
     // Security: the peer's account decides before a byte of its request is read.
     let peer = stream
         .peer_cred()
@@ -98,7 +106,7 @@ async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> 
                 refused("the request is too large")
             } else {
                 match serde_json::from_slice::<Request>(&bytes) {
-                    Ok(request) => handle(request, spaces, uid).await,
+                    Ok(request) => handle(request, ports, uid).await,
                     Err(_) => refused("the request is not understood"),
                 }
             }
@@ -110,17 +118,18 @@ async fn answer(mut stream: UnixStream, spaces: Arc<dyn Spaces>, owner: u32) -> 
 }
 
 /// Carries out one request and logs it, which is every request, whether it gives a key out or not:
-/// who asked (the peer's uid), for what, about which Space, and whether it was done. Never the key,
-/// and never the refusal's text.
-async fn handle(request: Request, spaces: Arc<dyn Spaces>, uid: u32) -> Response {
-    let (event, space) = describe(&request);
-    let response = carry_out(request, spaces).await;
+/// who asked (the peer's uid), for what, about which Space or Agent, and whether it was done. Never
+/// the key, and never the refusal's text.
+async fn handle(request: Request, ports: Ports, uid: u32) -> Response {
+    let (event, space, agent) = describe(&request);
+    let response = carry_out(request, ports).await;
     let done = !matches!(response, Response::Refused { .. });
     if done {
         tracing::info!(
             event,
             uid,
             space,
+            agent,
             outcome = "done",
             "the operator's socket answered"
         );
@@ -129,6 +138,7 @@ async fn handle(request: Request, spaces: Arc<dyn Spaces>, uid: u32) -> Response
             event,
             uid,
             space,
+            agent,
             outcome = "refused",
             "the operator's socket refused"
         );
@@ -136,17 +146,20 @@ async fn handle(request: Request, spaces: Arc<dyn Spaces>, uid: u32) -> Response
     response
 }
 
-/// The event name of a request and the Space it names, if any.
-fn describe(request: &Request) -> (&'static str, Option<String>) {
+/// The event name of a request, and the Space and the Agent it names, if any.
+fn describe(request: &Request) -> (&'static str, Option<String>, Option<String>) {
     match request {
-        Request::SpaceCreate { name } => ("admin.space_create", Some(name.clone())),
-        Request::SpaceList => ("admin.space_list", None),
-        Request::SpaceRotateKey { name } => ("admin.space_rotate_key", Some(name.clone())),
-        Request::EnrolCommand { space, .. } => ("admin.enrol_command", Some(space.clone())),
+        Request::SpaceCreate { name } => ("admin.space_create", Some(name.clone()), None),
+        Request::SpaceList => ("admin.space_list", None, None),
+        Request::SpaceRotateKey { name } => ("admin.space_rotate_key", Some(name.clone()), None),
+        Request::EnrolCommand { space, .. } => ("admin.enrol_command", Some(space.clone()), None),
+        Request::AgentList { space } => ("admin.agent_list", space.clone(), None),
+        Request::AgentUpdate { agent } => ("admin.agent_update", None, Some(agent.clone())),
     }
 }
 
-async fn carry_out(request: Request, spaces: Arc<dyn Spaces>) -> Response {
+async fn carry_out(request: Request, ports: Ports) -> Response {
+    let Ports { spaces, agents } = ports;
     let outcome = tokio::task::spawn_blocking(move || match request {
         Request::SpaceCreate { name } => spaces.create(&name).map(|key| Response::Key { key }),
         Request::SpaceList => spaces.list().map(|names| Response::Names { names }),
@@ -160,6 +173,12 @@ async fn carry_out(request: Request, spaces: Arc<dyn Spaces>) -> Response {
                     .map(|key| Response::Enrol { endpoint, key })
             })
         }
+        Request::AgentList { space } => agents
+            .list(space.as_deref())
+            .map(|agents| Response::Agents { agents }),
+        Request::AgentUpdate { agent } => agents
+            .update(&agent)
+            .map(|outcome| Response::Update { outcome }),
     })
     .await;
     match outcome {

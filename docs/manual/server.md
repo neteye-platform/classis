@@ -2171,10 +2171,42 @@ cargo run -p classis-admin -- --socket fleet-run/admin.sock space create lab
 ```
 
 `enrol-command` prints the one command that installs a host and enrols it,
-against the Server's `public_url` ([the install
-one-liner](#the-install-one-liner)). With `public_url` unset it refuses — the
-Server never guesses the address its proxy answers for — and the `space` commands
+against `--url` or the Server's `public_url` ([the install
+one-liner](#the-install-one-liner)). With both unset it refuses — the Server
+never guesses the address its proxy answers for — and the `space` commands
 answer regardless.
+
+### Agents from the command line
+
+`agent list` prints the Client Agents, one line each, and `agent update` gives
+an Agent the update its Space has for it:
+
+```console
+$ classis-server-cli agent list --space lab
+AGENT                                 HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
+$ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
+$ classis-server-cli agent update --space lab
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: already up to date
+```
+
+- **`agent list [--space <name>] [--json]`** shows each Client Agent's Space,
+  the version it reports, its health (`healthy`, `unhealthy` or
+  `disconnected`), the update its [Space Deployment](#space-deployments) holds
+  for it, and the note `its Package is not in the repository` when the Package
+  it was last given has left the Package Repository. `--json` prints the same
+  rows as JSON.
+- **`agent update <agent-id>`** is the per-Agent rollout act through the
+  Agent's Space Deployment: it releases to this Agent alone. It prints
+  `updated`, or `already up to date` when a release would change nothing.
+- **`agent update --space <name>`** is `agent update` for each Agent of the
+  Space, one after the other: an Agent that is refused does not stop the
+  others, and the command then exits `1`.
+
+A refusal names the Agent and says why in the words of Spaces and Agents:
+`not in a Space Deployment`, `Package not signed`, `Package not in
+repository`, or that a Deployment of the REST API claims the Agent too.
 
 None of this is on the Operator plane: no REST route creates a Space or touches
 its key, `[rest.auth]` does not reach the socket, and the socket answers no

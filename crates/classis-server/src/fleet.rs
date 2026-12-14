@@ -298,6 +298,41 @@ pub enum RolloutError {
     Storage(String),
 }
 
+/// Why the per-Agent update of `classis-server-cli agent update` released nothing, in terms an
+/// operator who knows Spaces and Agents reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentUpdateError {
+    /// No Agent of that identity is known.
+    UnknownAgent,
+    /// No Deployment claims it — a Server that delivers no Packages has no Space Deployment.
+    NoSpaceDeployment,
+    /// A Deployment of the operator's own claims it beside its Space Deployment.
+    Conflict(String),
+    /// What a release would give it is what it was given.
+    UpToDate,
+    /// A Package to release has an entry without a signature that verifies; the
+    /// Packages and their platforms.
+    Unsigned(Vec<String>),
+    /// A Package to release is not in the Package Repository any more.
+    NotInRepository(Vec<String>),
+    /// Any other reason, in the rollout's words.
+    Other(String),
+    /// The release could not be persisted.
+    Storage(String),
+}
+
+impl From<RolloutError> for AgentUpdateError {
+    fn from(e: RolloutError) -> Self {
+        match e {
+            RolloutError::UnknownAgent => AgentUpdateError::UnknownAgent,
+            RolloutError::NotApplicable(why) | RolloutError::UnknownResource(why) => {
+                AgentUpdateError::Other(why)
+            }
+            RolloutError::Storage(why) => AgentUpdateError::Storage(why),
+        }
+    }
+}
+
 /// Why deleting a Configuration was refused.
 #[derive(Debug)]
 pub enum DeleteError {
@@ -1056,6 +1091,45 @@ impl AppState {
         drop(fleet);
         self.push.send_modify(|rev| *rev += 1);
         info!(agent = %uid, deployment = %deployment.name, "rollout to agent");
+        Ok(())
+    }
+
+    /// The per-Agent update of `classis-server-cli agent update`: the per-Agent rollout act through
+    /// the Deployment that claims the Agent, which is its Space Deployment, with each refusal
+    /// told apart, and an Agent that a release would not change refused as up to date.
+    ///
+    /// # Errors
+    /// The [`AgentUpdateError`] that says why nothing was released.
+    pub fn update_agent(&self, uid: &InstanceUid) -> Result<(), AgentUpdateError> {
+        use AgentUpdateError as E;
+        let mut fleet = self.fleet.lock().expect("fleet lock");
+        let record = fleet.get_mut(uid).ok_or(E::UnknownAgent)?;
+        let deployment = self
+            .deployment_of(record)
+            .map_err(E::Conflict)?
+            .ok_or(E::NoSpaceDeployment)?;
+        let store = self.package_store().map_err(|_| E::NoSpaceDeployment)?;
+        let missing = store.missing_in(&deployment);
+        if !missing.is_empty() {
+            return Err(E::NotInRepository(missing));
+        }
+        let unsigned = store.unsigned_in(&deployment);
+        if !unsigned.is_empty() {
+            return Err(E::Unsigned(unsigned));
+        }
+        let release = self.release(store, &deployment, record);
+        if release == record.assignment {
+            refuse_a_package_left_out(store, &deployment, record, release.as_ref())
+                .map_err(AgentUpdateError::from)?;
+            return Err(E::UpToDate);
+        }
+        let touched = self
+            .write_releases(&mut fleet, vec![(*uid, release)])
+            .map_err(AgentUpdateError::from)?;
+        self.collect_revisions(touched);
+        drop(fleet);
+        self.push.send_modify(|rev| *rev += 1);
+        info!(agent = %uid, deployment = %deployment.name, "agent updated");
         Ok(())
     }
 
@@ -2260,7 +2334,7 @@ impl AppState {
                     _ => Waiting::default(),
                 };
 
-                AgentView::from_record(
+                let mut view = AgentView::from_record(
                     uid,
                     record,
                     desired.as_ref(),
@@ -2269,7 +2343,12 @@ impl AppState {
                     claiming_deployment,
                     waits,
                     is_stale(record, self.stale_after(), self.clock.now_ms()),
-                )
+                );
+                view.assigned_package_missing = record
+                    .assigned_package()
+                    .zip(self.packages())
+                    .is_some_and(|(id, store)| !store.holds(id));
+                view
             })
             .collect();
         agents.sort_by(|a, b| a.instance_uid.cmp(&b.instance_uid));
@@ -2606,6 +2685,11 @@ pub struct AgentView {
     pub ambiguous: bool,
     /// The Host this Agent last arrived over, or empty.
     pub host: String,
+    /// The Space of that Host — the `fleet.space` the Server sets — or empty.
+    pub space: String,
+    /// Whether the Package its assignment pins is one the package store no longer holds — a
+    /// Package Repository without it any more. The Agent keeps running what it took.
+    pub assigned_package_missing: bool,
     /// Reported attributes in the Server's `fleet.` space, left out of what Selectors match.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ignored_attributes: Vec<String>,
@@ -2896,6 +2980,8 @@ impl AgentView {
                 .unwrap_or_default(),
             ambiguous: record.placement.ambiguous,
             host: record.host.clone().unwrap_or_default(),
+            space: record.space.clone().unwrap_or_default(),
+            assigned_package_missing: false,
             ignored_attributes: crate::labels::ignored(record.description.as_ref()),
         }
     }

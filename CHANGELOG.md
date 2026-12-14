@@ -24,6 +24,12 @@ its tag exists.
   into it at each start, releasing nothing. REST refuses a write to its
   Selector or its Packages and its deletion with `409`; the UI shows them
   read-only. The prefix `space-` is refused to other Deployments (`400`).
+- **`classis-server-cli agent list [--space <name>] [--json]` and
+  `agent update <agent-id> | --space <name>`** — list the Client Agents with
+  their Space, version, health, available update and a note for a Package that
+  left the repository, and give one Agent, or each Agent of a Space, the update
+  of its Space Deployment. The REST view of an Agent gains `space` and
+  `assigned_package_missing`. The socket's answers may now hold 16 MiB.
 - **PostgreSQL schema step 2** adds `agents.space` and
   `deployments.managed`; the Server applies it at startup.
 

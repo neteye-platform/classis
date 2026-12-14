@@ -1,5 +1,5 @@
-//! The Server's answer to `classis-server-cli`: the adapter that lets the socket server of
-//! `classis-admin` reach the Spaces, and the binding of the socket itself.
+//! The Server's answer to `classis-server-cli`: the adapters that let the socket server of
+//! `classis-admin` reach the Spaces and the Agents, and the binding of the socket itself.
 //!
 //! The adapter holds the running Server's [`Enrolment`] and asks it for its [`Spaces`] on every
 //! request, so every rotation goes through the one instance whose lock orders it against the
@@ -12,10 +12,12 @@ use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use classis_admin::agents::Agents;
+use classis_admin::protocol::{AgentRow, UpdateOutcome};
 use classis_admin::spaces::{Refusal, Spaces};
 
 use crate::enrolment::Enrolment;
-use crate::fleet::AppState;
+use crate::fleet::{AgentUpdateError, AppState};
 use crate::spaces::SpaceError;
 
 /// The operator's view of the Server's Spaces.
@@ -91,6 +93,85 @@ impl Spaces for AdminSpaces {
             ));
         };
         Ok(url)
+    }
+}
+
+/// The operator's view of the Server's Agents: the Client Agents and their Space, and the
+/// per-Agent update through their Space Deployment. Every refusal names Spaces and Agents and no
+/// Deployment.
+pub struct AdminAgents {
+    enrolment: Arc<Enrolment>,
+    state: Arc<AppState>,
+}
+
+impl AdminAgents {
+    /// The Agents of `state`, the running Server's fleet, and the Spaces of its `enrolment`.
+    #[must_use]
+    pub fn new(enrolment: Arc<Enrolment>, state: Arc<AppState>) -> Self {
+        AdminAgents { enrolment, state }
+    }
+}
+
+impl Agents for AdminAgents {
+    fn list(&self, space: Option<&str>) -> Result<Vec<AgentRow>, Refusal> {
+        if let Some(space) = space {
+            let names = self.enrolment.spaces().list().map_err(refusal)?;
+            if !names.iter().any(|name| name == space) {
+                return Err(Refusal(crate::spaces::SpaceError::NotFound.to_string()));
+            }
+        }
+        Ok(self
+            .state
+            .snapshot()
+            .into_iter()
+            // A Client Agent is its own Client Agent.
+            .filter(|agent| agent.client_agent == agent.instance_uid)
+            .filter(|agent| space.is_none_or(|space| agent.space == space))
+            .map(|agent| AgentRow {
+                agent: agent.instance_uid,
+                host: agent.host,
+                space: agent.space,
+                version: agent.service_version,
+                connected: agent.connected,
+                healthy: agent.healthy,
+                update: agent
+                    .pending_packages
+                    .into_iter()
+                    .map(|package| package.display_name)
+                    .collect(),
+                package_missing: agent.assigned_package_missing,
+            })
+            .collect())
+    }
+
+    fn update(&self, agent: &str) -> Result<UpdateOutcome, Refusal> {
+        let uid = opamp::uid::InstanceUid::parse(agent)
+            .ok_or_else(|| Refusal(format!("{agent:?} is not an Agent ID")))?;
+        match self.state.update_agent(&uid) {
+            Ok(()) => Ok(UpdateOutcome::Updated),
+            Err(AgentUpdateError::UpToDate) => Ok(UpdateOutcome::UpToDate),
+            Err(e) => Err(Refusal(update_refusal(e))),
+        }
+    }
+}
+
+/// An update's refusal in the words of `classis-server-cli`, which knows Spaces and Agents.
+fn update_refusal(e: AgentUpdateError) -> String {
+    match e {
+        AgentUpdateError::UnknownAgent => "no such Agent".to_owned(),
+        AgentUpdateError::NoSpaceDeployment => "not in a Space Deployment".to_owned(),
+        AgentUpdateError::Conflict(_) => "the Agent is in its Space and in a channel of \
+            the REST API as well — narrow that channel's Selector until only its Space claims it"
+            .to_owned(),
+        AgentUpdateError::UpToDate => "already up to date".to_owned(),
+        AgentUpdateError::Unsigned(packages) => {
+            format!("Package not signed: {}", packages.join("; "))
+        }
+        AgentUpdateError::NotInRepository(packages) => {
+            format!("Package not in repository: {}", packages.join("; "))
+        }
+        AgentUpdateError::Other(why) => why,
+        AgentUpdateError::Storage(why) => format!("the update cannot be stored: {why}"),
     }
 }
 

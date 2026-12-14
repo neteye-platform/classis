@@ -51,10 +51,10 @@ terms below are the ones it uses without defining.
   keeps all of its state, one subdirectory per domain. _Avoid:_ config
   directory, package directory, state directory (that is the Client's).
 - **Operator's socket** — the Server's local Unix socket through which
-  `classis-server-cli` administers Spaces and their enrolment keys.
+  `classis-server-cli` administers Spaces, their enrolment keys and the Agents.
 - **Server CLI** — `classis-server-cli`, the program an operator runs on the
-  Server's host to administer Spaces through the running Server's operator's
-  socket. It is not `classisctl`, the operator tool, which runs on the
+  Server's host to administer Spaces and Agents through the running Server's
+  operator's socket. It is not `classisctl`, the operator tool, which runs on the
   operator's own machine and reaches the Server over the Operator plane.
   _Avoid:_ `classis-cli`, operator CLI, admin CLI.
 - **Public URL** — the Server's optional `public_url`: the base URL hosts reach

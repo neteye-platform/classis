@@ -110,17 +110,18 @@ Eight crates in one workspace:
   archives and signatures — its `pki` commands make the server CA, the
   certificate the reverse proxy in front of the Server presents, and the package
   signing key.
-- **`classis-admin`** — the operator's commands for Spaces, the program
-  `classis-server-cli`, whose only other Classis crate is `classis-core` (for the
-  version `--version` reports): `protocol`, the portable wire — one bounded JSON
-  object each way per connection, with the socket path both ends default to;
-  `spaces`, the `Spaces` port those commands ask through, which the Server
-  implements through an adapter and which must not become the Space enrolment
-  key's storage interface; `cli`, `client` and `render`, the CLI adapter — the
-  arguments, the one request, the answer printed, and the install command
-  `enrol-command` prints against the Server's public URL; `server`, the socket
-  server that answers one request per connection through the port, its blocking
-  calls off the runtime, admitting a peer by its account. Only `cli`, `client`
+- **`classis-admin`** — the operator's commands for Spaces and Agents, the
+  program `classis-server-cli`, whose only other Classis crate is
+  `classis-core` (for the version `--version` reports): `protocol`, the portable
+  wire — one bounded JSON object each way per connection, with the socket path
+  both ends default to; `spaces` and `agents`, the `Spaces` and `Agents` ports
+  those commands ask through, which the Server implements through adapters and
+  which must not become the storage interface of a Space enrolment key or of an
+  Agent; `cli`, `client` and `render`, the CLI adapter — the arguments, the
+  requests, the answers printed, the install command `enrol-command` prints
+  against the given or the public URL, and the table of Agents; `server`, the
+  socket server that answers one request per connection through the ports, its
+  blocking calls off the runtime, admitting a peer by its account. Only `cli`, `client`
   and `server` are Unix.
 
 Inside the Server and the Client the code is ports and adapters: a **core** that
@@ -554,10 +555,12 @@ that alters one edits its line here ([`AGENTS.md`
   colours configurations with a vendored Shiki whose hash is pinned.
 - `classisctl` is the operator's program for packages and for the server CA and
   the certificate the reverse proxy presents; `classis-server-cli` is the operator's
-  program for Spaces, answered over the Server's always-on local admin socket,
-  `admin_socket`, default `/run/classis/admin.sock`. Its `enrol-command`
-  prints a host's install-and-enrol one-liner against `public_url`, refusing
-  while that key is unset.
+  program for Spaces and Agents, answered over the Server's always-on local
+  admin socket, `admin_socket`, default `/run/classis/admin.sock`. Its
+  `enrol-command` prints a host's install-and-enrol one-liner against `--url`
+  or `public_url`, refusing while both are unset; `agent update` is the
+  per-Agent rollout through the Agent's Space Deployment, and names no
+  Deployment to the operator.
 
 ### Release and repository
 

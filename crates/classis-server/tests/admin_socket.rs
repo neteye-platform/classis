@@ -3,11 +3,13 @@
 //! would hold, on the filesystem records.
 #![cfg(unix)]
 
+mod support;
+
 use std::os::unix::fs::{symlink, PermissionsExt as _};
 use std::path::Path;
 use std::sync::Arc;
 
-use classis_server::admin::{bind, AdminSpaces};
+use classis_server::admin::{bind, AdminAgents, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::{AppState, PackageOffering};
@@ -85,12 +87,15 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
     let listener = bind(&socket).expect("the operator's socket");
     tokio::spawn(classis_admin::server::serve(
         listener,
-        Arc::new(AdminSpaces::new(
-            enrolment.clone(),
-            state.clone(),
-            public_url.map(str::to_string),
-            base_path.to_owned(),
-        )),
+        classis_admin::server::Ports {
+            spaces: Arc::new(AdminSpaces::new(
+                enrolment.clone(),
+                state.clone(),
+                public_url.map(str::to_string),
+                base_path.to_owned(),
+            )),
+            agents: Arc::new(AdminAgents::new(enrolment.clone(), state.clone())),
+        },
     ));
     Rig {
         enrolment,
@@ -437,4 +442,148 @@ async fn bind_refuses_what_is_not_a_socket_and_removes_nothing() {
         );
     }
     assert_eq!(std::fs::read_to_string(&file).expect("read"), "mine");
+}
+
+/// A Client Agent of the Space `space`, arriving over the host `host`, as its first report gives
+/// it: the Client's own Agent reports `supervisor.kind.*`, and its version.
+fn report_client_agent(state: &AppState, uid: &opamp::uid::InstanceUid, host: &str, space: &str) {
+    let mut report = support::full_report(uid, host, 1);
+    let description = report.agent_description.as_mut().expect("described");
+    description
+        .non_identifying_attributes
+        .push(opamp::attributes::string_attr(
+            "supervisor.kind.collector",
+            "true",
+        ));
+    description
+        .identifying_attributes
+        .push(opamp::attributes::string_attr("service.version", "1.0.0"));
+    state.process_for_host(
+        report,
+        classis_server::fleet::Transport::Http,
+        None,
+        Some(classis_server::fleet::Host { id: host, space }),
+    );
+}
+
+/// `agent list` prints the Client Agents of the Server's fleet with their Space, and no other
+/// Agent; `--space` keeps one Space's, and names a Space that does not exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_list_prints_the_client_agents_and_their_space() {
+    let rig = rig();
+    for space in ["lab", "prod"] {
+        assert_eq!(rig.cli(&["space", "create", space]).await.code, 0);
+    }
+    let (lab, prod) = (
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+    );
+    report_client_agent(&rig.state, &lab, "h-lab", "lab");
+    report_client_agent(&rig.state, &prod, "h-prod", "prod");
+    // Another Agent of the host `h-lab`, which is no Client Agent.
+    rig.state.process_for_host(
+        support::full_report(&opamp::uid::InstanceUid::default(), "collector", 1),
+        classis_server::fleet::Transport::Http,
+        None,
+        Some(classis_server::fleet::Host {
+            id: "h-lab",
+            space: "lab",
+        }),
+    );
+
+    let all = rig.cli(&["agent", "list", "--json"]).await;
+    assert_eq!(all.code, 0, "{}", all.err);
+    let rows: serde_json::Value = serde_json::from_str(&all.out).expect("json");
+    let rows = rows.as_array().expect("array");
+    assert_eq!(rows.len(), 2, "the Client Agents alone: {rows:?}");
+    let of = |uid: &opamp::uid::InstanceUid| {
+        rows.iter()
+            .find(|row| row["agent"] == uid.to_string())
+            .expect("listed")
+            .clone()
+    };
+    assert_eq!(of(&lab)["space"], "lab");
+    assert_eq!(of(&lab)["host"], "h-lab");
+    assert_eq!(of(&lab)["version"], "1.0.0");
+    assert_eq!(of(&lab)["connected"], true);
+    assert_eq!(of(&prod)["space"], "prod");
+
+    let one = rig.cli(&["agent", "list", "--space", "prod"]).await;
+    assert_eq!(one.code, 0, "{}", one.err);
+    assert!(one.out.contains(&prod.to_string()), "{}", one.out);
+    assert!(!one.out.contains(&lab.to_string()), "{}", one.out);
+
+    let ghost = rig.cli(&["agent", "list", "--space", "ghost"]).await;
+    assert_eq!(ghost.code, 1);
+    assert_eq!(ghost.err, "classis-server-cli: no such space\n");
+}
+
+/// `agent update` releases its Space Deployment to one Agent: what the Space holds for it is
+/// given once, and a second update finds it up to date; a Deployment of the REST API that claims
+/// it as well is refused in the words of Spaces and Agents, and so is an Agent nobody knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_update_releases_the_space_to_the_agent() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let uid = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &uid, "h-lab", "lab");
+    let agent = uid.to_string();
+
+    let nothing = rig.cli(&["agent", "update", &agent]).await;
+    assert_eq!(nothing.code, 0, "{}", nothing.err);
+    assert_eq!(nothing.out, format!("{agent}: already up to date\n"));
+
+    rig.state
+        .save_configuration(
+            "base",
+            classis_server::configs::Revision {
+                body: "receivers: {}\n".to_string(),
+                role: String::new(),
+                service_name: support::AGENT_TYPE.to_string(),
+            },
+        )
+        .expect("save");
+    rig.state
+        .put_deployment_configuration("space-lab", "base")
+        .expect("its Configurations are the operator's");
+    let updated = rig.cli(&["agent", "update", &agent]).await;
+    assert_eq!(updated.code, 0, "{}", updated.err);
+    assert_eq!(updated.out, format!("{agent}: updated\n"));
+    let again = rig.cli(&["agent", "update", "--space", "lab"]).await;
+    assert_eq!(again.code, 0, "{}", again.err);
+    assert_eq!(again.out, format!("{agent}: already up to date\n"));
+
+    rig.state
+        .deployment_store()
+        .expect("deliveries")
+        .put(
+            "canary",
+            std::collections::BTreeMap::from([(
+                "service.name".to_string(),
+                support::AGENT_TYPE.to_string(),
+            )]),
+        )
+        .expect("a channel of the REST API");
+    let conflict = rig.cli(&["agent", "update", &agent]).await;
+    assert_eq!(conflict.code, 1);
+    assert!(
+        conflict.err.contains("in its Space and in a channel"),
+        "{}",
+        conflict.err
+    );
+    assert!(!conflict.err.contains("eployment"), "{}", conflict.err);
+
+    let unknown = opamp::uid::InstanceUid::default().to_string();
+    let nobody = rig.cli(&["agent", "update", &unknown]).await;
+    assert_eq!(
+        nobody.err,
+        format!("classis-server-cli: {unknown}: no such Agent\n")
+    );
+    let garbled = rig.cli(&["agent", "update", "x"]).await;
+    assert_eq!(garbled.code, 1);
+    assert!(
+        garbled.err.contains("is not an Agent ID"),
+        "{}",
+        garbled.err
+    );
 }
