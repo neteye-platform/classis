@@ -337,7 +337,7 @@ other variable configures the Server.
 | `max_agents`              | `100000`               | The most Agent records the fleet holds at once. A report bearing a **new** `instance_uid` past this ceiling is answered `Unavailable` rather than admitted, so an admitted peer minting fresh self-asserted UIDs cannot exhaust memory and disk; Agents already known keep reporting. The defence against an anonymous flood is [admission](#authentication) by client certificate; this is the backstop behind it. `0` is refused at startup.                                                                   |
 | `stale_after_secs`        | `90`                   | How long an Agent that declares `ReportsHeartbeat` may be silent before the fleet view marks it **stale**. Ignored when `[connection_offer]` names a heartbeat interval — then the budget is three of those. Only heartbeating Agents can go stale: one that promised no periodic report is never late.                                                                                                                                                                                                          |
 | `token_lifetime_secs`     | `0`                    | How long an access token is accepted after it is issued, in seconds. `0` — the default — means it never expires. A token ends when its client is issued a new one all the same ([How a host joins the fleet](#how-a-host-joins-the-fleet)).                                                                                                                                                                                                                                                                      |
-| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; `enrol-command --url` overrides it, and without either `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                              |
+| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; `enrol-command --url` overrides it, and without either `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                  |
 
 **`admin_socket`** defaults to `/run/classis/admin.sock`. It names the Unix
 socket used by `classis-server-cli`; a relative path resolves against the Server's
@@ -1300,12 +1300,13 @@ An Agent cannot report it: a reported `fleet.space` is ignored, as every
 the Server puts the newest Package of each Agent type into every Space
 Deployment, when it creates one and at each start. It chooses only a release
 (a SemVer version without a pre-release such as `-rc.1`) whose entries all
-have a signature that verifies, so every Agent of the Space can take it. That releases nothing: the
-Agents show the new version as pending until a rollout act. Without a Package
-Repository, a Space Deployment holds no Package. A write to its Selector or its
-Packages, and its deletion, are refused `409`; its Configurations are yours, as
-on every Deployment, and so is its rollout. No Deployment that you create may
-take the prefix `space-` (`400`).
+have a signature that verifies, so every Agent of the Space can take it.
+That releases nothing: the Agents show the new version as pending until a
+rollout act. Without a Package Repository, a Space Deployment holds no
+Package. A write to its Selector or its Packages, and its deletion, are
+refused `409`; its Configurations are yours, as on every Deployment, and so is
+its rollout. No Deployment that you create may take the prefix `space-`
+(`400`).
 
 **A Deployment of your own conflicts with it.** Every enrolled Agent is in a
 Space, so a Deployment whose Selector also matches such an Agent makes two
@@ -2195,15 +2196,14 @@ $ classis-server-cli agent update --space lab
 ```
 
 - **`agent list [--space <name>] [--json]`** shows each Agent's type (the
-  `service.name` it reports), its Space, the version it reports, its health (`healthy`, `unhealthy` or
-  `disconnected`), what `agent update` would release to it from its
-  [Space Deployment](#space-deployments) — a Package version, `configuration
-  <name>`, `removes configuration <name>`, or `stops tracking …` for what its
-  assignment no longer pins while the Agent keeps running it; `-` when it is up
-  to date — and the
-  note `its Package is not in the repository` when the Package
-  it was last given has left the Package Repository. `--json` prints the same
-  rows as JSON.
+  `service.name` it reports), its Space, the version it reports, its health
+  (`healthy`, `unhealthy` or `disconnected`), what `agent update` would release
+  to it from its [Space Deployment](#space-deployments) — a Package version,
+  `configuration <name>`, `removes configuration <name>`, or `stops tracking …`
+  for what its assignment no longer pins while the Agent keeps running it; `-`
+  when it is up to date — and the note `its Package is not in the repository`
+  when the Package it was last given has left the Package Repository.
+  `--json` prints the same rows as JSON.
 - **`agent update <agent-id>`** is the per-Agent rollout act through the
   Agent's Space Deployment: it releases to this Agent alone. It prints
   `updated`, or `already up to date` when a release would change nothing.
