@@ -142,7 +142,7 @@ fn describe(request: &Request) -> (&'static str, Option<String>) {
         Request::SpaceCreate { name } => ("admin.space_create", Some(name.clone())),
         Request::SpaceList => ("admin.space_list", None),
         Request::SpaceRotateKey { name } => ("admin.space_rotate_key", Some(name.clone())),
-        Request::EnrolCommand { space } => ("admin.enrol_command", Some(space.clone())),
+        Request::EnrolCommand { space, .. } => ("admin.enrol_command", Some(space.clone())),
     }
 }
 
@@ -153,11 +153,13 @@ async fn carry_out(request: Request, spaces: Arc<dyn Spaces>) -> Response {
         Request::SpaceRotateKey { name } => {
             spaces.rotate_key(&name).map(|key| Response::Key { key })
         }
-        Request::EnrolCommand { space } => spaces.endpoint().and_then(|endpoint| {
-            spaces
-                .key(&space)
-                .map(|key| Response::Enrol { endpoint, key })
-        }),
+        Request::EnrolCommand { space, url } => {
+            spaces.endpoint(url.as_deref()).and_then(|endpoint| {
+                spaces
+                    .key(&space)
+                    .map(|key| Response::Enrol { endpoint, key })
+            })
+        }
     })
     .await;
     match outcome {

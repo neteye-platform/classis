@@ -21,16 +21,19 @@ use crate::spaces::SpaceError;
 pub struct AdminSpaces {
     enrolment: Arc<Enrolment>,
     public_url: Option<String>,
+    base_path: String,
 }
 
 impl AdminSpaces {
-    /// The Spaces of `enrolment`, the one the running Server holds, and the `public_url` its
-    /// configuration was loaded with, which is what `enrol-command` prints its command against.
+    /// The Spaces of `enrolment`, the one the running Server holds, and the `public_url` and
+    /// `base_path` its configuration was loaded with: `enrol-command` prints its command against
+    /// that URL unless given one, and a given one is held to the same rules.
     #[must_use]
-    pub fn new(enrolment: Arc<Enrolment>, public_url: Option<String>) -> Self {
+    pub fn new(enrolment: Arc<Enrolment>, public_url: Option<String>, base_path: String) -> Self {
         AdminSpaces {
             enrolment,
             public_url,
+            base_path,
         }
     }
 }
@@ -68,10 +71,16 @@ impl Spaces for AdminSpaces {
             .map_err(refusal)
     }
 
-    fn endpoint(&self) -> Result<String, Refusal> {
+    fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
+        if let Some(url) = url {
+            crate::config::check_url_for_hosts("--url", url, &self.base_path).map_err(Refusal)?;
+            return Ok(url.to_owned());
+        }
         let Some(url) = self.public_url.clone() else {
             return Err(Refusal(
-                "the public endpoint hosts reach the Server at is not configured yet".into(),
+                "the public endpoint hosts reach the Server at is not configured yet — give it \
+                 with --url"
+                    .into(),
             ));
         };
         Ok(url)

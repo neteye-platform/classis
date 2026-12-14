@@ -498,6 +498,7 @@ async fn main() {
     let admin_spaces = Arc::new(classis_server::admin::AdminSpaces::new(
         enrolment.clone(),
         config.public_url.clone(),
+        config.base_path.clone(),
     ));
     // Two planes, two listeners: Agents reach the OpAMP endpoint and the package
     // downloads their offers point at; operators reach the REST API, its docs, and the UI.

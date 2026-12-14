@@ -53,8 +53,8 @@ impl Spaces for Fake {
             .ok_or_else(|| missing(name))
     }
 
-    fn endpoint(&self) -> Result<String, Refusal> {
-        Ok(ENDPOINT.to_owned())
+    fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
+        Ok(url.unwrap_or(ENDPOINT).to_owned())
     }
 }
 

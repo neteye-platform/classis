@@ -337,7 +337,7 @@ other variable configures the Server.
 | `max_agents`              | `100000`               | The most Agent records the fleet holds at once. A report bearing a **new** `instance_uid` past this ceiling is answered `Unavailable` rather than admitted, so an admitted peer minting fresh self-asserted UIDs cannot exhaust memory and disk; Agents already known keep reporting. The defence against an anonymous flood is [admission](#authentication) by client certificate; this is the backstop behind it. `0` is refused at startup.                                                                   |
 | `stale_after_secs`        | `90`                   | How long an Agent that declares `ReportsHeartbeat` may be silent before the fleet view marks it **stale**. Ignored when `[connection_offer]` names a heartbeat interval — then the budget is three of those. Only heartbeating Agents can go stale: one that promised no periodic report is never late.                                                                                                                                                                                                          |
 | `token_lifetime_secs`     | `0`                    | How long an access token is accepted after it is issued, in seconds. `0` — the default — means it never expires. A token ends when its client is issued a new one all the same ([How a host joins the fleet](#how-a-host-joins-the-fleet)).                                                                                                                                                                                                                                                                      |
-| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; without it `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                              |
+| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; `enrol-command --url` overrides it, and without either `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                              |
 
 **`admin_socket`** defaults to `/run/classis/admin.sock`. It names the Unix
 socket used by `classis-server-cli`; a relative path resolves against the Server's
@@ -883,14 +883,19 @@ pastes one line instead of fetching a package by hand. It prints the host's
 `/v1/install.ps1` from the Server's public endpoint and runs it with
 `--url <base>` and `--key <enrolment-key>`; the key is passed as an argument to
 `enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
-the key alone on the line before the command.
+the key alone on the line before the command, which also makes
+`enrol-command --space <name> --url <base> --with-key` the way to read the
+current key of a Space. `--url <base>` gives the base URL hosts reach the Server
+at, in place of `public_url`: use it where hosts reach the Server through more
+than one proxy, such as a master and its satellites. It is held to the same
+rules as `public_url`, and a URL that breaks one is refused, naming `--url`.
 
 Two things stand behind it:
 
-- **`public_url` must be set** in `server.toml`. `enrol-command` prints its
-  command against the configured public URL; with `public_url` absent it refuses,
-  because the Server never guesses the address its proxy answers for. The `space`
-  commands answer regardless.
+- **`public_url` or `--url` must be given.** `enrol-command` prints its command
+  against `--url` when it is given, and against the configured `public_url`
+  otherwise; with both absent it refuses, because the Server never guesses the
+  address its proxy answers for. The `space` commands answer regardless.
 - **The Server's own Client package must be uploaded first.** The scripts fetch
   `/v1/install/{os}/{arch}`, which serves only the signed `supervisor` package of
   the release this Server is built from. Upload that release's Client archive and

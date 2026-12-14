@@ -42,6 +42,9 @@ enum Tree {
         /// Print the Space's key alone on the line before the command.
         #[arg(long)]
         with_key: bool,
+        /// The base URL hosts reach the Server at, in place of the Server's `public_url`.
+        #[arg(long, value_name = "BASE")]
+        url: Option<String>,
     },
 }
 
@@ -111,8 +114,9 @@ where
             space,
             os,
             with_key,
+            url,
         } => (
-            Request::EnrolCommand { space },
+            Request::EnrolCommand { space, url },
             Shows::Install {
                 os: os.into(),
                 with_key,

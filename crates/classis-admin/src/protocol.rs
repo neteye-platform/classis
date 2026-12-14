@@ -12,10 +12,20 @@ pub const DEFAULT_SOCKET: &str = "/run/classis/admin.sock";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "kebab-case")]
 pub enum Request {
-    SpaceCreate { name: String },
+    SpaceCreate {
+        name: String,
+    },
     SpaceList,
-    SpaceRotateKey { name: String },
-    EnrolCommand { space: String },
+    SpaceRotateKey {
+        name: String,
+    },
+    EnrolCommand {
+        space: String,
+        /// The base URL hosts reach the Server at, in place of its `public_url`. Absent in a
+        /// request from a CLI that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -11,6 +11,13 @@ its tag exists.
 
 ## [Unreleased]
 
+### Added
+
+- **`classis-server-cli enrol-command --url <base>`** — prints the install
+  command against the given base URL in place of `public_url`, for hosts that
+  reach the Server through different proxies. The URL is held to the rules of
+  `public_url`. `enrol-command` now refuses only when both are missing.
+
 ## [0.5.0]
 
 ### Added

@@ -110,3 +110,50 @@ async fn enrol_command_of_an_unknown_space_is_a_refusal() {
         "classis-server-cli: the space ghost does not exist\n"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_url_reaches_the_command() {
+    let other = "https://satellite.example/neteye/classis";
+    let outcome = with_acme(&[
+        "enrol-command",
+        "--space",
+        "acme",
+        "--os",
+        "linux",
+        "--url",
+        other,
+    ])
+    .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(
+        outcome.out,
+        format!(
+            "curl --proto '=https' --tlsv1.3 -fsS '{other}/v1/install.sh' | sudo sh -s -- --url '{other}' --key '{}'\n",
+            key()
+        )
+    );
+}
+
+/// A CLI that predates `--url` sends no `url`, and a Server reads that as none given; a CLI that
+/// gives none sends none, so an older Server reads its request too.
+#[test]
+fn the_url_is_optional_on_the_wire() {
+    use classis_admin::protocol::Request;
+
+    let old: Request =
+        serde_json::from_str(r#"{"request":"enrol-command","space":"acme"}"#).unwrap();
+    assert_eq!(
+        old,
+        Request::EnrolCommand {
+            space: "acme".into(),
+            url: None
+        }
+    );
+    let none = serde_json::to_string(&Request::EnrolCommand {
+        space: "acme".into(),
+        url: None,
+    })
+    .unwrap();
+    assert_eq!(none, r#"{"request":"enrol-command","space":"acme"}"#);
+}

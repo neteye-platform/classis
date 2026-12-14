@@ -14,10 +14,14 @@ use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
 const NO_ENDPOINT: &str =
-    "classis-server-cli: the public endpoint hosts reach the Server at is not configured yet\n";
+    "classis-server-cli: the public endpoint hosts reach the Server at is not configured yet — \
+     give it with --url\n";
 
 /// What `public_url` holds in a Server configured with one, path prefix and all.
 const PUBLIC_URL: &str = "https://neteye.example/neteye/classis";
+
+/// The URL of another proxy, such as the one of a satellite, under the same path.
+const OTHER_URL: &str = "https://satellite.example/neteye/classis";
 
 struct Outcome {
     code: u8,
@@ -39,6 +43,11 @@ fn rig() -> Rig {
 /// The same, with the public URL its configuration was loaded with — `None` being a Server whose
 /// operator wrote no `public_url`.
 fn rig_at_endpoint(public_url: Option<&str>) -> Rig {
+    rig_under(public_url, "")
+}
+
+/// The same, for a Server that answers under `base_path`.
+fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
     let dir = tempfile::tempdir().expect("tempdir");
     let data = dir.path().join("data");
     classis_server::fs::open_data_dir(&data, true).expect("the data directory");
@@ -67,6 +76,7 @@ fn rig_at_endpoint(public_url: Option<&str>) -> Rig {
         Arc::new(AdminSpaces::new(
             enrolment.clone(),
             public_url.map(str::to_string),
+            base_path.to_owned(),
         )),
     ));
     Rig {
@@ -208,6 +218,96 @@ async fn enrol_command_prints_the_command_of_the_configured_public_url() {
         outcome.out
     );
     assert!(outcome.out.contains(&rig.key_of("acme")), "{}", outcome.out);
+}
+
+/// A URL given with `--url` serves a Server without `public_url`: in NetEye the Server cannot know
+/// which proxy a host reaches it through.
+#[tokio::test(flavor = "multi_thread")]
+async fn enrol_command_prints_the_command_of_the_given_url_without_a_public_url() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "acme"]).await.code, 0);
+
+    let outcome = rig
+        .cli(&[
+            "enrol-command",
+            "--space",
+            "acme",
+            "--os",
+            "linux",
+            "--url",
+            OTHER_URL,
+        ])
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert_eq!(outcome.err, "");
+    assert!(outcome.out.contains(OTHER_URL), "{}", outcome.out);
+    assert!(outcome.out.contains(&rig.key_of("acme")), "{}", outcome.out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_url_wins_over_the_public_url() {
+    let rig = rig_at_endpoint(Some(PUBLIC_URL));
+    assert_eq!(rig.cli(&["space", "create", "acme"]).await.code, 0);
+
+    let outcome = rig
+        .cli(&[
+            "enrol-command",
+            "--space",
+            "acme",
+            "--os",
+            "linux",
+            "--url",
+            OTHER_URL,
+        ])
+        .await;
+
+    assert_eq!(outcome.code, 0, "{}", outcome.err);
+    assert!(outcome.out.contains(OTHER_URL), "{}", outcome.out);
+    assert!(!outcome.out.contains(PUBLIC_URL), "{}", outcome.out);
+}
+
+/// A given URL goes into the same install command as `public_url`, so it is held to the same
+/// rules, and the refusal names `--url`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_url_is_held_to_the_rules_of_the_public_url() {
+    let rig = rig_under(None, "/neteye/classis");
+    assert_eq!(rig.cli(&["space", "create", "acme"]).await.code, 0);
+
+    for (url, says) in [
+        ("http://satellite.example/neteye/classis", "plaintext"),
+        ("https://satellite.example/neteye/classis?x=1", "holds '?'"),
+        ("https://satellite.example/other", "base_path"),
+    ] {
+        let outcome = rig
+            .cli(&[
+                "enrol-command",
+                "--space",
+                "acme",
+                "--os",
+                "linux",
+                "--url",
+                url,
+            ])
+            .await;
+
+        assert_eq!(outcome.code, 1, "{url}");
+        assert_eq!(outcome.out, "", "{url}");
+        assert!(outcome.err.contains("--url"), "{url}: {}", outcome.err);
+        assert!(outcome.err.contains(says), "{url}: {}", outcome.err);
+    }
+    let fit = rig
+        .cli(&[
+            "enrol-command",
+            "--space",
+            "acme",
+            "--os",
+            "linux",
+            "--url",
+            OTHER_URL,
+        ])
+        .await;
+    assert_eq!(fit.code, 0, "{}", fit.err);
 }
 
 #[tokio::test(flavor = "multi_thread")]
