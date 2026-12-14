@@ -620,7 +620,7 @@ async fn agent_update_releases_the_space_to_the_agent() {
     let garbled = rig.cli(&["agent", "update", "x"]).await;
     assert_eq!(garbled.code, 1);
     assert!(
-        garbled.err.contains("is not an Agent ID"),
+        garbled.err == "classis-server-cli: x: not an Agent ID\n",
         "{}",
         garbled.err
     );
@@ -666,4 +666,42 @@ async fn an_agent_claimed_only_by_the_rest_api_shows_no_update() {
         refused.err,
         format!("classis-server-cli: {agent}: not in a Space Deployment\n")
     );
+}
+
+/// What an update takes from an Agent is listed as such: a Configuration its Space stops holding,
+/// while the Space holds something else, is no longer tracked, and the Agent keeps running it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_list_shows_what_an_update_stops_tracking() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let uid = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &uid, "h-lab", "lab");
+    let agent = uid.to_string();
+    for (name, agent_type) in [("base", support::AGENT_TYPE), ("other", "another.type")] {
+        rig.state
+            .save_configuration(
+                name,
+                classis_server::configs::Revision {
+                    body: "receivers: {}\n".to_string(),
+                    role: String::new(),
+                    service_name: agent_type.to_string(),
+                },
+            )
+            .expect("save");
+        rig.state
+            .put_deployment_configuration("space-lab", name)
+            .expect("held");
+    }
+    assert_eq!(rig.cli(&["agent", "update", &agent]).await.code, 0);
+
+    rig.state
+        .remove_deployment_configuration("space-lab", "base")
+        .expect("dropped");
+
+    assert_eq!(
+        rig.update_column(&agent).await,
+        ["stops tracking configuration base (keeps running it)"]
+    );
+    let updated = rig.cli(&["agent", "update", &agent]).await;
+    assert_eq!(updated.out, format!("{agent}: updated\n"));
 }

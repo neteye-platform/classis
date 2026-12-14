@@ -97,8 +97,8 @@ impl Spaces for AdminSpaces {
 }
 
 /// The operator's view of the Server's Agents: every Agent and its Space, and the per-Agent
-/// update through its Space Deployment. Every refusal names Spaces and Agents and no
-/// Deployment.
+/// update through its Space Deployment. Every refusal names Spaces and Agents, and no Deployment
+/// but a Space Deployment.
 pub struct AdminAgents {
     enrolment: Arc<Enrolment>,
     state: Arc<AppState>,
@@ -161,7 +161,7 @@ impl Agents for AdminAgents {
 
     fn update(&self, agent: &str) -> Result<UpdateOutcome, Refusal> {
         let uid = opamp::uid::InstanceUid::parse(agent)
-            .ok_or_else(|| Refusal(format!("{agent:?} is not an Agent ID")))?;
+            .ok_or_else(|| Refusal("not an Agent ID".to_owned()))?;
         match self.state.update_agent(&uid) {
             Ok(()) => Ok(UpdateOutcome::Updated),
             Err(AgentUpdateError::UpToDate) => Ok(UpdateOutcome::UpToDate),
@@ -171,7 +171,8 @@ impl Agents for AdminAgents {
 }
 
 /// What `agent update` would release to the Agent of `view`, one item each: a Package version
-/// it gains, a Configuration it gains or whose revision changes, and what it loses. Empty exactly
+/// it gains, a Configuration it gains or whose revision changes, a Configuration it loses, and
+/// what its assignment stops tracking while the Agent keeps running it. Empty exactly
 /// when the update finds it up to date, since both read the one comparison of what its Space
 /// releases now with what it was given.
 fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
@@ -183,14 +184,20 @@ fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
             if gains(&package.change) {
                 package.display_name.clone()
             } else {
-                format!("removes {}", package.display_name)
+                // Nothing is uninstalled: the Agent keeps the Package, its assignment does not.
+                format!("stops tracking {} (keeps running it)", package.display_name)
             }
         })
         .chain(view.pending_configurations.iter().map(|configuration| {
-            if gains(&configuration.change) {
-                format!("configuration {}", configuration.name)
-            } else {
-                format!("removes configuration {}", configuration.name)
+            match configuration.change.as_str() {
+                "new" | "update" => format!("configuration {}", configuration.name),
+                // The smaller set is applied.
+                "remove" => format!("removes configuration {}", configuration.name),
+                // No assignment is left, and no set is applied: it keeps what it runs.
+                _ => format!(
+                    "stops tracking configuration {} (keeps running it)",
+                    configuration.name
+                ),
             }
         }))
         .collect();
