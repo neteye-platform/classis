@@ -304,7 +304,7 @@ mod tests {
             .create_with_deployment(&space("lab", 'a'), &deployment)
             .expect("create"));
         assert_eq!(store.get("lab").expect("get"), Some(space("lab", 'a')));
-        assert_eq!(deployments.load().expect("load"), [deployment.clone()]);
+        assert_eq!(deployments.load().expect("load"), std::slice::from_ref(&deployment));
 
         let mut other = deployment.clone();
         other
