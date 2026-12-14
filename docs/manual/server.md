@@ -1298,7 +1298,9 @@ An Agent cannot report it: a reported `fleet.space` is ignored, as every
 
 **The Server keeps its Selector and its Packages.** With a Package Repository,
 the Server puts the newest Package of each Agent type into every Space
-Deployment, when it creates one and at each start. That releases nothing: the
+Deployment, when it creates one and at each start. It chooses only a release
+(a SemVer version without a pre-release such as `-rc.1`) whose entries all
+have a signature that verifies, so every Agent of the Space can take it. That releases nothing: the
 Agents show the new version as pending until a rollout act. Without a Package
 Repository, a Space Deployment holds no Package. A write to its Selector or its
 Packages, and its deletion, are refused `409`; its Configurations are yours, as
@@ -2178,21 +2180,22 @@ answer regardless.
 
 ### Agents from the command line
 
-`agent list` prints the Client Agents, one line each, and `agent update` gives
-an Agent the update its Space has for it:
+`agent list` prints the Agents, one line each — the Client's own Agent and
+every Agent the Client runs, such as the Collector — and `agent update` gives an
+Agent the update its Space has for it:
 
 ```console
 $ classis-server-cli agent list --space lab
-AGENT                                 HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
-0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
+AGENT                                 TYPE        HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
 $ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
 $ classis-server-cli agent update --space lab
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: already up to date
 ```
 
-- **`agent list [--space <name>] [--json]`** shows each Client Agent's Space,
-  the version it reports, its health (`healthy`, `unhealthy` or
+- **`agent list [--space <name>] [--json]`** shows each Agent's type (the
+  `service.name` it reports), its Space, the version it reports, its health (`healthy`, `unhealthy` or
   `disconnected`), the update its [Space Deployment](#space-deployments) holds
   for it, and the note `its Package is not in the repository` when the Package
   it was last given has left the Package Repository. `--json` prints the same
@@ -2206,7 +2209,8 @@ $ classis-server-cli agent update --space lab
 
 A refusal names the Agent and says why in the words of Spaces and Agents:
 `not in a Space Deployment`, `Package not signed`, `Package not in
-repository`, or that a Deployment of the REST API claims the Agent too.
+repository`, or `the Agent is also claimed outside its Space, through the REST
+API` when a Deployment made through the REST API matches it too.
 
 None of this is on the Operator plane: no REST route creates a Space or touches
 its key, `[rest.auth]` does not reach the socket, and the socket answers no

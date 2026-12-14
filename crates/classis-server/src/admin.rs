@@ -96,8 +96,8 @@ impl Spaces for AdminSpaces {
     }
 }
 
-/// The operator's view of the Server's Agents: the Client Agents and their Space, and the
-/// per-Agent update through their Space Deployment. Every refusal names Spaces and Agents and no
+/// The operator's view of the Server's Agents: every Agent and its Space, and the per-Agent
+/// update through its Space Deployment. Every refusal names Spaces and Agents and no
 /// Deployment.
 pub struct AdminAgents {
     enrolment: Arc<Enrolment>,
@@ -124,11 +124,10 @@ impl Agents for AdminAgents {
             .state
             .snapshot()
             .into_iter()
-            // A Client Agent is its own Client Agent.
-            .filter(|agent| agent.client_agent == agent.instance_uid)
             .filter(|agent| space.is_none_or(|space| agent.space == space))
             .map(|agent| AgentRow {
                 agent: agent.instance_uid,
+                agent_type: agent.service_name,
                 host: agent.host,
                 space: agent.space,
                 version: agent.service_version,
@@ -163,8 +162,8 @@ fn update_refusal(e: AgentUpdateError) -> String {
     match e {
         AgentUpdateError::UnknownAgent => "no such Agent".to_owned(),
         AgentUpdateError::NoSpaceDeployment => "not in a Space Deployment".to_owned(),
-        AgentUpdateError::Conflict(_) => "the Agent is in its Space and in a channel of \
-            the REST API as well — narrow that channel's Selector until only its Space claims it"
+        AgentUpdateError::Conflict(_) => "the Agent is also claimed outside its Space, through \
+            the REST API — remove that claim before you update it"
             .to_owned(),
         AgentUpdateError::UpToDate => "already up to date".to_owned(),
         AgentUpdateError::Unsigned(packages) => {

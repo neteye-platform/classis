@@ -26,6 +26,7 @@ fn fleet() -> Arc<FakeAgents> {
     gone.package_missing = true;
     let mut sick = row("0192c", "Prod_EU");
     sick.healthy = false;
+    sick.agent_type = "otelcol".to_owned();
     *agents.rows.lock().unwrap() = vec![waiting, gone, sick];
     Arc::new(agents)
 }
@@ -41,10 +42,10 @@ async fn agent_list_prints_a_table_of_the_agents() {
     assert_eq!(
         outcome.out,
         "\
-AGENT  HOST        SPACE    VERSION  HEALTH        UPDATE                       NOTE
-0192a  host-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
-0192b  host-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
-0192c  host-0192c  Prod_EU  1.0.0    unhealthy     -
+AGENT  TYPE        HOST        SPACE    VERSION  HEALTH        UPDATE                       NOTE
+0192a  supervisor  host-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
+0192b  supervisor  host-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
+0192c  otelcol     host-0192c  Prod_EU  1.0.0    unhealthy     -
 "
     );
 }
@@ -61,6 +62,7 @@ async fn agent_list_of_a_space_prints_its_agents_alone_and_json_on_request() {
         rows,
         serde_json::json!([{
             "agent": "0192c",
+            "agent_type": "otelcol",
             "host": "host-0192c",
             "space": "Prod_EU",
             "version": "1.0.0",

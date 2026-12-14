@@ -69,7 +69,7 @@ enum SpaceCommand {
 
 #[derive(Subcommand)]
 enum AgentCommand {
-    /// Print the Client Agents: their Space, version, health, and whether an update is available.
+    /// Print the Agents: their type, Space, version, health, and whether an update is available.
     List {
         /// Only the Agents of this Space.
         #[arg(long, value_name = "NAME")]

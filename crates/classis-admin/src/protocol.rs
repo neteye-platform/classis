@@ -30,7 +30,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
-    /// The Client Agents, of one Space or of all of them.
+    /// The Agents, of one Space or of all of them.
     AgentList {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
@@ -41,11 +41,13 @@ pub enum Request {
     },
 }
 
-/// One Client Agent as `agent list` shows it.
+/// One Agent as `agent list` shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRow {
     /// The Agent's `instance_uid`, which `agent update` takes.
     pub agent: String,
+    /// The `service.name` it reports: the Client's own Agent, or an Agent the Client runs.
+    pub agent_type: String,
     /// The host it arrived over.
     pub host: String,
     pub space: String,

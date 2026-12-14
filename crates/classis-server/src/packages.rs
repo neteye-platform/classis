@@ -634,16 +634,26 @@ impl PackageStore {
         }
     }
 
-    /// What goes into every Space Deployment: from a Package Repository, the newest SemVer
-    /// Package of each Agent type it holds; from uploads, nothing.
+    /// What goes into every Space Deployment: from a Package Repository, the newest Package of
+    /// each Agent type it holds that is a release — SemVer without a pre-release — and has a
+    /// signature that verifies on every entry, so that every Agent of a Space can take it; from
+    /// uploads, nothing.
     #[must_use]
     pub fn for_space_deployments(&self) -> BTreeMap<String, PackageId> {
         if !matches!(self.source, Source::Repository(_)) {
             return BTreeMap::new();
         }
+        let sets = self.sets.read().expect("sets lock");
         let mut newest: BTreeMap<String, PackageId> = BTreeMap::new();
-        for id in self.sets.read().expect("sets lock").keys() {
-            if !id.is_semver() {
+        for (id, set) in sets.iter() {
+            let release = classis_core::version::parse(&id.version)
+                .is_some_and(|version| version.prerelease.is_none());
+            let signed = !set.entries.is_empty()
+                && set
+                    .entries
+                    .values()
+                    .all(|entry| entry.offered_signature().is_some());
+            if !release || !signed {
                 continue;
             }
             let newer = newest.get(&id.agent_type).is_none_or(|held| {

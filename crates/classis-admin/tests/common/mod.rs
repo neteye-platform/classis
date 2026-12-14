@@ -59,6 +59,7 @@ impl Agents for FakeAgents {
 pub fn row(agent: &str, space: &str) -> AgentRow {
     AgentRow {
         agent: agent.to_owned(),
+        agent_type: "supervisor".to_owned(),
         host: format!("host-{agent}"),
         space: space.to_owned(),
         version: "1.0.0".to_owned(),

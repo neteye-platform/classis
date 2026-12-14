@@ -825,16 +825,18 @@ async fn the_binary_reads_the_repository_its_configuration_names() {
 }
 
 /// A Space created on a Server with a Package Repository gets a Space Deployment holding the
-/// newest Package of each Agent type, by SemVer precedence. A Server started again on a
-/// repository with a newer one puts that one into it, and releases nothing.
+/// newest Package of each Agent type, by SemVer precedence, that is a release and signed on every
+/// entry. A Server started again on a repository with a newer one puts that one into it, and
+/// releases nothing.
 #[test]
 fn a_space_deployment_holds_the_newest_packages_of_the_repository() {
     let records = tempfile::tempdir().expect("records");
     let root = tempfile::tempdir().expect("repository");
     let artifact: &[(&str, &str, &[u8])] = &[("linux", "amd64", b"build")];
-    for version in ["1.2.0", "1.10.0", "1.9.9"] {
+    for version in ["1.2.0", "1.10.0", "1.9.9", "1.11.0-rc.1"] {
         publish(root.path(), version, artifact);
     }
+    publish_unsigned(root.path(), "1.12.0");
     publish_as(root.path(), "supervisor", "0.5.0", artifact);
     classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
     let spaces = classis_server::spaces::Spaces::new(
@@ -901,10 +903,10 @@ fn publish_unsigned(root: &Path, version: &str) {
 }
 
 /// The per-Agent update of `classis-server-cli` gives an Agent of a Space the Package of its Space
-/// Deployment, tells a Package the repository no longer holds from one with an unsigned entry,
-/// and marks the Agent whose Package left the repository.
+/// Deployment, refuses a Package the repository no longer holds by name, marks the Agent whose
+/// Package left the repository, and the refresh puts no unsigned Package in its place.
 #[test]
-fn an_agent_update_tells_a_missing_package_from_an_unsigned_one() {
+fn an_agent_update_refuses_a_package_that_left_the_repository() {
     use classis_server::fleet::{AgentUpdateError, Host, Transport};
     let records = tempfile::tempdir().expect("records");
     let root = tempfile::tempdir().expect("repository");
@@ -962,9 +964,14 @@ fn an_agent_update_tells_a_missing_package_from_an_unsigned_one() {
     };
     assert!(missing[0].contains("1.0.0"), "{missing:?}");
 
+    // A Package with an unsigned entry is no candidate: the refresh takes the missing one out and
+    // puts nothing in its place.
     state.refresh_space_deployments().expect("refresh");
-    let Err(AgentUpdateError::Unsigned(unsigned)) = state.update_agent(&uid) else {
-        panic!("not refused for the unsigned Package");
-    };
-    assert!(unsigned[0].contains("2.0.0"), "{unsigned:?}");
+    assert!(state
+        .deployment_store()
+        .expect("deliveries")
+        .get("space-lab")
+        .expect("the space deployment")
+        .packages
+        .is_empty());
 }
