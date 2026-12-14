@@ -120,7 +120,7 @@ pub struct ServerConfig {
     /// enrols with its Space's key. Read only so that a leftover section can be named.
     pub enrolment: Option<IgnoredAny>,
     /// How repeated sign-in failures from one peer address are throttled on the Operator plane.
-    /// The Agent plane throttles no address.
+    /// The Agent plane backs off no address.
     #[serde(default)]
     pub admission_throttle: AdmissionThrottleConfig,
     /// How often an admitted peer may be heard on the Agent plane.

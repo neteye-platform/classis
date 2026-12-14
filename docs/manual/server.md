@@ -1024,8 +1024,8 @@ every download, and for a WebSocket session once, at its upgrade.
 - **No refusal backs an address off.** The enrolment key, the client secret
   and the access token are each 256 random bits, which no number of attempts
   guesses, so a refusal on `/v1/enrol`, `/v1/token`, `/v1/opamp` or the
-  download is answered and counted against nobody. A back-off by address would
-  lock out every host behind the same proxy or NAT as a refused one.
+  download is answered and counted against no address. A back-off by address
+  would lock out every host behind the same proxy or NAT as a refused one.
 
 The host of an admitted request is the client that holds its token. An Agent's
 record names the host it reported under, and an `instance_uid` belongs to the

@@ -54,20 +54,13 @@ fn report() -> Vec<u8> {
     support::full_report(&InstanceUid::default(), "agent-1", 1).encode_to_vec()
 }
 
-async fn post(
-    server: &support::TestServer,
-    authorization: Option<&str>,
-    forwarded_for: Option<&str>,
-) -> reqwest::Response {
+async fn post(server: &support::TestServer, authorization: Option<&str>) -> reqwest::Response {
     let mut request = reqwest::Client::new()
         .post(format!("http://{}{OPAMP}", server.addr))
         .header(reqwest::header::CONTENT_TYPE, "application/x-protobuf")
         .body(report());
     if let Some(value) = authorization {
         request = request.header(reqwest::header::AUTHORIZATION, value);
-    }
-    if let Some(value) = forwarded_for {
-        request = request.header("X-Forwarded-For", value);
     }
     request.send().await.expect("post")
 }
@@ -85,7 +78,7 @@ async fn the_agent_plane_refuses_a_request_without_a_valid_token() {
         Some("Basic Zm9vOmJhcg=="),
         Some("garbage"),
     ] {
-        let response = post(&served, credential, None).await;
+        let response = post(&served, credential).await;
         assert_eq!(response.status(), 401, "{credential:?}");
         let challenge = response
             .headers()

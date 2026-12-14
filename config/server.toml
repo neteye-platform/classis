@@ -212,16 +212,16 @@ max_package_size_bytes = 1073741824
 
 # The AGENT PLANE's admission: every request of the Agent plane — /v1/opamp over HTTP and
 # WebSocket, and the package download — is admitted only by a valid bearer access token. A host
-# gets one by enrolling with its Space's key on /v1/enrol and asking /v1/token for it; repeated
-# failures from one peer address are throttled. There is no [agents.auth] and no [tls]: both are
-# refused. Behind the proxy the peer address the throttle counts is X-Forwarded-For's, trusted
-# from any source: keep the Server's ports closed to everything but the proxy.
+# gets one by enrolling with its Space's key on /v1/enrol and asking /v1/token for it. Every one
+# of these credentials is 256 random bits, so no refusal puts an address in back-off. There is no
+# [agents.auth] and no [tls]: both are refused. Behind the proxy the peer address the Server counts
+# (the Operator plane's back-off below, and the rate of a request that names no host) is
+# X-Forwarded-For's, trusted from any source: keep the Server's ports closed to everything but the
+# proxy.
 
-# Repeated admission failures from one peer address: past max_failures refused authentications
-# (a 401, or a Bearer 400 invalid_request) within window_secs on /v1/enrol, /v1/token, /v1/opamp
-# or the package download, the address is answered 429 with Retry-After for backoff_secs, before
-# anything else is checked. The Operator plane counts its own failures the same way, in a table of
-# its own.
+# Repeated sign-in failures on the Operator plane, whose Basic password can be one a person chose:
+# past max_failures 401s from one peer address within window_secs, the address is answered 429 with
+# Retry-After for backoff_secs, the right password included. The Agent plane backs off no address.
 # [admission_throttle]
 # max_failures = 10
 # window_secs = 60

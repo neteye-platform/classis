@@ -473,10 +473,10 @@ that alters one edits its line here ([`AGENTS.md`
 - The Server serves the Agent plane and the Operator plane in plain HTTP behind
   a TLS-terminating reverse proxy, and counts the peer by `X-Forwarded-For`.
   Connections, bodies and messages are bounded, and Agents are rate-limited.
-  Failed sign-ins back an address off on the Operator plane alone: every
-  credential of the Agent plane is 256 random bits, which no back-off protects
-  further, and a back-off by address would lock out every host behind the same
-  proxy or NAT.
+  Failed sign-ins back an address off on the Operator plane alone, whose Basic
+  password can be one a person chose: every credential of the Agent plane is
+  256 random bits, which no back-off protects further, and a back-off by
+  address would lock out every host behind the same proxy or NAT.
 - The Agent plane is served at the root, or under `base_path` when the proxy
   publishes it under a path, and every offered `download_url` starts with it;
   the Operator plane is never moved.

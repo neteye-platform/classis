@@ -1285,22 +1285,13 @@ async fn refused_attempt(rig: &Rig, route: Route) -> reqwest::Response {
     route.request(rig, &[], "").send().await.expect("send")
 }
 
+/// A token request with client credentials the Server never issued.
 async fn refused_token_request(rig: &Rig) -> reqwest::Response {
-    token_request(
-        rig,
-        "no-such-client",
-        "wrong",
-        "grant_type=client_credentials",
-    )
-    .await
-}
-
-async fn token_request(rig: &Rig, id: &str, secret: &str, body: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(rig.url("/v1/token"))
-        .basic_auth(id, Some(secret))
+        .basic_auth("no-such-client", Some("wrong"))
         .header("content-type", "application/x-www-form-urlencoded")
-        .body(body.to_string())
+        .body("grant_type=client_credentials")
         .send()
         .await
         .expect("send")
@@ -1315,7 +1306,7 @@ async fn token_request(rig: &Rig, id: &str, secret: &str, body: &str) -> reqwest
 async fn refusals_put_no_address_in_back_off() {
     let rig = rig(Setup::default()).await;
     let mut host = rig.enrol().await;
-    // Twice the refusals that put an address in back-off before, within its window.
+    // 120 refusals from one address within a minute, far past what any back-off would allow.
     for attempt in 0..20 {
         for route in ROUTES {
             assert_eq!(

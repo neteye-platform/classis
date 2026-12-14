@@ -360,7 +360,6 @@ async fn main() {
         info!(database = %database.name(), "keeping the records in PostgreSQL");
     }
     let clock: Arc<dyn classis_server::fleet::Clock> = Arc::new(classis_server::clock::SystemClock);
-    let limits = config.admission_throttle.limits();
 
     let connection_offer = config
         .connection_offer
@@ -511,7 +510,7 @@ async fn main() {
     {
         Ok(auth) => auth.map(|auth| {
             auth.with_throttle(Arc::new(classis_server::throttle::Throttle::new(
-                limits,
+                config.admission_throttle.limits(),
                 clock.clone(),
             )))
         }),
