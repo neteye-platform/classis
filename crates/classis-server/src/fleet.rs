@@ -1085,12 +1085,24 @@ impl AppState {
         if release == record.assignment {
             refuse_a_package_left_out(store, &deployment, record, release.as_ref())?;
         }
+        self.release_to_one(fleet, uid, release, &deployment.name)
+    }
+
+    /// Writes `release` as the assignment of the one Agent `uid`, under the fleet lock it is
+    /// handed, and wakes the WebSocket loops so a connected Agent hears it now.
+    fn release_to_one(
+        &self,
+        mut fleet: std::sync::MutexGuard<'_, HashMap<InstanceUid, AgentRecord>>,
+        uid: &InstanceUid,
+        release: Option<Assignment>,
+        deployment: &str,
+    ) -> Result<(), RolloutError> {
         let touched = self.write_releases(&mut fleet, vec![(*uid, release)])?;
         // The release may have replaced a pinned revision nothing references any more.
         self.collect_revisions(touched);
         drop(fleet);
         self.push.send_modify(|rev| *rev += 1);
-        info!(agent = %uid, deployment = %deployment.name, "rollout to agent");
+        info!(agent = %uid, deployment, "rollout to agent");
         Ok(())
     }
 
@@ -1123,14 +1135,8 @@ impl AppState {
                 .map_err(AgentUpdateError::from)?;
             return Err(E::UpToDate);
         }
-        let touched = self
-            .write_releases(&mut fleet, vec![(*uid, release)])
-            .map_err(AgentUpdateError::from)?;
-        self.collect_revisions(touched);
-        drop(fleet);
-        self.push.send_modify(|rev| *rev += 1);
-        info!(agent = %uid, deployment = %deployment.name, "agent updated");
-        Ok(())
+        self.release_to_one(fleet, uid, release, &deployment.name)
+            .map_err(AgentUpdateError::from)
     }
 
     /// The rollout act for a Deployment: releases it to every Agent it claims
@@ -2735,6 +2741,14 @@ pub struct PendingPackageView {
     /// the assigned one, which the next press drops; `kept` — the assigned one, while the next
     /// press leaves the Agent with no assignment.
     pub change: String,
+}
+
+impl PendingPackageView {
+    /// Whether the next press gives the Agent this version — `new` or `update` — rather than
+    /// takes away the one it has.
+    pub fn brings_a_version(&self) -> bool {
+        matches!(self.change.as_str(), "new" | "update")
+    }
 }
 
 /// One package's installation state as the REST API and UI see it.
@@ -4466,6 +4480,10 @@ mod tests {
                 (id.display_name(), "kept".to_string())
             ],
             "nothing is removed from an Agent the press leaves with no assignment"
+        );
+        assert!(
+            !view.pending_packages[0].brings_a_version(),
+            "a Package the press takes away is no update"
         );
         assert_eq!(state.deployment_reach()["stable"].targeted, 1);
 

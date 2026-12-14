@@ -132,11 +132,14 @@ impl Agents for AdminAgents {
                 host: agent.host,
                 space: agent.space,
                 version: agent.service_version,
-                connected: agent.connected,
+                // An Agent over plain HTTP stays connected after its last report; one gone
+                // silent past its heartbeat is as good as gone.
+                connected: agent.connected && !agent.stale,
                 healthy: agent.healthy,
                 update: agent
                     .pending_packages
                     .into_iter()
+                    .filter(crate::fleet::PendingPackageView::brings_a_version)
                     .map(|package| package.display_name)
                     .collect(),
                 package_missing: agent.assigned_package_missing,
