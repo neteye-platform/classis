@@ -73,7 +73,7 @@ terms below are the ones it uses without defining.
 - **Space Deployment** — the Deployment the Server creates and keeps for one
   Space, named `space-<space>` and aimed at `fleet.space = <space>`: the
   Server sets its Selector and its Packages, the operator only its
-  Configurations. _Avoid:_ managed deployment, default deployment.
+  Configurations. The flag `managed` marks it. _Avoid:_ default deployment.
 - **Space enrolment key** — the reusable initial registration key of one Space:
   each Space has its own, and exactly one is current at a time. Replacing it
   invalidates the old key for new registrations while enrolled Hosts keep their

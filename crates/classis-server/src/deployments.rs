@@ -89,13 +89,17 @@ pub fn space_deployment_name(space: &str) -> String {
     )
 }
 
-/// Whether `name` can name a Deployment: the name rule of a Configuration, which a Space
-/// Deployment's name keeps after its prefix, so that a Space of the longest name has one.
+/// Whether `name` can name a Deployment: the name rule of a Configuration. A Space Deployment's
+/// name keeps the length and the characters of that rule after its prefix, so that a Space of the
+/// longest name has one; and the whole name is no device name, whatever the Space is called.
 ///
 /// # Errors
 /// Returns what is wrong with the name.
 pub fn validate_deployment_name(name: &str) -> Result<(), String> {
-    validate_name(name.strip_prefix(SPACE_PREFIX).unwrap_or(name))
+    match name.strip_prefix(SPACE_PREFIX) {
+        Some(space) => crate::configs::validate_name_characters(space),
+        None => validate_name(name),
+    }
 }
 
 /// What an operator's write to a Space Deployment is refused with.
@@ -621,6 +625,10 @@ pub(crate) mod tests {
         for (space, name) in [
             ("lab", "space-lab".to_string()),
             ("Prod_EU", "space-prod-eu".to_string()),
+            // Device names on Windows, which no Configuration may be called; `space-con` is none.
+            ("con", "space-con".to_string()),
+            ("AUX", "space-aux".to_string()),
+            ("lpt1", "space-lpt1".to_string()),
             (longest.as_str(), format!("space-{}", "a".repeat(32))),
         ] {
             assert!(

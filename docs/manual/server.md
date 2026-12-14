@@ -2196,8 +2196,10 @@ $ classis-server-cli agent update --space lab
 
 - **`agent list [--space <name>] [--json]`** shows each Agent's type (the
   `service.name` it reports), its Space, the version it reports, its health (`healthy`, `unhealthy` or
-  `disconnected`), the update its [Space Deployment](#space-deployments) holds
-  for it, and the note `its Package is not in the repository` when the Package
+  `disconnected`), what `agent update` would release to it from its
+  [Space Deployment](#space-deployments) — a Package version, `configuration
+  <name>`, or `removes …` for what it loses; `-` when it is up to date — and the
+  note `its Package is not in the repository` when the Package
   it was last given has left the Package Repository. `--json` prints the same
   rows as JSON.
 - **`agent update <agent-id>`** is the per-Agent rollout act through the

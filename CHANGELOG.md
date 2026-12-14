@@ -32,7 +32,7 @@ its tag exists.
   type, Space, version, health, available update and a note for a Package that
   left the repository, and give one Agent, or each Agent of a Space, the update
   of its Space Deployment. The REST view of an Agent gains `space` and
-  `assigned_package_missing`. The socket's answers may now hold 16 MiB.
+  `assigned_package_missing`. The socket's answers may now hold 64 MiB.
 - **PostgreSQL schema step 2** adds `agents.space` and
   `deployments.managed`; the Server applies it at startup. A Server older than
   0.6.0 does not start on the schema it leaves.

@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 pub const MAX_MESSAGE_BYTES: u64 = 64 * 1024;
 
 /// The most bytes an answer may hold: a list of the Agents of a large fleet is longer than any
-/// request. A reader stops one byte past it.
-pub const MAX_ANSWER_BYTES: u64 = 16 * 1024 * 1024;
+/// request. 64 MiB holds the Server's default ceiling of 100 000 Agents at about 650 bytes a row.
+/// A reader stops one byte past it.
+pub const MAX_ANSWER_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Where `classis-server-cli` looks for the Server's socket unless told otherwise.
 pub const DEFAULT_SOCKET: &str = "/run/classis/admin.sock";
@@ -55,7 +56,9 @@ pub struct AgentRow {
     pub version: String,
     pub connected: bool,
     pub healthy: bool,
-    /// The Packages an update would give it, as `<agent type> <version>`; empty when none.
+    /// What `agent update` would release to it — a Package as `<agent type> <version>`, a
+    /// Configuration as `configuration <name>`, what it loses as `removes …`; empty when it is up
+    /// to date.
     pub update: Vec<String>,
     /// Whether the Package it was last given is no longer in the Package Repository.
     pub package_missing: bool,

@@ -128,6 +128,18 @@ impl Rig {
         .expect("the command ran")
     }
 
+    /// What `agent list --json` shows in the update column of `agent`.
+    async fn update_column(&self, agent: &str) -> Vec<String> {
+        let listed = self.cli(&["agent", "list", "--json"]).await;
+        assert_eq!(listed.code, 0, "{}", listed.err);
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&listed.out).expect("json");
+        let row = rows
+            .into_iter()
+            .find(|row| row["agent"] == agent)
+            .expect("listed");
+        serde_json::from_value(row["update"].clone()).expect("strings")
+    }
+
     fn key_of(&self, name: &str) -> String {
         self.enrolment
             .spaces()
@@ -184,6 +196,11 @@ async fn space_create_creates_the_space_deployment_with_the_space() {
     );
     assert_eq!(deployments.list().len(), 1);
     assert_eq!(rig.cli(&["space", "list"]).await.out, "Prod_EU\n");
+
+    // A Windows device name is a fine Space name, and `space-con` a fine Deployment name.
+    let con = rig.cli(&["space", "create", "con"]).await;
+    assert_eq!(con.code, 0, "{}", con.err);
+    assert!(deployments.get("space-con").is_some_and(|d| d.managed));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -533,6 +550,10 @@ async fn agent_update_releases_the_space_to_the_agent() {
     report_client_agent(&rig.state, &uid, "h-lab", "lab");
     let agent = uid.to_string();
 
+    assert!(
+        rig.update_column(&agent).await.is_empty(),
+        "nothing to give"
+    );
     let nothing = rig.cli(&["agent", "update", &agent]).await;
     assert_eq!(nothing.code, 0, "{}", nothing.err);
     assert_eq!(nothing.out, format!("{agent}: already up to date\n"));
@@ -550,9 +571,15 @@ async fn agent_update_releases_the_space_to_the_agent() {
     rig.state
         .put_deployment_configuration("space-lab", "base")
         .expect("its Configurations are the operator's");
+    assert_eq!(
+        rig.update_column(&agent).await,
+        ["configuration base"],
+        "the list shows what the update releases"
+    );
     let updated = rig.cli(&["agent", "update", &agent]).await;
     assert_eq!(updated.code, 0, "{}", updated.err);
     assert_eq!(updated.out, format!("{agent}: updated\n"));
+    assert!(rig.update_column(&agent).await.is_empty(), "up to date");
     let again = rig.cli(&["agent", "update", "--space", "lab"]).await;
     assert_eq!(again.code, 0, "{}", again.err);
     assert_eq!(again.out, format!("{agent}: already up to date\n"));

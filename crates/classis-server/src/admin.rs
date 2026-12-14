@@ -126,6 +126,7 @@ impl Agents for AdminAgents {
             .into_iter()
             .filter(|agent| space.is_none_or(|space| agent.space == space))
             .map(|agent| AgentRow {
+                update: pending(&agent),
                 agent: agent.instance_uid,
                 agent_type: agent.service_name,
                 host: agent.host,
@@ -135,12 +136,6 @@ impl Agents for AdminAgents {
                 // silent past its heartbeat is as good as gone.
                 connected: agent.connected && !agent.stale,
                 healthy: agent.healthy,
-                update: agent
-                    .pending_packages
-                    .into_iter()
-                    .filter(crate::fleet::PendingPackageView::brings_a_version)
-                    .map(|package| package.display_name)
-                    .collect(),
                 package_missing: agent.assigned_package_missing,
             })
             .collect())
@@ -155,6 +150,37 @@ impl Agents for AdminAgents {
             Err(e) => Err(Refusal(update_refusal(e))),
         }
     }
+}
+
+/// What `agent update` would release to the Agent of `view`, one item each: a Package version
+/// it gains, a Configuration it gains or whose revision changes, and what it loses. Empty exactly
+/// when the update finds it up to date, since both read the one comparison of what its Space
+/// releases now with what it was given.
+fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
+    let gains = |change: &str| matches!(change, "new" | "update");
+    let mut items: Vec<String> = view
+        .pending_packages
+        .iter()
+        .map(|package| {
+            if gains(&package.change) {
+                package.display_name.clone()
+            } else {
+                format!("removes {}", package.display_name)
+            }
+        })
+        .chain(view.pending_configurations.iter().map(|configuration| {
+            if gains(&configuration.change) {
+                format!("configuration {}", configuration.name)
+            } else {
+                format!("removes configuration {}", configuration.name)
+            }
+        }))
+        .collect();
+    if items.is_empty() && !view.pending_deployment.is_empty() {
+        // The same content, released through its Space this time.
+        items.push("release through its Space".to_owned());
+    }
+    items
 }
 
 /// An update's refusal in the words of `classis-server-cli`, which knows Spaces and Agents.

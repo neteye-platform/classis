@@ -304,7 +304,8 @@ pub enum RolloutError {
 pub enum AgentUpdateError {
     /// No Agent of that identity is known.
     UnknownAgent,
-    /// No Deployment claims it — a Server that delivers no Packages has no Space Deployment.
+    /// No Space Deployment claims it: no Deployment does, or only one of the operator's own — a
+    /// Server that delivers no Packages has no Space Deployment.
     NoSpaceDeployment,
     /// A Deployment of the operator's own claims it beside its Space Deployment.
     Conflict(String),
@@ -1119,6 +1120,9 @@ impl AppState {
         let deployment = self
             .deployment_of(record)
             .map_err(E::Conflict)?
+            // A Deployment of the operator's own alone claims an Agent only when its Space has
+            // no Space Deployment; that one is the REST API's to roll out.
+            .filter(|deployment| deployment.managed)
             .ok_or(E::NoSpaceDeployment)?;
         let store = self.package_store().map_err(|_| E::NoSpaceDeployment)?;
         let missing = store.missing_in(&deployment);
@@ -2743,14 +2747,6 @@ pub struct PendingPackageView {
     pub change: String,
 }
 
-impl PendingPackageView {
-    /// Whether the next press gives the Agent this version — `new` or `update` — rather than
-    /// takes away the one it has.
-    pub fn brings_a_version(&self) -> bool {
-        matches!(self.change.as_str(), "new" | "update")
-    }
-}
-
 /// One package's installation state as the REST API and UI see it.
 #[derive(Serialize)]
 pub struct PackageStatusView {
@@ -3716,6 +3712,28 @@ mod tests {
         assert!(late_view.pending_configurations.is_empty());
     }
 
+    /// The per-Agent update of the CLI releases only through a Space Deployment: an Agent that a
+    /// Deployment of the operator's own alone claims is refused, and the REST API's act still
+    /// releases to it.
+    #[test]
+    fn an_agent_update_releases_through_a_space_deployment_alone() {
+        let dir = tempfile::tempdir().expect("tempdir").keep();
+        let state = configuring_fleet(&dir);
+        let uid = InstanceUid::default();
+        state.process(report(&uid, 1), Transport::Http, None);
+        assert_eq!(state.snapshot()[0].pending_configurations[0].change, "new");
+
+        assert_eq!(
+            state.update_agent(&uid),
+            Err(AgentUpdateError::NoSpaceDeployment)
+        );
+        assert!(state.snapshot()[0].assigned_configurations.is_empty());
+        state
+            .rollout_to_agent(&uid, None)
+            .expect("the REST API's act");
+        assert_eq!(state.snapshot()[0].assigned_configurations, ["fleet"]);
+    }
+
     /// A rollout whose store fails part-way leaves disk and memory agreeing: the record it wrote
     /// first is put back as it was, the fleet keeps its assignments, the revision those still pin
     /// stays, and the one nothing pins is collected. The next press, once the store writes again,
@@ -4480,10 +4498,6 @@ mod tests {
                 (id.display_name(), "kept".to_string())
             ],
             "nothing is removed from an Agent the press leaves with no assignment"
-        );
-        assert!(
-            !view.pending_packages[0].brings_a_version(),
-            "a Package the press takes away is no update"
         );
         assert_eq!(state.deployment_reach()["stable"].targeted, 1);
 
