@@ -36,7 +36,14 @@ for binary in "$@"; do
   fi
   newest=$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' <<<"$table" | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
   if [[ -z "$newest" ]]; then
-    echo "$binary: imports no versioned glibc symbol"
+    # A static binary imports no symbol and needs no glibc to load. One that imports symbols but
+    # none at a glibc version is a table this check did not read.
+    if grep -qF '*UND*' <<<"$table"; then
+      echo "$binary: imports symbols but none at a glibc version — not a table this check reads" >&2
+      status=1
+    else
+      echo "$binary: imports no symbol (static), needs no glibc to load"
+    fi
     continue
   fi
   if [[ "$(printf '%s\n%s\n' "$BASELINE" "$newest" | sort -V | tail -n 1)" != "$BASELINE" ]]; then

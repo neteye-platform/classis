@@ -80,8 +80,11 @@ expect "every newer symbol is named" 1 "__libc_start_main@GLIBC_2.34" "$work/new
 symbols text_order "GLIBC_2.3 __ctype_b_loc" "GLIBC_2.28 fcntl64"
 expect "versions compare as versions, not as text" 0 "needs glibc 2.28 at most" "$work/text_order"
 
-symbols unversioned
-expect "a binary with no glibc symbol passes" 0 "imports no versioned glibc symbol" "$work/unversioned"
+symbols unversioned "Base malloc"
+expect "imported symbols with no glibc version fail" 1 "none at a glibc version" "$work/unversioned"
+
+symbols static
+expect "a binary that imports no symbol passes" 0 "imports no symbol (static)" "$work/static"
 
 expect "one failing binary of several fails the check" 1 "needs glibc 2.34" \
   "$work/baseline" "$work/newer"

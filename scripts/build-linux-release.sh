@@ -22,6 +22,13 @@
 #     scripts/build-linux-release.sh <target> <cargo build args...>
 #     scripts/build-linux-release.sh x86_64-unknown-linux-gnu -p classis-agent --bin supervisor
 #
+# The arguments name at least one binary, `--bin <name>` or `--bin=<name>`: only a named binary is
+# checked and copied, so a build that names none is refused before it starts.
+#
+# Of the host's environment, only OPAMP_PRODUCT_VERSION (classis-core's build script) and
+# CARGO_TERM_COLOR reach the build. RUSTFLAGS, CARGO_PROFILE_* and every other cargo variable do
+# not: what the image builds is what the release builds.
+#
 # Environment:
 #   CONTAINER_ENGINE  the command that builds and runs the image (default: podman). Rootless
 #                     podman keeps the files the build writes owned by the caller.
@@ -39,6 +46,20 @@ if (($# < 2)); then
 fi
 TARGET="$1"
 shift
+
+bins=()
+prev=""
+for arg in "$@"; do
+  case "$arg" in
+    --bin=*) bins+=("${arg#--bin=}") ;;
+  esac
+  [[ "$prev" == --bin ]] && bins+=("$arg")
+  prev=$arg
+done
+if ((${#bins[@]} == 0)); then
+  echo "name the binaries to build with --bin <name>: only a named binary is checked and copied" >&2
+  exit 2
+fi
 
 case "$(uname -m)" in
   x86_64) host=x86_64-unknown-linux-gnu ;;
@@ -64,23 +85,26 @@ echo "==> The build image ($image)"
 
 echo "==> cargo build --release --locked --target $TARGET $*"
 mkdir -p "$ROOT/target/glibc-2.28/cargo-home"
+# In a git worktree, `.git` is a file naming the repository's own directory by its absolute
+# path, outside this checkout; it is mounted at that same path, or classis-core's build script
+# finds no repository and refuses to bake a version.
+mounts=(-v "$ROOT:/src")
+common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+if [[ -n "$common" && "$common" != "$ROOT/.git" ]]; then
+  mounts+=(-v "$common:$common")
+fi
+env=(-e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}")
+if [[ -n "${OPAMP_PRODUCT_VERSION:-}" ]]; then
+  env+=(-e OPAMP_PRODUCT_VERSION="$OPAMP_PRODUCT_VERSION")
+fi
 # `label=disable`: SELinux would otherwise have the checkout relabelled for this one container.
 "${ENGINE[@]}" run --rm --security-opt label=disable \
-  -v "$ROOT:/src" \
+  "${mounts[@]}" "${env[@]}" \
   -e CARGO_HOME=/src/target/glibc-2.28/cargo-home \
   -e CARGO_TARGET_DIR=/src/target/glibc-2.28 \
-  -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   "$image" \
   cargo build --release --locked --target "$TARGET" "$@"
 
-bins=()
-while (($#)); do
-  if [[ "$1" == "--bin" && $# -ge 2 ]]; then
-    bins+=("$2")
-    shift
-  fi
-  shift
-done
 built="$ROOT/target/glibc-2.28/$TARGET/release"
 out="$ROOT/target/$TARGET/release"
 mkdir -p "$out"

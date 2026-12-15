@@ -152,6 +152,19 @@ d="$(repo release-actions-cache)"
 release "$d" "- name: Cache" "  uses: actions/cache/restore@v4"
 expect fail "actions/cache in the release" "$d" "a release restores a cache"
 
+d="$(repo release-calls-cached)"
+release "$d" "- run: echo build" "  linux-os:" "    uses: ./.github/workflows/checks.yml"
+workflow "$d" "- uses: actions/checkout@v7" "  with:" "    persist-credentials: false" "- uses: Swatinem/rust-cache@v2"
+expect fail "a cache in a workflow the release calls" "$d" "checks.yml:10: .github/workflows/release.yml calls this workflow, and it restores a cache"
+
+d="$(repo release-calls-uncached)"
+release "$d" "- run: echo build" "  linux-os:" "    uses: ./.github/workflows/checks.yml"
+expect pass "a workflow the release calls, with no cache" "$d"
+
+d="$(repo release-calls-missing)"
+release "$d" "- run: echo build" "  linux-os:" "    uses: ./.github/workflows/gone.yml"
+expect fail "a called workflow that does not exist" "$d" "calls .github/workflows/gone.yml, which does not exist"
+
 d="$(repo cache-elsewhere)"
 workflow "$d" "- uses: actions/checkout@v7" "  with:" "    persist-credentials: false" "- uses: Swatinem/rust-cache@v2"
 expect pass "a cache outside the release is not this check's" "$d"

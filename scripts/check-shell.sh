@@ -34,7 +34,7 @@ fi
 
 scripts=()
 while IFS= read -r f; do scripts+=("$f"); done \
-  < <(find "$ROOT" -type f \( -name '*.sh' -o -path "$ROOT/.githooks/*" -o -path "$ROOT/packaging/linux/*" \) -not -path '*/.git/*' | sort)
+  < <(find "$ROOT" -type f \( -name '*.sh' -o -path "$ROOT/.githooks/*" -o -path "$ROOT/packaging/linux/*" \) -not -path '*/.git/*' -not -path "$ROOT/target/*" | sort)
 
 if ((${#scripts[@]} == 0)); then
   echo "No shell scripts found."
