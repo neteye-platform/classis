@@ -574,6 +574,10 @@ that alters one edits its line here ([`AGENTS.md`
   `classisctl package repository` after every signature verified up to the
   Package Roots; a deployment copies it into a directory the Server reads, and
   nothing writes a repository at run time.
+- Every shipped Linux binary is built natively per architecture in an
+  AlmaLinux 8 container pinned by digest, so it needs glibc 2.28 (RHEL 8) at
+  most; every pull request and release installs the Client built that way on
+  each Linux OS version of the support matrix, in a container booting systemd.
 - Every GitHub Action is pinned to a commit SHA, and Renovate keeps it and every
   Cargo dependency current.
 - The Dev Container mounts no host Docker socket, and its Features are locked.

@@ -196,7 +196,8 @@ for _ in $(seq 1 60); do
   kill -0 "$SERVER_PID" 2>/dev/null || fail "the Server exited"
   sleep 1
 done
-curl -fsS "http://127.0.0.1:$AGENT_PORT/v1/install.sh" >/dev/null || fail "the Server did not start"
+curl -fsS "http://127.0.0.1:$AGENT_PORT/v1/install.sh" >/dev/null && [[ -S "$WORK/admin.sock" ]] \
+  || fail "the Server did not start"
 
 step "Start the TLS proxy on $PUBLIC_URL"
 cat >"$WORK/nginx.conf" <<EOF
@@ -275,6 +276,11 @@ step "Run the install command on $OS"
 in_os sh -c "$install_command" || fail "the install command failed"
 
 step "The classis service runs"
+# Polled: `enrol` starts the service, which may still be activating when it returns.
+for _ in $(seq 1 30); do
+  in_os systemctl is-active --quiet classis && break
+  sleep 1
+done
 in_os systemctl is-active classis || fail "the classis service is not active"
 in_os /usr/bin/classis --version
 

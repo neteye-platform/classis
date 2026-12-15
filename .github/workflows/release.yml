@@ -456,17 +456,25 @@ jobs:
           # is built from the sources and the lockfile, not from a target/ or ~/.cargo/bin other
           # runs wrote.
           persist-credentials: false
+      # The Client and the operator tool run on the operator's hosts, so they are built in the
+      # glibc 2.28 environment of packaging/container/build.Containerfile, through the script the
+      # per-OS test of every pull request builds its Client with; each build also checks that its
+      # binary needs no glibc newer than 2.28. One package per build, so no package's features
+      # reach another's binary. The Server and its CLI ship in an image that carries its own glibc,
+      # and are built on the runner.
       - name: Add the target
         run: rustup target add ${{ matrix.target }}
+      - name: Install podman
+        run: command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
       - name: Build the Client
-        run: cargo build --release -p classis-agent --bin supervisor --target ${{ matrix.target }} --locked
-      # A host build: it runs here, on this runner, to pack the artifacts.
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-agent --bin supervisor
+      # A host build: it runs here, on this runner, to pack the artifacts, and ships nowhere.
       - name: Build the packer
         run: cargo build --release -p classis-tools --bin classisctl --locked
       # A target build: the program this row publishes.
       - name: Build the operator tool
         if: matrix.operator_tool
-        run: cargo build --release -p classis-tools --bin classisctl --target ${{ matrix.target }} --locked
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-tools --bin classisctl
       # A target build: the Server, which ships in the image and nowhere else.
       - name: Build the Server
         if: matrix.os == 'linux'
@@ -1402,10 +1410,18 @@ jobs:
           echo "pushed $PACKAGES_IMAGE@$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
+  # The archives `build` packed, installed with `install.sh` on every Linux OS version of the
+  # support matrix, on both architectures, before anything is published. A dry run runs it too.
+  linux-os:
+    needs: [version, build]
+    uses: ./.github/workflows/linux-os.yml
+    with:
+      archive_stem: supervisor_${{ needs.version.outputs.version }}_linux_
+
   publish:
     # A dry run builds and packs everything and stops here, so it attests nothing.
     if: needs.version.outputs.publish == 'true'
-    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi]
+    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi, linux-os]
     runs-on: ubuntu-latest
     # The only job that may attest. It checks out no code
     # and builds nothing; its only actions are download-artifact and attest, and every other step,

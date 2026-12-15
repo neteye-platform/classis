@@ -5,9 +5,9 @@ name: Linux OS
 # enrol-command` prints, in a container of that OS that boots systemd, and passes when the Agent
 # shows as healthy. The OS versions are the rows of that script (`--list`), not a list here.
 #
-# On a pull request and on `main`, the Client is built as the release builds it. A release calls
-# this workflow with the name of its own archives, and the test then installs the very archives it
-# publishes.
+# On a pull request and on `main`, the Client is built by scripts/build-linux-release.sh, the
+# glibc 2.28 build the release runs. A release calls this workflow with the name of its own
+# archives, and the test then installs the very archives it publishes.
 #
 # The job `result` is the one status check to require: its name does not change when a row of the
 # matrix is added. A row that fails names its step: "Prepare the <os> image" is the package mirror
@@ -67,14 +67,14 @@ jobs:
           # The baked version is resolved from the repository's tags, as the release resolves it.
           fetch-depth: 0
           persist-credentials: false
-      # Not when a release calls this: what a release runs is built from the sources alone.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: inputs.archive_stem == ''
+      # No cache, as in the release, which calls this workflow: what the test runs is built from
+      # the sources and the lockfile alone.
       - name: Install podman
-        run: command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
-      - name: Build the Client
         if: inputs.archive_stem == ''
-        run: cargo build --release --locked -p classis-agent --bin supervisor --target ${{ matrix.target }}
+        run: command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Build the Client in the glibc 2.28 environment
+        if: inputs.archive_stem == ''
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-agent --bin supervisor
       - name: Build the test tools
         run: |
           set -euo pipefail

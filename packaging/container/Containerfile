@@ -16,7 +16,8 @@
 #       -f packaging/container/Containerfile image
 #
 # The base carries glibc, libgcc_s, CA certificates and time zone data, and no shell and no package
-# manager. Debian 13's glibc is newer than the build runner's, so a binary built there loads. The
+# manager. Debian 13's glibc is newer than the 2.28 of the build environment
+# (packaging/container/build.Containerfile), so a binary built there loads. The
 # tag is named for the reader and the digest is what is pulled; a new digest arrives by a reviewed
 # commit.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
