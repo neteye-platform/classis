@@ -201,6 +201,7 @@ async fn a_configuration_takes_no_selector_and_has_no_rollout_of_its_own() {
 /// Over the wire: saving proposes, the Deployment's rollout act
 /// distributes — for the channel or per Agent — and a later edit waits as `update` until the next
 /// act pins it.
+/// Verifies: G-5
 #[tokio::test]
 async fn a_configuration_waits_until_it_is_rolled_out() {
     let server = spawn().await;
@@ -627,7 +628,6 @@ fn urlencoding(s: &str) -> String {
     s.replace(' ', "%20")
 }
 
-/// Verifies: G-5
 #[test]
 fn the_openapi_document_describes_the_contract() {
     let document = serde_json::to_value(classis_server::api::openapi_for_tests())
@@ -667,8 +667,6 @@ fn the_openapi_document_describes_the_contract() {
         silent.is_empty(),
         "responses without a description: {silent:?}"
     );
-    // Deployments and entry signatures are part of the contract — a portal
-    // generates against this document, and a route it cannot see is a route it cannot call.
     for route in [
         "/api/v1/deployments",
         "/api/v1/deployments/{name}",
@@ -694,8 +692,7 @@ fn the_openapi_document_describes_the_contract() {
         "no package route still carries a name segment: {:?}",
         paths.keys().collect::<Vec<_>>()
     );
-    // Forgetting an Agent is part of the contract a portal generates against, and the
-    // description is where the "reaches no host" caveat has to be readable.
+    // Forgetting an Agent must not imply that the Server changes anything on the host.
     let forget = &paths["/api/v1/agents/{instance_uid}"]["delete"];
     assert!(forget.is_object(), "DELETE on an Agent is described");
     assert!(

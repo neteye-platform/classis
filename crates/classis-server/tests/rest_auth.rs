@@ -133,7 +133,6 @@ async fn a_credential_in_the_server_url_authenticates() {
     assert_eq!(response.status(), 200);
 }
 
-/// Verifies: G-5
 #[tokio::test]
 async fn the_operator_plane_serves_neither_the_ui_nor_the_openapi_document() {
     let open = support::spawn().await;
