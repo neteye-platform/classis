@@ -339,7 +339,7 @@ effective configuration into its Agent. Configuration targeting composes each
 Agent's Remote configuration from the named Configurations its Deployment
 released to it — the Deployment's Selector aims, a Configuration's Agent type
 fits — delivered as named `AgentConfigMap` entries, hash-gated per Agent, with
-the whole model exposed through the OpenAPI-described REST API v1. On top of
+the whole model exposed through the REST API v1. On top of
 that loop sit the server-initiated restart command, periodic heartbeats on both
 transports, available-components relaying from the Managed Process, and
 duplicate-`instance_uid` handling with per-connection disconnect scoping. The

@@ -4,7 +4,7 @@
 
 The Server is the control plane: it holds the configuration the fleet should
 run, tracks what every Agent reports back, distributes software, and exposes all
-of it as an OpenAPI-described REST API. It runs on Linux, as an ordinary
+of it through a REST API. It runs on Linux, as an ordinary
 foreground process — unlike the Client, it does not install itself as a service.
 
 - [What the Server does](#what-the-server-does)

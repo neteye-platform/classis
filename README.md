@@ -8,8 +8,8 @@
 
 **Classis** is a Rust implementation of OpenTelemetry
 [OpAMP](https://opentelemetry.io/docs/specs/opamp/)-based fleet management: an
-API-first **Server** that manages a fleet over the protocol and exposes an
-OpenAPI-described REST API for any UI or portal, and a **Client** that
+API-first **Server** that manages a fleet over the protocol and exposes a
+REST API for any UI or portal, and a **Client** that
 supervises many managed processes at once — OpenTelemetry Collectors and,
 through plugins, foreign agents that do not speak OpAMP. The work is driven by
 a written **specification** ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))
@@ -53,8 +53,8 @@ Collectors **and** agents that were never built to speak OpAMP:
 
 - **Server** — an API-first control plane (Linux). It holds the configuration
   the fleet should run, tracks what each agent reports back, and only
-  reconfigures an agent whose configuration actually differs. Its contract is an
-  **OpenAPI-described REST API**, so any UI or portal can read the fleet's state
+  reconfigures an agent whose configuration actually differs. Its contract is a
+  **REST API**, so any UI or portal can read the fleet's state
   and change what it runs. The Server ships no fleet UI. Operators manage
   Spaces and list or update Agents with `classis-server-cli` over the Server's
   local socket.
@@ -92,7 +92,7 @@ The picture keeps the shape of the
 [OpAMP reference architecture](https://opentelemetry.io/docs/specs/opamp/) — a
 supervisor owning a Collector, exchanging OpAMP with a backend — and extends it
 with what makes Classis different: an **API-first Server** on two listeners,
-whose contract is an OpenAPI REST API, a single **Client**, **Supervisors**
+whose contract is a REST API, a single **Client**, **Supervisors**
 whose compiled-in kinds each know their agent behind a hexagonal core — each
 exposing a **Supervisor Endpoint** for a Collector that speaks the protocol
 itself — and a **Connection Pool** that carries many Agents over few
