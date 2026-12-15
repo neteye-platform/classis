@@ -24,6 +24,10 @@ use opamp::proto::AgentDescription;
 /// The key prefix only the Server fills.
 pub const RESERVED_PREFIX: &str = "fleet.";
 
+/// The attribute the Server sets on every Agent to the Space of its host. An Agent cannot report
+/// it, and a Selector can match it.
+pub const SPACE_KEY: &str = "fleet.space";
+
 /// The attribute prefix only a Client's own Agent reports, which recognises
 /// it as the Client Agent.
 pub const CLIENT_KIND_PREFIX: &str = "supervisor.kind.";
@@ -88,6 +92,8 @@ pub struct Sources<'a> {
     pub own: &'a BTreeMap<String, String>,
     /// The labels of its Client Agent.
     pub inherited: &'a BTreeMap<String, String>,
+    /// The Space of the host it arrived over, which the Server sets as [`SPACE_KEY`].
+    pub space: Option<&'a str>,
 }
 
 impl Sources<'_> {
@@ -97,6 +103,7 @@ impl Sources<'_> {
     pub fn adds_nothing(&self) -> bool {
         self.own.is_empty()
             && self.inherited.is_empty()
+            && self.space.is_none()
             && !self.reported.is_some_and(|description| {
                 description
                     .identifying_attributes
@@ -109,7 +116,7 @@ impl Sources<'_> {
 
 /// The description a Selector is matched against: what the Agent reported
 /// without its `fleet.*` attributes, its own labels and then its Client Agent's — each key from
-/// the first source that has it.
+/// the first source that has it — and the Server's [`SPACE_KEY`].
 ///
 /// Reported wins over every label. The API refuses a colliding key up front, so this is the second
 /// line rather than the first — but it is the one that holds when an Agent *starts* reporting a
@@ -143,6 +150,11 @@ pub fn effective_description(sources: &Sources<'_>) -> Option<AgentDescription> 
         effective
             .non_identifying_attributes
             .push(opamp::attributes::string_attr(key, value));
+    }
+    if let Some(space) = sources.space {
+        effective
+            .non_identifying_attributes
+            .push(opamp::attributes::string_attr(SPACE_KEY, space));
     }
     Some(effective)
 }
@@ -216,6 +228,7 @@ mod tests {
             reported: description,
             own,
             inherited: &NONE,
+            space: None,
         })
     }
 
@@ -295,6 +308,7 @@ mod tests {
             reported: Some(&reported),
             own: &own,
             inherited: &inherited,
+            space: None,
         };
         let effective = effective_description(&sources).expect("some");
         let matches =

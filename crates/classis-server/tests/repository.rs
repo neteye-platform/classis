@@ -819,3 +819,201 @@ async fn the_binary_reads_the_repository_its_configuration_names() {
         Started::Serving(..) => panic!("records holding an uploaded Package started"),
     }
 }
+
+/// A Space created on a Server with a Package Repository gets a Space Deployment holding the
+/// newest Package of each Agent type, by SemVer precedence, that is a release and signed on every
+/// entry. A Server started again on a repository with a newer one puts that one into it, and
+/// releases nothing.
+#[test]
+fn a_space_deployment_holds_the_newest_packages_of_the_repository() {
+    let records = tempfile::tempdir().expect("records");
+    let root = tempfile::tempdir().expect("repository");
+    let artifact: &[(&str, &str, &[u8])] = &[("linux", "amd64", b"build")];
+    for version in ["1.2.0", "1.10.0", "1.9.9", "1.11.0-rc.1"] {
+        publish(root.path(), version, artifact);
+    }
+    publish_unsigned(root.path(), "1.12.0");
+    publish_as(root.path(), "supervisor", "0.5.0", artifact);
+    classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
+    let spaces = classis_server::spaces::Spaces::new(
+        classis_server::Records::Files(records.path().to_path_buf())
+            .spaces()
+            .expect("the spaces"),
+    );
+    let held = |state: &AppState| {
+        state
+            .deployment_store()
+            .expect("deliveries")
+            .get("space-lab")
+            .expect("the space deployment")
+            .packages
+            .values()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    let state = state_on(records.path(), root.path());
+    classis_server::spaces::create_space(&state, &spaces, "lab").expect("the space");
+    assert_eq!(
+        held(&state),
+        [
+            format!("{}@1.10.0", support::AGENT_TYPE),
+            "supervisor@0.5.0".to_string()
+        ]
+    );
+    drop(state);
+
+    publish(root.path(), "2.0.0", artifact);
+    let state = state_on(records.path(), root.path());
+    assert_eq!(held(&state)[0], format!("{}@1.10.0", support::AGENT_TYPE));
+    state.refresh_space_deployments().expect("refresh");
+    assert_eq!(held(&state)[0], format!("{}@2.0.0", support::AGENT_TYPE));
+    let reopened = state_on(records.path(), root.path());
+    assert_eq!(
+        held(&reopened)[0],
+        format!("{}@2.0.0", support::AGENT_TYPE),
+        "the refresh is persisted"
+    );
+}
+
+/// Writes the Package `version` of the test fleet's Agent type for linux/amd64 with no signature.
+fn publish_unsigned(root: &Path, version: &str) {
+    let artifact: &[u8] = b"unsigned build";
+    let hash = Sha256::digest(artifact);
+    put(root, &format!("blobs/{}", hex::encode(hash)), artifact);
+    let manifest = serde_json::json!({
+        "agent_type": support::AGENT_TYPE,
+        "version": version,
+        "entries": [{
+            "os": "linux",
+            "arch": "amd64",
+            "sha256": hex::encode(hash),
+            "size": artifact.len(),
+        }],
+    });
+    put(
+        root,
+        &format!("packages/{}@{version}.json", support::AGENT_TYPE),
+        &serde_json::to_vec_pretty(&manifest).expect("manifest"),
+    );
+}
+
+/// The per-Agent update of `classis-server-cli` gives an Agent of a Space the Package of its Space
+/// Deployment, refuses a Package the repository no longer holds by name, marks the Agent whose
+/// Package left the repository, and the refresh puts no unsigned Package in its place.
+#[test]
+fn an_agent_update_refuses_a_package_that_left_the_repository() {
+    use classis_server::fleet::{AgentUpdateError, Host, Transport};
+    let records = tempfile::tempdir().expect("records");
+    let root = tempfile::tempdir().expect("repository");
+    publish(root.path(), "1.0.0", &[("linux", "amd64", b"build")]);
+    classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
+    let spaces = classis_server::spaces::Spaces::new(
+        classis_server::Records::Files(records.path().to_path_buf())
+            .spaces()
+            .expect("the spaces"),
+    );
+    let uid = InstanceUid::default();
+    let view = |state: &AppState| {
+        state
+            .snapshot()
+            .into_iter()
+            .find(|view| view.instance_uid == uid.to_string())
+            .expect("in the view")
+    };
+    {
+        let state = state_on(records.path(), root.path());
+        classis_server::spaces::create_space(&state, &spaces, "lab").expect("the space");
+        state.process_for_host(
+            agent_report(&uid, 1, None),
+            Transport::Http,
+            None,
+            Some(Host {
+                id: "h-lab",
+                space: "lab",
+            }),
+        );
+        assert_eq!(
+            view(&state).pending_packages.len(),
+            1,
+            "the update is pending"
+        );
+        state.update_agent(&uid).expect("updated");
+        assert_eq!(
+            view(&state).assigned_package,
+            format!("{}@1.0.0", support::AGENT_TYPE)
+        );
+        assert!(!view(&state).assigned_package_missing);
+        assert_eq!(state.update_agent(&uid), Err(AgentUpdateError::UpToDate));
+    }
+
+    std::fs::remove_file(
+        root.path()
+            .join(format!("packages/{}@1.0.0.json", support::AGENT_TYPE)),
+    )
+    .expect("take the Package out of the repository");
+    publish_unsigned(root.path(), "2.0.0");
+    let state = state_on(records.path(), root.path());
+    assert!(view(&state).assigned_package_missing, "marked");
+    let Err(AgentUpdateError::NotInRepository(missing)) = state.update_agent(&uid) else {
+        panic!("not refused for the missing Package");
+    };
+    assert!(missing[0].contains("1.0.0"), "{missing:?}");
+
+    // A Package with an unsigned entry is no candidate: the refresh takes the missing one out and
+    // puts nothing in its place.
+    state.refresh_space_deployments().expect("refresh");
+    assert!(state
+        .deployment_store()
+        .expect("deliveries")
+        .get("space-lab")
+        .expect("the space deployment")
+        .packages
+        .is_empty());
+    // A Space that holds nothing gives nothing, and does not clear what the Agent was given.
+    assert_eq!(
+        state.update_agent(&uid),
+        Err(AgentUpdateError::NothingToGive)
+    );
+    assert_eq!(
+        view(&state).assigned_package,
+        format!("{}@1.0.0", support::AGENT_TYPE)
+    );
+}
+
+/// An Agent that runs a newer version than the Package of its Space — one installed by hand —
+/// is up to date for `agent update`, not refused: the Package is no upgrade for it.
+#[test]
+fn an_agent_newer_than_its_space_is_up_to_date() {
+    use classis_server::fleet::{AgentUpdateError, Host, Transport};
+    let records = tempfile::tempdir().expect("records");
+    let root = tempfile::tempdir().expect("repository");
+    publish(root.path(), "1.0.0", &[("linux", "amd64", b"build")]);
+    classis_server::fs::open_data_dir(records.path(), true).expect("the data directory");
+    let spaces = classis_server::spaces::Spaces::new(
+        classis_server::Records::Files(records.path().to_path_buf())
+            .spaces()
+            .expect("the spaces"),
+    );
+    let state = state_on(records.path(), root.path());
+    classis_server::spaces::create_space(&state, &spaces, "lab").expect("the space");
+    let uid = InstanceUid::default();
+    let mut report = agent_report(&uid, 1, None);
+    report
+        .agent_description
+        .as_mut()
+        .expect("described")
+        .identifying_attributes
+        .push(opamp::attributes::string_attr("service.version", "2.0.0"));
+    state.process_for_host(
+        report,
+        Transport::Http,
+        None,
+        Some(Host {
+            id: "h-lab",
+            space: "lab",
+        }),
+    );
+
+    assert_eq!(state.update_agent(&uid), Err(AgentUpdateError::UpToDate));
+}

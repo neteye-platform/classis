@@ -28,7 +28,7 @@ use tracing::{debug, error, info};
 
 use crate::agent_rate::{AgentRate, Subject};
 use crate::enrolment::{Enrolment, SessionWatch, ENROL_PATH, TOKEN_PATH};
-use crate::fleet::{bad_request, unavailable, AppState, ConnId, Transport};
+use crate::fleet::{bad_request, unavailable, AppState, ConnId, Host, Transport};
 
 /// The endpoint path the Baseline names as the default, and the protobuf media type it requires —
 /// both from the shared crate, because the Supervisor Endpoint serves the same protocol.
@@ -40,6 +40,8 @@ pub use opamp::endpoint::{OPAMP_PATH, PROTOBUF_CONTENT_TYPE};
 #[derive(Clone, Debug)]
 pub struct Proofs {
     pub host: String,
+    /// The Space of the host.
+    pub space: String,
 }
 
 /// What a message past the limit is answered.
@@ -84,6 +86,7 @@ async fn admit_request(
             );
             request.extensions_mut().insert(Proofs {
                 host: admitted.client_id,
+                space: admitted.space,
             });
             if let Some(watch) = admitted.watch {
                 request.extensions_mut().insert(watch);
@@ -275,6 +278,8 @@ struct Carrier {
     seen: Vec<InstanceUid>,
     /// The host the connection arrived over.
     host: String,
+    /// The Space of that host.
+    space: String,
     /// Where the connection comes from.
     peer: Option<IpAddr>,
     /// Who its messages are counted for.
@@ -389,6 +394,7 @@ impl Handler for Fleet {
                 seen: Vec::new(),
                 subject: Subject::Host(proofs.host.clone()),
                 host: proofs.host,
+                space: proofs.space,
                 peer,
                 ended,
             },
@@ -400,9 +406,15 @@ impl Handler for Fleet {
         if self.over_rate(carrier, Some(&report.instance_uid)) {
             return Reply::Send(unavailable(&report.instance_uid, THROTTLED));
         }
-        let outcome =
-            self.0
-                .process_for_host(report, carrier.transport, carrier.conn, Some(&carrier.host));
+        let outcome = self.0.process_for_host(
+            report,
+            carrier.transport,
+            carrier.conn,
+            Some(Host {
+                id: &carrier.host,
+                space: &carrier.space,
+            }),
+        );
         if let (Some(uid), Some(_)) = (outcome.uid, carrier.conn) {
             if outcome.disconnected {
                 carrier.seen.retain(|s| s != &uid);

@@ -30,6 +30,8 @@ pub trait Spaces: Send + Sync + 'static {
     /// The current key of the Space `name`.
     fn key(&self, name: &str) -> Result<String, Refusal>;
 
-    /// The public endpoint hosts reach the Server at.
-    fn endpoint(&self) -> Result<String, Refusal>;
+    /// The public endpoint hosts reach the Server at: `url` when the operator gave one, the
+    /// Server's own `public_url` otherwise. Refused when the given URL is unfit, or when neither
+    /// is there.
+    fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal>;
 }

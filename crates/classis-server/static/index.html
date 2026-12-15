@@ -1573,7 +1573,7 @@
           }).join("");
           return `
           <tr class="agent${d.name === currentDep ? " current" : ""}" data-name="${esc(d.name)}">
-            <td><a class="name" href="#">${esc(d.name)}</a></td>
+            <td><a class="name" href="#">${esc(d.name)}</a>${d.managed ? ` <span class="pill gray" title="the Space Deployment of a Space, which the Server keeps: its selector and its packages are the Server's, its configurations are yours">space</span>` : ""}</td>
             <td>${esc(selectorText(d.selector))}</td>
             <td><div class="chips">${pkgs || `<span class="chip">no packages</span>`}</div></td>
             <td><div class="chips">${(d.configurations || []).map((c) => `<span class="chip">${esc(c)}</span>`).join("") || `<span class="chip">no configurations</span>`}</div></td>
@@ -1604,6 +1604,8 @@
       // Every package with all its entries, one row each: platform, size, the full SHA-256 and the
       // entry's signature state — read here, written on the Packages tab.
       function renderDepPackages(d) {
+        // A Space Deployment's packages are the Server's: shown, never taken out here.
+        const kept = Boolean(d && d.managed);
         $("dep-packages").innerHTML = depHeld(d).map((h) => {
           const p = packages.find((x) => x.agent_type === h.type && x.version === h.version);
           const entries = p ? p.entries || [] : [];
@@ -1614,7 +1616,8 @@
           const complete = entries.length && signedCount === entries.length;
           return `<div class="dep-pkg-head"><b>${esc(h.display_name)}</b>`
             + `<span class="pill ${complete ? "green" : "amber"}" title="${complete ? "every entry is signed" : "an unsigned entry is offered to nobody, and the channel is not rolled out while one is left — sign it on the Packages tab"}">${signedCount} of ${entries.length} signed</span>`
-            + `<span class="dep-pkg-del" data-type="${esc(h.type)}" data-version="${esc(h.version)}" style="cursor: pointer; font-weight: 700;" title="Take this package out of the channel. Nothing is uninstalled.">✕</span></div>`
+            + (kept ? "" : `<span class="dep-pkg-del" data-type="${esc(h.type)}" data-version="${esc(h.version)}" style="cursor: pointer; font-weight: 700;" title="Take this package out of the channel. Nothing is uninstalled.">✕</span>`)
+            + `</div>`
             + `<div class="chips entry-list">${rows}</div>`;
         }).join("") || `<span class="chip">no packages</span>`;
       }
@@ -1642,10 +1645,19 @@
         $("dep-name").value = d ? d.name : "";
         $("dep-name").disabled = !creatingDep;
         $("dep-selector").value = d ? selectorText(d.selector) : "";
+        // A Space Deployment is the Server's: its selector, its packages and its life are read-only
+        // here, and only its configurations are the operator's.
+        const kept = Boolean(d && d.managed);
         $("dep-state").textContent = !d
           ? "will be saved with its packages and configurations — nothing reaches an agent until the rollout press"
-          : "saved — the rollout press on its row is what distributes; editing it changes only what is proposed";
-        $("dep-delete").disabled = creatingDep;
+          : kept
+            ? `the Space Deployment of Space ${d.selector["fleet.space"]}, which the Server keeps — it puts the newest package of the repository in at startup; only its configurations are yours to change`
+            : "saved — the rollout press on its row is what distributes; editing it changes only what is proposed";
+        $("dep-selector").disabled = kept;
+        $("dep-package-pick").disabled = kept;
+        $("dep-package-add").disabled = kept;
+        $("dep-ok").disabled = kept;
+        $("dep-delete").disabled = creatingDep || kept;
         renderDepPackages(d);
         renderDepConfigs(d);
         // The picker offers what the store holds; the Server refuses a package nobody uploaded.

@@ -1851,7 +1851,7 @@ async fn download_package(
     // names no host, and is offered nothing: the same answer, so a route mounted without
     // admission serves nothing.
     let peer = crate::transport::peer_ip(&request);
-    let Some(crate::transport::Proofs { host }) = request.extensions().get() else {
+    let Some(crate::transport::Proofs { host, .. }) = request.extensions().get() else {
         error!(
             event = "admission.missing",
             peer = peer.map(tracing::field::display),
@@ -2077,6 +2077,10 @@ struct DeploymentView {
     /// Agents this channel matches that **another Deployment matches too**. They are offered nothing
     /// new until an operator narrows a Selector, and they are not in `claiming_agents`.
     conflicting_agents: usize,
+    /// Whether it is the Space Deployment of a Space (`space-<space>`, aimed at `fleet.space`),
+    /// which the Server keeps: its Selector and its Packages are refused `409` to a write, and
+    /// so is its deletion. Its Configurations are the operator's.
+    managed: bool,
 }
 
 /// One Package a Deployment holds. Its entries and their signatures are the Package's own
@@ -2136,6 +2140,7 @@ impl DeploymentView {
             claiming_agents: reach.claiming,
             targeted_agents: reach.targeted,
             conflicting_agents: reach.conflicting,
+            managed: deployment.managed,
         }
     }
 }
@@ -2253,8 +2258,9 @@ async fn get_deployment(State(state): State<Arc<AppState>>, Path(name): Path<Str
     request_body = DeploymentSpec,
     responses(
         (status = 200, description = "The stored Deployment — distributed to nobody until rolled out", body = DeploymentView),
-        (status = 400, description = "Invalid name, or a Selector that names no pair", body = ErrorBody),
-        (status = 404, description = "Package delivery is not configured", body = ErrorBody)
+        (status = 400, description = "Invalid name, a name with the prefix `space-` reserved for the Space Deployments, or a Selector that names no pair", body = ErrorBody),
+        (status = 404, description = "Package delivery is not configured", body = ErrorBody),
+        (status = 409, description = "It is a Space Deployment, whose Selector the Server keeps", body = ErrorBody)
     )
 )]
 async fn put_deployment(
@@ -2283,7 +2289,7 @@ async fn put_deployment(
     responses(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "An Agent's assignment still names this Deployment")
+        (status = 409, description = "An Agent's assignment still names this Deployment, or it is a Space Deployment, which lives as long as its Space")
     )
 )]
 async fn delete_deployment(
@@ -2311,7 +2317,8 @@ async fn delete_deployment(
     responses(
         (status = 200, description = "The re-aimed Deployment", body = DeploymentView),
         (status = 400, description = "A Selector that names no pair", body = ErrorBody),
-        (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody)
+        (status = 404, description = "No such Deployment, or package delivery is not configured", body = ErrorBody),
+        (status = 409, description = "It is a Space Deployment, whose Selector the Server keeps", body = ErrorBody)
     )
 )]
 async fn put_deployment_selector(
@@ -2349,7 +2356,7 @@ async fn put_deployment_selector(
         (status = 200, description = "The Deployment, with the Package", body = DeploymentView),
         (status = 400, description = "Invalid Agent type or version", body = ErrorBody),
         (status = 404, description = "No such Deployment or Package, or package delivery is not configured", body = ErrorBody),
-        (status = 409, description = "The Deployment already holds a Package for this Agent type", body = ErrorBody)
+        (status = 409, description = "The Deployment already holds a Package for this Agent type, or it is a Space Deployment, whose Packages the Server keeps", body = ErrorBody)
     )
 )]
 async fn put_deployment_package(
@@ -2392,7 +2399,8 @@ async fn put_deployment_package(
     responses(
         (status = 200, description = "The Deployment, without the Package", body = DeploymentView),
         (status = 400, description = "Invalid Agent type or version", body = ErrorBody),
-        (status = 404, description = "No such Deployment or Package in it, or package delivery is not configured", body = ErrorBody)
+        (status = 404, description = "No such Deployment or Package in it, or package delivery is not configured", body = ErrorBody),
+        (status = 409, description = "It is a Space Deployment, whose Packages the Server keeps", body = ErrorBody)
     )
 )]
 async fn delete_deployment_package(

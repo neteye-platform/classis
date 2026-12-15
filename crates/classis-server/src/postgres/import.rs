@@ -400,6 +400,7 @@ mod tests {
                 selector: BTreeMap::from([("fleet.ring".to_string(), "stable".to_string())]),
                 packages: BTreeMap::from([(id.agent_type.clone(), id.clone())]),
                 configurations: BTreeSet::from(["base".to_string()]),
+                managed: false,
             })
             .expect("deployment");
         let (sha256, size) = fs::FsBlobStore::open(root)

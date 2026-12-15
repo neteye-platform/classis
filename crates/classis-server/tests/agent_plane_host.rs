@@ -302,6 +302,7 @@ async fn a_websocket_session_without_its_watch_is_refused() {
     let plane = classis_server::agent_app_unadmitted_for_tests(state.clone()).layer(
         axum::Extension(classis_server::transport::Proofs {
             host: "h1".to_string(),
+            space: "lab".to_string(),
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

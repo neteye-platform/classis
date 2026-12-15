@@ -1,5 +1,8 @@
-//! The install command the operator pastes on a host. The scripts take the
-//! endpoint and the key and never a Space, since the key names it.
+//! What `classis-server-cli` prints: the install command the operator pastes on a host — the
+//! scripts take the endpoint and the key and never a Space, since the key names it — and the
+//! Agents.
+
+use crate::protocol::{AgentRow, UpdateOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -37,6 +40,75 @@ pub fn install_command(endpoint: &str, key: &str, os: Os) -> String {
                 "{tls}& ([scriptblock]::Create((Invoke-RestMethod -Uri '{endpoint}/v1/install.ps1' -MaximumRedirection 0))) -Url '{endpoint}' -Key '{key}'"
             )
         }
+    }
+}
+
+/// The Agents as a table: one header line, then one line per Agent, the columns padded to their
+/// widest cell and parted by two spaces.
+pub fn agent_table(agents: &[AgentRow]) -> String {
+    let mut rows: Vec<[String; 8]> = vec![[
+        "AGENT".to_owned(),
+        "TYPE".to_owned(),
+        "HOST".to_owned(),
+        "SPACE".to_owned(),
+        "VERSION".to_owned(),
+        "HEALTH".to_owned(),
+        "UPDATE".to_owned(),
+        "NOTE".to_owned(),
+    ]];
+    rows.extend(agents.iter().map(|agent| {
+        [
+            agent.agent.clone(),
+            agent.agent_type.clone(),
+            agent.host.clone(),
+            agent.space.clone(),
+            agent.version.clone(),
+            health(agent).to_owned(),
+            if agent.update.is_empty() {
+                "-".to_owned()
+            } else {
+                format!("available: {}", agent.update.join(", "))
+            },
+            if agent.package_missing {
+                "its Package is not in the repository".to_owned()
+            } else {
+                String::new()
+            },
+        ]
+    }));
+    let mut widths = [0; 8];
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut table = String::new();
+    for row in rows {
+        let line = row
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| format!("{cell:width$}"))
+            .collect::<Vec<_>>()
+            .join("  ");
+        table.push_str(line.trim_end());
+        table.push('\n');
+    }
+    table
+}
+
+fn health(agent: &AgentRow) -> &'static str {
+    match (agent.connected, agent.healthy) {
+        (false, _) => "disconnected",
+        (true, true) => "healthy",
+        (true, false) => "unhealthy",
+    }
+}
+
+/// The line `agent update` prints for one Agent.
+pub fn updated(agent: &str, outcome: UpdateOutcome) -> String {
+    match outcome {
+        UpdateOutcome::Updated => format!("{agent}: updated"),
+        UpdateOutcome::UpToDate => format!("{agent}: already up to date"),
     }
 }
 

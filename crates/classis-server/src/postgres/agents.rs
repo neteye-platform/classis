@@ -180,7 +180,7 @@ impl AgentStore for PgAgentStore {
 const COLUMNS: &str = "instance_uid, sequence_num, capabilities, transport, last_seen_ms, \
      restart_pending, effective_config, description, health, remote_config_status, \
      connection_settings_status, package_statuses, available_components, labels, host, \
-     deployment, package_agent_type, package_version";
+     deployment, package_agent_type, package_version, space";
 
 /// A wire-typed field as its protobuf bytes, the encoding whose compatibility rules the Baseline
 /// already governs.
@@ -269,6 +269,7 @@ pub(crate) async fn read_all(
             assignment,
             labels,
             host: row.get(14),
+            space: row.get(18),
         };
         records.insert(uid, record);
     }
@@ -301,7 +302,7 @@ pub(crate) async fn write(
         .execute(
             &format!(
                 "INSERT INTO agents ({COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
-                 $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT (instance_uid) DO UPDATE \
+                 $11, $12, $13, $14, $15, $16, $17, $18, $19) ON CONFLICT (instance_uid) DO UPDATE \
                  SET {updates}"
             ),
             &[
@@ -323,6 +324,7 @@ pub(crate) async fn write(
                 &assignment.map(|assignment| assignment.deployment.as_str()),
                 &package.map(|id| id.agent_type.as_str()),
                 &package.map(|id| id.version.as_str()),
+                &record.space,
             ],
         )
         .await

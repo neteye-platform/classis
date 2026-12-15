@@ -150,8 +150,8 @@ data_dir = "/var/lib/classis-server/data"
 token_lifetime_secs = 0
 
 # Optional. The base URL hosts reach the Server at through its proxy; classis-server-cli's
-# enrol-command prints its install command against it. Without it, enrol-command refuses and
-# every host is enrolled by hand. https:// anywhere, http:// only to 127.0.0.1 or ::1.
+# enrol-command prints its install command against it unless given --url. Without either,
+# enrol-command refuses and every host is enrolled by hand. https:// anywhere, http:// only to 127.0.0.1 or ::1.
 # public_url = "https://fleet.example.com"
 
 # The Operator plane: REST API, API docs and UI. On the loopback it needs no password.

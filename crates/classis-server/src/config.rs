@@ -1102,7 +1102,7 @@ fn listeners_collide(a: SocketAddr, b: SocketAddr) -> bool {
     a.port() == b.port() && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
 }
 
-/// The rules on `public_url`. The same transport rule as every URL of this product (Q-1): `https://`
+/// The rules on `public_url`, or on the URL that `key` names in the message. The same transport rule as every URL of this product (Q-1): `https://`
 /// anywhere, `http://` to a loopback IP literal alone. A path prefix is kept: a proxy may mount
 /// the Server under one, and the Client resolves its routes against the base.
 ///
@@ -1110,30 +1110,30 @@ fn listeners_collide(a: SocketAddr, b: SocketAddr) -> bool {
 /// install scripts, so it must be one they accept: letters, digits and `: / . _ ~ % [ ] -` alone
 /// (which leaves out any credential, query or fragment), a lower-case `https://` or `http://`, and
 /// no `..`. A URL they would refuse stops the Server here, not on a host.
-fn check_public_url(url: &str) -> Result<(), String> {
+fn check_public_url(key: &str, url: &str) -> Result<(), String> {
     if let Some(c) = url
         .chars()
         .find(|c| !(c.is_ascii_alphanumeric() || ":/._~%[]-".contains(*c)))
     {
         return Err(format!(
-            "public_url {url:?} holds {c:?} — only letters, digits and : / . _ ~ % [ ] - are \
+            "{key} {url:?} holds {c:?} — only letters, digits and : / . _ ~ % [ ] - are \
              allowed, which is what the install scripts accept"
         ));
     }
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(format!(
-            "public_url {url} must start with https:// (http:// only to 127.0.0.1 or ::1)"
+            "{key} {url} must start with https:// (http:// only to 127.0.0.1 or ::1)"
         ));
     }
     if url.contains("..") {
-        return Err(format!("public_url {url} must not hold \"..\""));
+        return Err(format!("{key} {url} must not hold \"..\""));
     }
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{key} {url}: {e}"))?;
     if parsed.scheme() == "http"
         && !opamp::endpoint::is_loopback_literal(parsed.host_str().unwrap_or(""))
     {
         return Err(format!(
-            "public_url {url}: plaintext is for 127.0.0.1 and ::1 alone — use https://"
+            "{key} {url}: plaintext is for 127.0.0.1 and ::1 alone — use https://"
         ));
     }
     Ok(())
@@ -1143,21 +1143,28 @@ fn check_public_url(url: &str) -> Result<(), String> {
 /// forwards that path as it is, so a host that enrols against another path reaches a route the
 /// Server does not have, and every enrol and download behind it answers `404`. With `base_path`
 /// empty the URL's path is the proxy's to strip, and any is accepted.
-fn check_public_url_under_base_path(url: &str, base_path: &str) -> Result<(), String> {
+fn check_public_url_under_base_path(key: &str, url: &str, base_path: &str) -> Result<(), String> {
     if base_path.is_empty() {
         return Ok(());
     }
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("public_url {url}: {e}"))?;
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{key} {url}: {e}"))?;
     let path = parsed.path().trim_end_matches('/');
     if path == base_path {
         Ok(())
     } else {
         Err(format!(
-            "public_url {url} has the path {path:?}, but base_path is {base_path:?}: the proxy \
+            "{key} {url} has the path {path:?}, but base_path is {base_path:?}: the proxy \
              forwards the path as it is, so hosts enrolling against the public URL would reach \
              routes the Server does not serve; make the two paths the same"
         ))
     }
+}
+
+/// Holds `url`, which `key` names, to every rule on `public_url`: what `enrol-command --url`
+/// gives in its place must be just as fit to go into the install command.
+pub(crate) fn check_url_for_hosts(key: &str, url: &str, base_path: &str) -> Result<(), String> {
+    check_public_url(key, url)?;
+    check_public_url_under_base_path(key, url, base_path)
 }
 
 impl ServerConfig {
@@ -1404,8 +1411,7 @@ impl ServerConfig {
         // The public URL goes into the install command an operator pastes onto a host, so a wrong
         // one is refused at load, by name, and not at the first `enrol-command`.
         if let Some(url) = &self.public_url {
-            check_public_url(url)?;
-            check_public_url_under_base_path(url, &self.base_path)?;
+            check_url_for_hosts("public_url", url, &self.base_path)?;
         }
         self.check_secure()
     }
