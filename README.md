@@ -300,9 +300,9 @@ A minimal closed control loop on one machine:
    **and** WebSocket)
    and the package downloads the offers point at, both behind a bearer token,
    and the two routes a host gets its token from, `/v1/enrol` and `/v1/token`.
-   The **Operator plane** on `127.0.0.1:4321`: the REST API under `/api/v1/`
-   and its docs at `/api/v1/docs` — on loopback, because it is open until
-   `[rest.auth]` guards it with Basic credentials.
+   The **Operator plane** on `127.0.0.1:4321`: the REST API under `/api/v1/`,
+   on loopback because it is open until `[rest.auth]` guards it with Basic
+   credentials.
 2. **Enrol and start a Client:** a Client runs only once it is enrolled.
    `cargo run -p classis-agent -- --config config/supervisor.toml enrol
    <base-url> <key>` registers the host with the Server using the enrolment
@@ -330,9 +330,8 @@ A minimal closed control loop on one machine:
    its type as named entries and merges them itself; an Agent in no Deployment
    is left running what it already runs.
 
-The REST API is open to any portal or script — the
-OpenAPI document at `/api/v1/openapi.json` is the contract to generate a client
-from:
+The Server keeps the OpenAPI definitions in the code but does not serve the
+schema over HTTP. To use the REST API directly:
 
 ```console
 $ curl http://127.0.0.1:4321/api/v1/agents                   # the fleet, with reported attributes

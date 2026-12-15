@@ -64,7 +64,7 @@ foreground process — unlike the Client, it does not install itself as a servic
   ([How a host joins the fleet](#how-a-host-joins-the-fleet)).
 - **Serves two listeners over plain HTTP**, behind a proxy that terminates TLS:
   OpAMP over both transports, the package download and the enrolment routes on
-  one, the REST API, the OpenAPI document and its docs page on the other.
+  one, the REST API on the other.
   Beside them it answers the operator's `classis-server-cli` on a Unix socket
   ([The operator's socket](#the-operators-socket)).
 
@@ -121,13 +121,8 @@ download route admit a request by its access token, and answer one without a
 valid token `401` ([How a host joins the
 fleet](#how-a-host-joins-the-fleet)).
 
-**The Operator plane** — `[rest] listen`, `127.0.0.1:4321` by default:
-
-| Path                                         | What it is                                                                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `/api/v1/…`                                  | The REST API.                                                                                                                        |
-| `/api/v1/openapi.json`                       | The OpenAPI document — the contract to generate a client from. It describes this plane, so the artifact download above is not in it. |
-| `/api/v1/docs`                               | Interactive API documentation (Redoc, vendored and served from this origin, so it works offline).                                    |
+**The Operator plane** — `[rest] listen`, `127.0.0.1:4321` by default — serves
+[the REST API](#the-rest-api) under `/api/v1/`.
 
 The Agent plane is guarded by access tokens; the Operator plane has a credential
 of its own, [`[rest.auth]`](#the-operator-plane-restauth). This port carries the
@@ -363,7 +358,7 @@ max_connections = 256
 
 | Key               | Default            | Meaning                                                                                                                                                                                                                                                                             |
 | ----------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listen`          | `"127.0.0.1:4321"` | Where the REST API and the API docs are served, in plain HTTP. It must differ from `listen` above — two equal addresses are refused at startup by name, rather than surfacing later as _address already in use_. An address other than `127.0.0.1` or `::1` requires `[rest.auth]`. |
+| `listen`          | `"127.0.0.1:4321"` | Where the REST API is served, in plain HTTP. It must differ from `listen` above — two equal addresses are refused at startup by name, rather than surfacing later as _address already in use_. An address other than `127.0.0.1` or `::1` requires `[rest.auth]`.                   |
 | `max_connections` | `256`              | The connections the Operator plane holds at once. `0` is refused at startup.                                                                                                                                                                                                        |
 
 #### `[rest.auth]`
@@ -1780,8 +1775,9 @@ volume that a step before the Server fills from
 
 ## The REST API
 
-The OpenAPI document at `/api/v1/openapi.json` is the contract; `/api/v1/docs`
-renders it. Every error response carries a JSON body with an `error` field, so a
+The Server defines the REST API with OpenAPI annotations in the source code.
+It does not serve the schema over HTTP.
+Every error response carries a JSON body with an `error` field, so a
 generated client has something to show. All of it is served on the Operator
 plane (`127.0.0.1:4321` by default), in plain HTTP behind the proxy, and, when
 [`[rest.auth]`](#the-operator-plane-restauth) is configured, needs Basic
@@ -2068,8 +2064,8 @@ off.
 
 ### The Operator plane: `[rest.auth]`
 
-`[rest.auth]` guards **the whole Operator plane** — `/api/v1/…`, the OpenAPI
-document, and the API docs. With it, every request needs Basic
+`[rest.auth]` guards **the whole REST API** under `/api/v1/`. When the
+section is configured, every API request needs Basic
 credentials and anything else is answered `401` with a `WWW-Authenticate: Basic`
 challenge. On a loopback `[rest] listen` the section is optional, and the
 plane's address is what protects it. On any other address it is required: a
@@ -2083,11 +2079,9 @@ listen = "0.0.0.0:4321"          # publishing it requires the section below
 fleet-admin = "$argon2id$v=19$m=19456,t=2,p=1$…"
 ```
 
-Basic, and only Basic, because the audience is a browser and `curl`: the browser
-answers the challenge by itself, so the API docs need no login page, no
-session, and no cookie. Several users are how a credential is rotated — add the
-new one, hand it out, remove the old — or how one operator's is withdrawn
-without touching anyone else's.
+Only Basic is supported. To rotate a credential, add the
+new one, hand it out, then remove the old one. Separate accounts let you
+withdraw one operator's access without affecting anyone else.
 
 **The operator tools carry it in the URL** they are given, which needs no new
 flag. On the Server's host, or through an SSH tunnel to it, the plane answers in

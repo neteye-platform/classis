@@ -1,6 +1,6 @@
 //! The REST API v1 as the integration contract: Configuration CRUD, the
 //! Deployments that hold and release Configurations, loud rejection of invalid input, and the
-//! OpenAPI document any portal generates a client from.
+//! OpenAPI schema generated from the registered routes.
 
 mod support;
 
@@ -621,15 +621,17 @@ async fn a_configuration_without_an_agent_type_is_refused() {
         .await
         .expect("get");
     assert_eq!(gone.status(), 404, "nothing was stored");
+}
 
-    let document: serde_json::Value = client
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get the document")
-        .json()
-        .await
-        .expect("json");
+fn urlencoding(s: &str) -> String {
+    s.replace(' ', "%20")
+}
+
+/// Verifies: G-5
+#[test]
+fn the_openapi_document_describes_the_contract() {
+    let document = serde_json::to_value(classis_server::api::openapi_for_tests())
+        .expect("the OpenAPI document serializes");
     for schema in ["ConfigurationSpec", "ConfigurationView"] {
         assert!(
             document["components"]["schemas"][schema]["required"]
@@ -638,30 +640,6 @@ async fn a_configuration_without_an_agent_type_is_refused() {
             "the document marks service_name required in {schema}"
         );
     }
-}
-
-fn urlencoding(s: &str) -> String {
-    s.replace(' ', "%20")
-}
-
-/// Verifies: G-5
-#[tokio::test]
-async fn the_openapi_document_describes_the_contract() {
-    let server = spawn().await;
-    let response = reqwest::Client::new()
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get");
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok()),
-        Some("application/json")
-    );
-    let document: serde_json::Value = response.json().await.expect("json");
     let paths = document["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/agents"));
     // OpenAPI 3.1 requires a description on every response, and a generator may refuse a
@@ -776,51 +754,6 @@ async fn the_openapi_document_describes_the_contract() {
             "{schema} no longer serves {field}"
         );
     }
-}
-
-#[tokio::test]
-async fn the_docs_page_and_its_vendored_renderer_are_served_same_origin() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-
-    // The docs page renders the OpenAPI document and pulls its renderer from this same origin.
-    let page = client
-        .get(url(server.rest_addr, "/api/v1/docs"))
-        .send()
-        .await
-        .expect("get docs");
-    assert_eq!(page.status(), 200);
-    assert!(page
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.starts_with("text/html")));
-    let html = page.text().await.expect("html");
-    assert!(
-        html.contains("spec-url=\"/api/v1/openapi.json\""),
-        "points at the document"
-    );
-    assert!(
-        html.contains("/api/v1/docs/redoc.js"),
-        "loads the vendored renderer"
-    );
-
-    // The vendored bundle is served as JavaScript — no CDN, so the docs work offline.
-    let js = client
-        .get(url(server.rest_addr, "/api/v1/docs/redoc.js"))
-        .send()
-        .await
-        .expect("get renderer");
-    assert_eq!(js.status(), 200);
-    assert!(js
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.contains("javascript")));
-    assert!(
-        js.text().await.expect("js").len() > 100_000,
-        "the real bundle, not a stub"
-    );
 }
 
 #[tokio::test]
@@ -1048,7 +981,7 @@ async fn a_post_from_a_foreign_origin_without_fetch_metadata_is_refused() {
     assert_eq!(port_80.status(), 403, "an Origin on port 80 is refused");
 }
 
-/// Every response of the Operator plane — the API, the API docs and a miss alike —
+/// Every response of the Operator plane — the API and a miss alike —
 /// forbids framing and content sniffing, sends no referrer and tells a browser to come back over
 /// TLS only, and an `/api/v1` answer is never cached.
 /// Verifies: Q-1
@@ -1056,12 +989,7 @@ async fn a_post_from_a_foreign_origin_without_fetch_metadata_is_refused() {
 async fn every_operator_response_carries_the_security_headers() {
     let server = spawn().await;
     let client = reqwest::Client::new();
-    for path in [
-        "/api/v1/agents",
-        "/api/v1/docs",
-        "/api/v1/openapi.json",
-        "/no-such-page",
-    ] {
+    for path in ["/api/v1/agents", "/api/v1/configurations", "/no-such-page"] {
         let response = client
             .get(url(server.rest_addr, path))
             .send()
@@ -1077,13 +1005,13 @@ async fn every_operator_response_carries_the_security_headers() {
         };
         let policy = header("content-security-policy");
         assert!(
-            policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'self'"),
+            policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'none'"),
             "{path}: {policy:?}"
         );
         assert!(
             policy
                 .split(';')
-                .any(|directive| directive.trim() == "script-src 'self'"),
+                .any(|directive| directive.trim() == "script-src 'none'"),
             "{path}: {policy:?}"
         );
         assert_eq!(header("x-frame-options"), "DENY", "{path}");

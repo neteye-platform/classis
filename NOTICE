@@ -5,13 +5,3 @@ This product includes software developed by the Classis contributors.
 
 Licensed under the MIT License (LICENSE-MIT) or the Apache License, Version 2.0
 (LICENSE-APACHE), at your option.
-
--------------------------------------------------------------------------------
-
-This product bundles the following third-party software, vendored as a static
-asset embedded into the Server binary:
-
-Redoc (redoc@2.5.3) — crates/classis-server/static/redoc.standalone.js
-  Copyright (c) Redocly
-  Licensed under the MIT License.
-  https://github.com/Redocly/redoc

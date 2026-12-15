@@ -3,8 +3,7 @@
 //! through [`download_router`] and [`install_router`].
 //!
 //! The OpenAPI document is generated code-first with `utoipa`: the same annotations that register
-//! a route describe it, so contract and behaviour cannot drift. Any external portal generates a
-//! client from `/api/v1/openapi.json`.
+//! a route describe it, but the Server does not publish the document.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use opamp::uid::InstanceUid;
@@ -51,10 +50,7 @@ use crate::packages::{PackageId, PackageSummary, Platform, SignatureState};
 )]
 struct ApiDoc;
 
-/// The Operator plane's credential check, precomputed from `[rest.auth]`. Basic only,
-/// and it guards the whole plane — the API, its document, and the docs page — because a
-/// browser answers a Basic challenge by itself, which spares the docs page a login page and a
-/// session.
+/// Basic authentication for the REST API, from `[rest.auth]`.
 pub struct OperatorAuth(Arc<Credentials>, Option<Arc<crate::throttle::Throttle>>);
 
 impl OperatorAuth {
@@ -163,7 +159,7 @@ async fn authenticate(
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, auth.0.challenge().to_string())],
-            "the REST API and its docs require authentication",
+            "the REST API requires authentication",
         )
             .into_response();
     }
@@ -191,8 +187,8 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
-    let (api, document) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+fn rest_routes() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(agents))
         .routes(routes!(restart_agent))
         .routes(routes!(forget_agent))
@@ -224,30 +220,19 @@ pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
             delete_deployment_configuration
         ))
         .routes(routes!(rollout_deployment))
-        .split_for_parts();
-    // The document is immutable once assembled — serialize it once, serve it forever.
-    let document =
-        serde_json::to_string_pretty(&document).expect("the OpenAPI document serializes");
-    let router = api
-        .route(
-            "/api/v1/openapi.json",
-            get(move || {
-                let body = (
-                    [(header::CONTENT_TYPE, "application/json")],
-                    document.clone(),
-                );
-                std::future::ready(body.into_response())
-            }),
-        )
-        // The interactive API docs: a Redoc page rendering /api/v1/openapi.json, with
-        // Redoc vendored and served from this same origin so the docs work offline.
-        .route("/api/v1/docs", get(docs))
-        .route("/api/v1/docs/redoc.js", get(redoc_js))
+}
+
+#[cfg(feature = "test-support")]
+pub fn openapi_for_tests() -> utoipa::openapi::OpenApi {
+    rest_routes().into_openapi()
+}
+
+pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
+    let router = Router::from(rest_routes())
         .with_state(state.clone())
         // Inside the guard, so only an authenticated act is logged.
         .layer(middleware::from_fn(log_act));
     let router = match auth {
-        // The guard covers the API, its OpenAPI document and the docs page.
         Some(auth) => router.layer(middleware::from_fn_with_state(Arc::new(auth), authenticate)),
         None => router,
     };
@@ -259,12 +244,8 @@ pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
     router.layer(middleware::from_fn(security_headers))
 }
 
-/// The policy every page of the plane is held to. Scripts come from this origin; styles come
-/// from this origin or are inline, as the API docs' rendered styles are. Nothing may frame the
-/// plane.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; \
-     object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'none'; base-uri 'none'; \
+     form-action 'none'; frame-ancestors 'none'";
 
 /// The response headers of the Operator plane: its policy, no framing, no content sniffing, no
 /// referrer, no cached `/api/v1` answer, and HSTS. The plane serves TLS on every address,
@@ -404,20 +385,6 @@ async fn install_archive(
         return nothing();
     };
     stream_artifact(state, &id, sha256, size).await
-}
-
-/// The API docs page: renders the OpenAPI document with the vendored Redoc bundle.
-async fn docs() -> Html<&'static str> {
-    Html(include_str!("../static/docs.html"))
-}
-
-/// The vendored Redoc standalone bundle, served same-origin so the docs page needs no CDN.
-async fn redoc_js() -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/javascript")],
-        include_str!("../static/redoc.standalone.js"),
-    )
-        .into_response()
 }
 
 /// A machine-readable error, so generated clients get a body they can show.

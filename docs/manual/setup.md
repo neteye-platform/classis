@@ -154,7 +154,7 @@ token_lifetime_secs = 0
 # enrol-command refuses and every host is enrolled by hand. https:// anywhere, http:// only to 127.0.0.1 or ::1.
 # public_url = "https://fleet.example.com"
 
-# The Operator plane: REST API and API docs. On the loopback it needs no password.
+# The Operator plane: REST API. On the loopback it needs no password.
 [rest]
 listen = "127.0.0.1:4321"
 ```
@@ -265,8 +265,6 @@ it names and start it again.
 $ curl http://127.0.0.1:4321/api/v1/agents
 []
 ```
-
-The API docs are at <http://127.0.0.1:4321/api/v1/docs>.
 
 ## 3. Package signatures
 
@@ -476,7 +474,7 @@ the hosts.
 
 ### The Operator plane's own certificate
 
-The Operator plane — the REST API and its docs — serves plain HTTP like
+The Operator plane serves plain HTTP like
 the Agent plane, and `[rest.tls]` is refused. To publish it, put it behind a
 reverse proxy too, presenting a certificate from your organization's PKI when
 its browsers already trust that root, so nobody imports the fleet's server CA.

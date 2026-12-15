@@ -65,8 +65,7 @@ nothing until it is enrolled.
    the **Agent plane** on `127.0.0.1:4320` (the OpAMP endpoint at `/v1/opamp`,
    the package downloads, and the enrolment routes `/v1/enrol` and `/v1/token`),
    and the **Operator plane** on `127.0.0.1:4321` (the REST API under
-   `/api/v1/` and its docs at `/api/v1/docs`). Both are on the loopback by
-   default.
+   `/api/v1/`). Both are on the loopback by default.
 
    ```sh
    cargo run -p classis-server -- --config config/server.toml

@@ -550,7 +550,8 @@ that alters one edits its line here ([`AGENTS.md`
   reads once at startup: a manifest that is not well formed is set aside, and a
   Package that a Deployment holds and the directory does not is missing, not
   deleted. An old layout is moved by the offline `server migrate`.
-- The REST API is described by OpenAPI; the Server bundles no UI.
+- OpenAPI describes the REST API in code. The Server serves neither the schema
+  nor a UI.
 - `classisctl` is the operator's program for packages and for the server CA and
   the certificate the reverse proxy presents; `classis-server-cli` is the operator's
   program for Spaces and Agents, answered over the Server's always-on local

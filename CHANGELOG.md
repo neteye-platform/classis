@@ -13,11 +13,11 @@ its tag exists.
 
 ### Removed
 
-- **The bundled UI.** The Operator plane no longer serves `/`, `/ui.css`,
-  `/ui-carbon.css`, `/ui-quiet.css` or `/shiki.js`; they answer `404`. The REST
-  API under `/api/v1/`, its OpenAPI document and the docs at `/api/v1/docs` are
-  unchanged, as is `[rest.auth]`. Use `classis-server-cli` to manage Spaces
-  and list or update Agents. Nothing in `server.toml` changes.
+- **The bundled UI and API documentation endpoints.** The Operator
+  plane no longer serves `/`, `/ui.css`, `/ui-carbon.css`, `/ui-quiet.css`,
+  `/shiki.js`, `/api/v1/docs`, `/api/v1/docs/redoc.js` or `/api/v1/openapi.json`.
+  These paths return `404`. Use `classis-server-cli` to manage Spaces and list
+  or update Agents. The fleet REST endpoints and `[rest.auth]` are unchanged.
 
 ## [0.6.0]
 

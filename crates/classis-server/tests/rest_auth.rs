@@ -1,5 +1,4 @@
-//! Basic authentication on the Operator plane: the REST API and the API docs behind one
-//! credential set — and the Agent plane deliberately untouched by it.
+//! Basic authentication on the Operator plane: the REST API behind one credential set — and the Agent plane deliberately untouched by it.
 
 mod support;
 
@@ -136,7 +135,7 @@ async fn a_credential_in_the_server_url_authenticates() {
 
 /// Verifies: G-5
 #[tokio::test]
-async fn the_operator_plane_no_longer_serves_the_bundled_ui() {
+async fn the_operator_plane_serves_neither_the_ui_nor_the_openapi_document() {
     let open = support::spawn().await;
     let guarded = spawn_guarded().await;
     let credential = basic("fleet-admin", "secret");
@@ -146,6 +145,9 @@ async fn the_operator_plane_no_longer_serves_the_bundled_ui() {
         "/ui-carbon.css",
         "/ui-quiet.css",
         "/shiki.js",
+        "/api/v1/docs",
+        "/api/v1/docs/redoc.js",
+        "/api/v1/openapi.json",
     ] {
         assert_eq!(get(&open, path, None).await.status(), 404, "open: {path}");
         assert_eq!(
@@ -161,29 +163,13 @@ async fn the_operator_plane_no_longer_serves_the_bundled_ui() {
     }
 }
 
-/// The guard covers the *plane*, not `/api/v1`: the API docs are as much of it as the
-/// API is, and Basic is what lets a browser answer for them without a login page.
 #[tokio::test]
-async fn the_api_docs_are_guarded_too() {
+async fn the_configuration_list_stays_guarded() {
     let server = spawn_guarded().await;
     let credential = basic("fleet-admin", "secret");
-
-    for path in [
-        "/api/v1/docs",
-        "/api/v1/docs/redoc.js",
-        "/api/v1/openapi.json",
-    ] {
-        assert_eq!(
-            get(&server, path, None).await.status(),
-            401,
-            "{path} must not be served without a credential"
-        );
-        assert_eq!(
-            get(&server, path, Some(&credential)).await.status(),
-            200,
-            "{path} must be served with one"
-        );
-    }
+    let path = "/api/v1/configurations";
+    assert_eq!(get(&server, path, None).await.status(), 401);
+    assert_eq!(get(&server, path, Some(&credential)).await.status(), 200);
 }
 
 /// The half that must NOT change: guarding the operator's plane locks nothing out of the fleet's.
