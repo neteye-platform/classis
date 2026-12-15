@@ -885,10 +885,11 @@ pastes one line instead of fetching a package by hand. It prints the host's
 `enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
 the key alone on the line before the command, which also makes
 `enrol-command --space <name> --os linux --url <base> --with-key` the way to
-read the current key of a Space. `--url <base>` gives the base URL hosts reach the Server
-at, in place of `public_url`: use it where hosts reach the Server through more
-than one proxy, such as a master and its satellites. It is held to the same
-rules as `public_url`, and a URL that breaks one is refused, naming `--url`.
+read the current key of a Space. `--url <base>` gives the base URL hosts reach
+the Server at, in place of `public_url`: use it where hosts reach the Server
+through more than one proxy, such as a master and its satellites. It is held
+to the same rules as `public_url`, and a URL that breaks one is refused, naming
+`--url`.
 
 Two things stand behind it:
 
