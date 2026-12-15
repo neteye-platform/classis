@@ -13,8 +13,16 @@
 # reviewed commit.
 FROM docker.io/library/almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
 
+# A failed command in a pipe fails its RUN.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # What the build scripts of the dependency graph call: a C compiler and cmake for `aws-lc-sys`,
-# perl for the C builds that configure with it.
+# perl for the C builds that configure with it. Not pinned to versions: AlmaLinux 8 updates its
+# repositories, so a pinned version can disappear, and a release build would then fail. The
+# glibc baseline does not depend on them: the base image is pinned by digest, an update of glibc
+# in AlmaLinux 8 keeps symbol version 2.28, and scripts/check-glibc-baseline.sh checks every
+# binary the build makes.
+# hadolint ignore=DL3041
 RUN dnf -y --setopt=retries=10 --setopt=install_weak_deps=False install \
       gcc gcc-c++ make cmake perl-interpreter \
     && dnf clean all
