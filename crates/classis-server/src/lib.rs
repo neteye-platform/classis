@@ -365,8 +365,23 @@ pub fn agent_app_unadmitted_for_tests(state: Arc<AppState>) -> Router {
 /// it was admitted. Under the same feature, and absent from the Server binary alike.
 #[cfg(feature = "test-support")]
 pub fn agent_app_admitted_as_for_tests(state: Arc<AppState>, host: &str) -> Router {
+    agent_app_admitted_in_space_for_tests(state, host, TEST_SPACE)
+}
+
+/// The Space of a host that [`agent_app_admitted_as_for_tests`] admits.
+#[cfg(feature = "test-support")]
+pub const TEST_SPACE: &str = "lab";
+
+/// **For tests only.** [`agent_app_admitted_as_for_tests`] for a host of the Space `space`.
+#[cfg(feature = "test-support")]
+pub fn agent_app_admitted_in_space_for_tests(
+    state: Arc<AppState>,
+    host: &str,
+    space: &str,
+) -> Router {
     let proofs = transport::Proofs {
         host: host.to_string(),
+        space: space.to_string(),
     };
     agent_routes(state)
         .layer(axum::Extension(proofs))

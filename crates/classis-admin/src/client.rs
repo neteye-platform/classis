@@ -6,7 +6,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use crate::protocol::{Request, Response, MAX_MESSAGE_BYTES};
+use crate::protocol::{Request, Response, MAX_ANSWER_BYTES};
 
 /// Sends `request` to the Server listening at `socket` and returns its answer.
 pub fn request(socket: &Path, request: &Request) -> io::Result<Response> {
@@ -16,9 +16,9 @@ pub fn request(socket: &Path, request: &Request) -> io::Result<Response> {
     stream.shutdown(Shutdown::Write)?;
     let mut bytes = Vec::new();
     (&mut stream)
-        .take(MAX_MESSAGE_BYTES + 1)
+        .take(MAX_ANSWER_BYTES + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_MESSAGE_BYTES {
+    if bytes.len() as u64 > MAX_ANSWER_BYTES {
         return Err(invalid("the answer is too large"));
     }
     serde_json::from_slice(&bytes)

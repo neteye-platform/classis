@@ -113,6 +113,7 @@ async fn the_running_server_administers_spaces_and_enrols_over_plain_http() {
     // `public_url` is unset here, so the command is refused: a refusal is logged as well.
     let enrol = Request::EnrolCommand {
         space: "lab".into(),
+        url: None,
     };
     classis_admin::client::request(&socket, &enrol).expect("enrol-command is answered");
 

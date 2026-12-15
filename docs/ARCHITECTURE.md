@@ -109,17 +109,18 @@ Eight crates in one workspace:
   archives and signatures — its `pki` commands make the server CA, the
   certificate the reverse proxy in front of the Server presents, and the package
   signing key.
-- **`classis-admin`** — the operator's commands for Spaces, the program
-  `classis-server-cli`, whose only other Classis crate is `classis-core` (for the
-  version `--version` reports): `protocol`, the portable wire — one bounded JSON
-  object each way per connection, with the socket path both ends default to;
-  `spaces`, the `Spaces` port those commands ask through, which the Server
-  implements through an adapter and which must not become the Space enrolment
-  key's storage interface; `cli`, `client` and `render`, the CLI adapter — the
-  arguments, the one request, the answer printed, and the install command
-  `enrol-command` prints against the Server's public URL; `server`, the socket
-  server that answers one request per connection through the port, its blocking
-  calls off the runtime, admitting a peer by its account. Only `cli`, `client`
+- **`classis-admin`** — the operator's commands for Spaces and Agents, the
+  program `classis-server-cli`, whose only other Classis crate is
+  `classis-core` (for the version `--version` reports): `protocol`, the portable
+  wire — one bounded JSON object each way per connection, with the socket path
+  both ends default to; `spaces` and `agents`, the `Spaces` and `Agents` ports
+  those commands ask through, which the Server implements through adapters and
+  which must not become the storage interface of a Space enrolment key or of an
+  Agent; `cli`, `client` and `render`, the CLI adapter — the arguments, the
+  requests, the answers printed, the install command `enrol-command` prints
+  against the given or the public URL, and the table of Agents; `server`, the
+  socket server that answers one request per connection through the ports, its
+  blocking calls off the runtime, admitting a peer by its account. Only `cli`, `client`
   and `server` are Unix.
 
 Inside the Server and the Client the code is ports and adapters: a **core** that
@@ -359,7 +360,9 @@ the Agents of the same Host. It keeps that placement per Host and places a
 Host's Agents again when a report, a label or a forget changes it, so every
 Selector match reads the same description without a fleet-wide pass. An
 attribute an Agent reports under the Server's own `fleet.` prefix selects
-nothing and is listed as ignored. A report whose `instance_uid` is recorded
+nothing and is listed as ignored. The one such attribute the Server sets is
+`fleet.space`, the Space of the Host, which admission names beside the client
+and the Agent record keeps. A report whose `instance_uid` is recorded
 under another client is refused, and one client owns at most 256
 `instance_uid`s.
 
@@ -529,6 +532,10 @@ that alters one edits its line here ([`AGENTS.md`
   out. A rollout is an explicit act per Agent that pins what it releases;
   nothing an assignment pins can be deleted. A Configuration is named content
   for one Agent type, targeted by Selector.
+- Each Space has a Space Deployment, created with the Space and aimed at the
+  `fleet.space` the Server sets on its Agents; the Server keeps its Selector
+  and puts the newest Packages of the Package Repository into it at startup,
+  and the operator changes only its Configurations.
 - The Server keeps a persisted record per Agent, derives its status, labels it,
   and forgets it only on request. An Agent's effective description takes its
   Client Agent's labels.
@@ -546,10 +553,12 @@ that alters one edits its line here ([`AGENTS.md`
 - The REST API is described by OpenAPI; the Server bundles no UI.
 - `classisctl` is the operator's program for packages and for the server CA and
   the certificate the reverse proxy presents; `classis-server-cli` is the operator's
-  program for Spaces, answered over the Server's always-on local admin socket,
-  `admin_socket`, default `/run/classis/admin.sock`. Its `enrol-command`
-  prints a host's install-and-enrol one-liner against `public_url`, refusing
-  while that key is unset.
+  program for Spaces and Agents, answered over the Server's always-on local
+  admin socket, `admin_socket`, default `/run/classis/admin.sock`. Its
+  `enrol-command` prints a host's install-and-enrol one-liner against `--url`
+  or `public_url`, refusing while both are unset; `agent update` is the
+  per-Agent rollout through the Agent's Space Deployment, and names no
+  Deployment to the operator.
 
 ### Release and repository
 

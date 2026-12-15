@@ -62,6 +62,9 @@ struct Envelope {
     /// The Host the Agent last arrived over. Absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host: Option<String>,
+    /// The Space of that Host. Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space: Option<String>,
 }
 
 /// One Agent's assignment as persisted: the Deployment, the Package as `<agent type>@<version>`,
@@ -122,6 +125,7 @@ impl Envelope {
             }),
             labels: record.labels.clone(),
             host: record.host.clone(),
+            space: record.space.clone(),
         }
     }
 
@@ -172,6 +176,7 @@ impl Envelope {
                 .transpose()?,
             labels: self.labels,
             host: self.host,
+            space: self.space,
         })
     }
 }

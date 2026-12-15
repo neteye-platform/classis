@@ -390,10 +390,27 @@ impl ConfigStore {
 /// config-map keys, and entry files on every Client — including Windows ones, hence the reserved
 /// device names. Kept in sync with the Client's instance-name parser by the shared test corpus.
 pub fn validate_name(name: &str) -> Result<(), String> {
+    if is_windows_device_name(name) {
+        return Err(format!("{name:?} is a reserved device name on Windows"));
+    }
+    validate_name_characters(name)
+}
+
+/// Whether `name` is a device name on Windows, which no file can be called.
+#[must_use]
+pub fn is_windows_device_name(name: &str) -> bool {
     const WINDOWS_RESERVED: [&str; 22] = [
         "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
         "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
     ];
+    WINDOWS_RESERVED.contains(&name)
+}
+
+/// The rules of [`validate_name`] on the length and the characters, without the device names.
+///
+/// # Errors
+/// Returns which rule the name breaks.
+pub fn validate_name_characters(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 32 {
         return Err("must be 1–32 characters".to_string());
     }
@@ -405,9 +422,6 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     }
     if name.starts_with('-') || name.ends_with('-') {
         return Err("must not start or end with '-'".to_string());
-    }
-    if WINDOWS_RESERVED.contains(&name) {
-        return Err(format!("{name:?} is a reserved device name on Windows"));
     }
     Ok(())
 }

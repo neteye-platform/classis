@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::configs::validate_name;
+use crate::deployments::validate_deployment_name;
 use crate::deployments::{check_selector, Deployment, DeploymentBackend};
 use crate::packages::PackageId;
 
@@ -73,6 +74,9 @@ struct DeploymentMeta {
     /// The Configurations it holds, by name. Absent in a file that holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     configurations: Vec<String>,
+    /// Whether it is a Space Deployment, which the Server keeps. Absent means not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    managed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,12 +99,14 @@ impl DeploymentMeta {
                 })
                 .collect(),
             configurations: deployment.configurations.iter().cloned().collect(),
+            managed: deployment.managed,
         }
     }
 
     fn into_deployment(self, path: &std::path::Path) -> Result<Deployment, String> {
         let named = |e: String| format!("invalid deployment in {}: {e}", path.display());
-        validate_name(&self.name).map_err(|e| named(format!("name {:?}: {e}", self.name)))?;
+        validate_deployment_name(&self.name)
+            .map_err(|e| named(format!("name {:?}: {e}", self.name)))?;
         check_selector(&self.selector).map_err(named)?;
         let mut packages = BTreeMap::new();
         for reference in self.packages {
@@ -118,6 +124,7 @@ impl DeploymentMeta {
             selector: self.selector,
             packages,
             configurations,
+            managed: self.managed,
         })
     }
 }

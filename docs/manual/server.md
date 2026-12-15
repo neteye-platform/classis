@@ -335,7 +335,7 @@ other variable configures the Server.
 | `max_agents`              | `100000`               | The most Agent records the fleet holds at once. A report bearing a **new** `instance_uid` past this ceiling is answered `Unavailable` rather than admitted, so an admitted peer minting fresh self-asserted UIDs cannot exhaust memory and disk; Agents already known keep reporting. The defence against an anonymous flood is [admission](#authentication) by client certificate; this is the backstop behind it. `0` is refused at startup.                                                                   |
 | `stale_after_secs`        | `90`                   | How long an Agent that declares `ReportsHeartbeat` may be silent before the fleet view marks it **stale**. Ignored when `[connection_offer]` names a heartbeat interval — then the budget is three of those. Only heartbeating Agents can go stale: one that promised no periodic report is never late.                                                                                                                                                                                                          |
 | `token_lifetime_secs`     | `0`                    | How long an access token is accepted after it is issued, in seconds. `0` — the default — means it never expires. A token ends when its client is issued a new one all the same ([How a host joins the fleet](#how-a-host-joins-the-fleet)).                                                                                                                                                                                                                                                                      |
-| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; without it `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                                                              |
+| `public_url`              | _(none)_               | The base URL hosts reach the Server at through its proxy — what `classis-server-cli enrol-command` prints its install command against, and what an operator types into `classis enrol <url> <key>`. Optional; `enrol-command --url` overrides it, and without either `enrol-command` refuses, since the Server never guesses the address its proxy answers for.                                                                                                                                                  |
 
 **`admin_socket`** defaults to `/run/classis/admin.sock`. It names the Unix
 socket used by `classis-server-cli`; a relative path resolves against the Server's
@@ -881,14 +881,20 @@ pastes one line instead of fetching a package by hand. It prints the host's
 `/v1/install.ps1` from the Server's public endpoint and runs it with
 `--url <base>` and `--key <enrolment-key>`; the key is passed as an argument to
 `enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
-the key alone on the line before the command.
+the key alone on the line before the command, which also makes
+`enrol-command --space <name> --os linux --url <base> --with-key` the way to
+read the current key of a Space. `--url <base>` gives the base URL hosts reach
+the Server at, in place of `public_url`: use it where hosts reach the Server
+through more than one proxy, such as a master and its satellites. It is held
+to the same rules as `public_url`, and a URL that breaks one is refused, naming
+`--url`.
 
 Two things stand behind it:
 
-- **`public_url` must be set** in `server.toml`. `enrol-command` prints its
-  command against the configured public URL; with `public_url` absent it refuses,
-  because the Server never guesses the address its proxy answers for. The `space`
-  commands answer regardless.
+- **`public_url` or `--url` must be given.** `enrol-command` prints its command
+  against `--url` when it is given, and against the configured `public_url`
+  otherwise; with both absent it refuses, because the Server never guesses the
+  address its proxy answers for. The `space` commands answer regardless.
 - **The Server's own Client package must be uploaded first.** The scripts fetch
   `/v1/install/{os}/{arch}`, which serves only the signed `supervisor` package of
   the release this Server is built from. Upload that release's Client archive and
@@ -1230,9 +1236,11 @@ can evaluate by looking at anything.
 hosts" is not a writable Selector, so disjoint channels come from _membership_:
 an attribute every Agent carries.
 
-**The Server prescribes no key.** There is no reserved word and no special
-handling anywhere — a Selector is equality over whatever the Agent reports, and
-the key is one you invent. What follows are examples, not a schema.
+**The Server prescribes no key for your channels.** A Selector is equality over
+whatever the Agent reports, and the key is one you invent; the one key the
+Server fills itself, `fleet.space`, aims the
+[Space Deployments](#space-deployments). What follows are examples, not a
+schema.
 
 ```console
 # at provisioning, in the host's supervisor.toml
@@ -1273,6 +1281,36 @@ no "roll out to everyone" any more.** A fleet-wide delivery needs every Agent to
 carry the same value, and a freshly enrolled host belongs to no Deployment until
 it is labelled. That host shows on the fleet view with no deployment, which is
 the ordinary state after an enrolment and not a fault.
+
+### Space Deployments
+
+**Each Space has a Deployment that the Server keeps.** `space create` creates
+the Space and its **Space Deployment** together: on PostgreSQL in one
+transaction. The Space Deployment is named `space-` and the Space's name in
+lower case, with `_` written `-` (`Prod_EU` gives `space-prod-eu`), and its
+Selector is `{"fleet.space": "<space>"}`.
+
+**`fleet.space` is the one attribute the Server sets.** Every Agent carries the
+Space of the host it arrived over as `fleet.space`, which a Selector can match.
+An Agent cannot report it: a reported `fleet.space` is ignored, as every
+`fleet.*` attribute an Agent reports is. A label cannot set it either.
+
+**The Server keeps its Selector and its Packages.** With a Package Repository,
+the Server puts the newest Package of each Agent type into every Space
+Deployment, when it creates one and at each start. It chooses only a release
+(a SemVer version without a pre-release such as `-rc.1`) whose entries all
+have a signature that verifies, so every Agent of the Space can take it.
+That releases nothing: the Agents show the new version as pending until a
+rollout act. Without a Package Repository, a Space Deployment holds no
+Package. A write to its Selector or its Packages, and its deletion, are
+refused `409`; its Configurations are yours, as on every Deployment, and so is
+its rollout. No Deployment that you create may take the prefix `space-`
+(`400`).
+
+**A Deployment of your own conflicts with it.** Every enrolled Agent is in a
+Space, so a Deployment whose Selector also matches such an Agent makes two
+Deployments claim it: that Agent is offered nothing new until the conflict is
+resolved.
 
 ### Create the Package, upload its entries, sign them
 
@@ -2121,7 +2159,8 @@ $ classis-server-cli space rotate-key lab
 cle1_lab_…
 ```
 
-`create` prints the Space's new enrolment key, `list` one name per line,
+`create` prints the Space's new enrolment key and creates its
+[Space Deployment](#space-deployments), `list` one name per line,
 `rotate-key` the replacement; the old key enrols nothing from then on.
 `--socket <path>` names another socket and must name the one the Server's
 `admin_socket` names, since a relative path resolves against the working
@@ -2133,10 +2172,49 @@ cargo run -p classis-admin -- --socket fleet-run/admin.sock space create lab
 ```
 
 `enrol-command` prints the one command that installs a host and enrols it,
-against the Server's `public_url` ([the install
-one-liner](#the-install-one-liner)). With `public_url` unset it refuses — the
-Server never guesses the address its proxy answers for — and the `space` commands
+against `--url` or the Server's `public_url` ([the install
+one-liner](#the-install-one-liner)). With both unset it refuses — the Server
+never guesses the address its proxy answers for — and the `space` commands
 answer regardless.
+
+### Agents from the command line
+
+`agent list` prints the Agents, one line each — the Client's own Agent and
+every Agent the Client runs, such as the Collector — and `agent update` gives an
+Agent the update its Space has for it:
+
+```console
+$ classis-server-cli agent list --space lab
+AGENT                                 TYPE        HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
+$ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
+$ classis-server-cli agent update --space lab
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: already up to date
+```
+
+- **`agent list [--space <name>] [--json]`** shows each Agent's type (the
+  `service.name` it reports), its Space, the version it reports, its health
+  (`healthy`, `unhealthy` or `disconnected`), what `agent update` would release
+  to it from its [Space Deployment](#space-deployments) — a Package version,
+  `configuration <name>`, `removes configuration <name>`, or `stops tracking …`
+  for what its assignment no longer pins while the Agent keeps running it; `-`
+  when it is up to date — and the note `its Package is not in the repository`
+  when the Package it was last given has left the Package Repository.
+  `--json` prints the same rows as JSON.
+- **`agent update <agent-id>`** is the per-Agent rollout act through the
+  Agent's Space Deployment: it releases to this Agent alone. It prints
+  `updated`, or `already up to date` when a release would change nothing.
+- **`agent update --space <name>`** is `agent update` for each Agent of the
+  Space, one after the other: an Agent that is refused does not stop the
+  others, and the command then exits `1`.
+
+A refusal names the Agent and says why in the words of Spaces and Agents:
+`not in a Space Deployment`, `its Space has nothing to give` (its Space
+Deployment holds no Package and no Configuration, so an update would only clear
+what the Agent was given), `Package not signed`, `Package not in repository`,
+or `the Agent is also claimed outside its Space, through the REST
+API` when a Deployment made through the REST API matches it too.
 
 None of this is on the Operator plane: no REST route creates a Space or touches
 its key, `[rest.auth]` does not reach the socket, and the socket answers no

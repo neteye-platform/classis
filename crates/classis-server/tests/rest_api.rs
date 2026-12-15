@@ -1439,3 +1439,76 @@ async fn set_labels(
         .await
         .expect("put labels")
 }
+
+/// A Space Deployment is shown as the Server's, refuses an operator's write to its Selector and
+/// its deletion with `409`, takes Configurations like any Deployment, and its prefix is refused
+/// to a Deployment an operator names.
+#[tokio::test]
+async fn a_space_deployment_takes_only_configurations_from_the_operator() {
+    let server = spawn().await;
+    let client = reqwest::Client::new();
+    let records = classis_server::Records::Files(server._dir.path().join("packages"));
+    let spaces = classis_server::spaces::Spaces::new(records.spaces().expect("the spaces"));
+    classis_server::spaces::create_space(&server.state, &spaces, "lab").expect("the space");
+
+    let view: serde_json::Value = client
+        .get(url(server.rest_addr, "/api/v1/deployments/space-lab"))
+        .send()
+        .await
+        .expect("get")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(view["managed"], true);
+    assert_eq!(
+        view["selector"],
+        serde_json::json!({ "fleet.space": "lab" })
+    );
+    let fleet: serde_json::Value = client
+        .get(url(server.rest_addr, "/api/v1/deployments"))
+        .send()
+        .await
+        .expect("list")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(fleet[0]["managed"], true);
+
+    let reaimed = client
+        .put(url(server.rest_addr, "/api/v1/deployments/space-lab"))
+        .json(&serde_json::json!({ "selector": { "channel": "beta" } }))
+        .send()
+        .await
+        .expect("put");
+    assert_eq!(reaimed.status(), 409);
+    let deleted = client
+        .delete(url(server.rest_addr, "/api/v1/deployments/space-lab"))
+        .send()
+        .await
+        .expect("delete");
+    assert_eq!(deleted.status(), 409);
+    assert!(deleted
+        .text()
+        .await
+        .expect("text")
+        .contains("Space Deployment"));
+
+    save_configuration(server.rest_addr, "base", "receivers: {}", "").await;
+    let held = client
+        .put(url(
+            server.rest_addr,
+            "/api/v1/deployments/space-lab/configurations/base",
+        ))
+        .send()
+        .await
+        .expect("hold");
+    assert_eq!(held.status(), 200);
+
+    let reserved = client
+        .put(url(server.rest_addr, "/api/v1/deployments/space-mine"))
+        .json(&serde_json::json!({ "selector": { "channel": "beta" } }))
+        .send()
+        .await
+        .expect("put");
+    assert_eq!(reserved.status(), 400);
+}

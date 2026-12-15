@@ -16,8 +16,34 @@ its tag exists.
 - **The bundled UI.** The Operator plane no longer serves `/`, `/ui.css`,
   `/ui-carbon.css`, `/ui-quiet.css` or `/shiki.js`; they answer `404`. The REST
   API under `/api/v1/`, its OpenAPI document and the docs at `/api/v1/docs` are
-  unchanged, as is `[rest.auth]`. Drive the fleet through the REST API, and
-  Spaces through `classis-server-cli`. Nothing in `server.toml` changes.
+  unchanged, as is `[rest.auth]`. Use `classis-server-cli` to manage Spaces
+  and list or update Agents. Nothing in `server.toml` changes.
+
+## [0.6.0]
+
+### Added
+
+- **`classis-server-cli enrol-command --url <base>`** — prints the install
+  command against the given base URL in place of `public_url`, for hosts that
+  reach the Server through different proxies. The URL is held to the rules of
+  `public_url`. `enrol-command` now refuses only when both are missing.
+- **Space Deployments** — `space create` also creates the Deployment
+  `space-<space>`, aimed at the new attribute `fleet.space`, which the Server
+  sets on every Agent to the Space of its host. The Server keeps its Selector
+  and, with a Package Repository, puts the newest Package of each Agent type
+  into it at each start, releasing nothing; it chooses only a release whose
+  entries are all signed. REST refuses a write to its
+  Selector or its Packages and its deletion with `409`; the UI shows them
+  read-only. The prefix `space-` is refused to other Deployments (`400`).
+- **`classis-server-cli agent list [--space <name>] [--json]` and
+  `agent update <agent-id> | --space <name>`** — list the Agents with their
+  type, Space, version, health, available update and a note for a Package that
+  left the repository, and give one Agent, or each Agent of a Space, the update
+  of its Space Deployment. The REST view of an Agent gains `space` and
+  `assigned_package_missing`. The socket's answers may now hold 64 MiB.
+- **PostgreSQL schema step 2** adds `agents.space` and
+  `deployments.managed`; the Server applies it at startup. A Server older than
+  0.6.0 does not start on the schema it leaves.
 
 ## [0.5.0]
 

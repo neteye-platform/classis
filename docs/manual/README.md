@@ -94,28 +94,22 @@ nothing until it is enrolled.
    registered it says that `run` runs the Client in the foreground, which the
    second command does.
 
-4. **List the fleet** with `curl http://127.0.0.1:4321/api/v1/agents`. The
-   Agent is listed as connected, with the attributes it reported.
+4. **List the Agents in the Space** with `cargo run -p classis-admin --
+   --socket fleet-run/admin.sock agent list --space lab`.
+   For the full reported attributes, use `curl http://127.0.0.1:4321/api/v1/agents`.
 
-5. **Create a Configuration and roll it out through a Deployment.** A
-   Configuration has a name, the Agent type it is for — `supervisor`, the type
-   the Client's own Agent reports — and its text. The Client's own Agent is
-   configured with its Supervisor set, and with no Managed Process yet a comment
-   is the whole of it: `# no [[supervisor]] block yet`. A Configuration aims at
-   nobody by itself: a Deployment gets a selector every Agent of this host
-   matches — `os.type=linux` on Linux — and holds the Configuration. Then roll
-   the Deployment out, because saving only stores; the rollout act is what
-   reaches the fleet:
+5. **Roll out a Configuration through the Space Deployment.** The Client's
+   own Agent reports the type `supervisor`. With no Managed Process yet, a
+   comment is enough for its configuration. Use `space-lab`, the Deployment
+   the Server created for `lab`. A second Deployment matching the same Agent
+   would cause a conflict. Saving alone does not release the Configuration:
 
    ```console
    $ curl -X PUT -H 'Content-Type: application/json' \
           -d '{"service_name": "supervisor", "body": "# no [[supervisor]] block yet\n"}' \
           http://127.0.0.1:4321/api/v1/configurations/base
-   $ curl -X PUT -H 'Content-Type: application/json' \
-          -d '{"selector": {"os.type": "linux"}}' \
-          http://127.0.0.1:4321/api/v1/deployments/dev
-   $ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/dev/configurations/base
-   $ curl -X POST http://127.0.0.1:4321/api/v1/deployments/dev/rollout
+   $ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/space-lab/configurations/base
+   $ curl -X POST http://127.0.0.1:4321/api/v1/deployments/space-lab/rollout
    ```
 
 6. **Watch the loop close.** A WebSocket Client receives it within a second, an
