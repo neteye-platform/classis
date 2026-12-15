@@ -137,6 +137,7 @@ case "$FAMILY" in
   sles)
     # zypper has no retry option of its own, as dnf and apt-get have: the whole install is tried
     # up to five times.
+    # shellcheck disable=SC2016 # `$try` is the image's shell's, expanded in the RUN, not here
     prepare='for try in 1 2 3 4 5; do \
         zypper --non-interactive install --no-recommends sudo curl tar shadow ca-certificates && break; \
         [ "$try" = 5 ] && exit 1; sleep 10; \
