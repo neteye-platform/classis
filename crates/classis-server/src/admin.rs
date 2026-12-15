@@ -1,5 +1,5 @@
-//! The Server's answer to `classis-server-cli`: the adapter that lets the socket server of
-//! `classis-admin` reach the Spaces, and the binding of the socket itself.
+//! The Server's answer to `classis-server-cli`: the adapters that let the socket server of
+//! `classis-admin` reach the Spaces and the Agents, and the binding of the socket itself.
 //!
 //! The adapter holds the running Server's [`Enrolment`] and asks it for its [`Spaces`] on every
 //! request, so every rotation goes through the one instance whose lock orders it against the
@@ -12,25 +12,39 @@ use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use classis_admin::agents::Agents;
+use classis_admin::protocol::{AgentRow, UpdateOutcome};
 use classis_admin::spaces::{Refusal, Spaces};
 
 use crate::enrolment::Enrolment;
+use crate::fleet::{AgentUpdateError, AppState};
 use crate::spaces::SpaceError;
 
 /// The operator's view of the Server's Spaces.
 pub struct AdminSpaces {
     enrolment: Arc<Enrolment>,
+    state: Arc<AppState>,
     public_url: Option<String>,
+    base_path: String,
 }
 
 impl AdminSpaces {
-    /// The Spaces of `enrolment`, the one the running Server holds, and the `public_url` its
-    /// configuration was loaded with, which is what `enrol-command` prints its command against.
+    /// The Spaces of `enrolment`, the one the running Server holds, the fleet `state` that keeps
+    /// their Space Deployments, and the `public_url` and
+    /// `base_path` its configuration was loaded with: `enrol-command` prints its command against
+    /// that URL unless given one, and a given one is held to the same rules.
     #[must_use]
-    pub fn new(enrolment: Arc<Enrolment>, public_url: Option<String>) -> Self {
+    pub fn new(
+        enrolment: Arc<Enrolment>,
+        state: Arc<AppState>,
+        public_url: Option<String>,
+        base_path: String,
+    ) -> Self {
         AdminSpaces {
             enrolment,
+            state,
             public_url,
+            base_path,
         }
     }
 }
@@ -41,9 +55,7 @@ fn refusal(error: SpaceError) -> Refusal {
 
 impl Spaces for AdminSpaces {
     fn create(&self, name: &str) -> Result<String, Refusal> {
-        self.enrolment
-            .spaces()
-            .create(name)
+        crate::spaces::create_space(&self.state, self.enrolment.spaces(), name)
             .map(|key| key.to_string())
             .map_err(refusal)
     }
@@ -68,13 +80,154 @@ impl Spaces for AdminSpaces {
             .map_err(refusal)
     }
 
-    fn endpoint(&self) -> Result<String, Refusal> {
+    fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
+        if let Some(url) = url {
+            crate::config::check_url_for_hosts("--url", url, &self.base_path).map_err(Refusal)?;
+            return Ok(url.to_owned());
+        }
         let Some(url) = self.public_url.clone() else {
             return Err(Refusal(
-                "the public endpoint hosts reach the Server at is not configured yet".into(),
+                "the public endpoint hosts reach the Server at is not configured yet — give it \
+                 with --url"
+                    .into(),
             ));
         };
         Ok(url)
+    }
+}
+
+/// The operator's view of the Server's Agents: every Agent and its Space, and the per-Agent
+/// update through its Space Deployment. Every refusal names Spaces and Agents, and no Deployment
+/// but a Space Deployment.
+pub struct AdminAgents {
+    enrolment: Arc<Enrolment>,
+    state: Arc<AppState>,
+}
+
+impl AdminAgents {
+    /// The Agents of `state`, the running Server's fleet, and the Spaces of its `enrolment`.
+    #[must_use]
+    pub fn new(enrolment: Arc<Enrolment>, state: Arc<AppState>) -> Self {
+        AdminAgents { enrolment, state }
+    }
+}
+
+impl Agents for AdminAgents {
+    fn list(&self, space: Option<&str>) -> Result<Vec<AgentRow>, Refusal> {
+        if let Some(space) = space {
+            let names = self.enrolment.spaces().list().map_err(refusal)?;
+            if !names.iter().any(|name| name == space) {
+                return Err(Refusal(crate::spaces::SpaceError::NotFound.to_string()));
+            }
+        }
+        // `agent update` releases only through a Space Deployment that holds something; the
+        // column shows nothing where it would refuse.
+        let releasing: std::collections::BTreeSet<String> = self
+            .state
+            .deployment_store()
+            .map(|store| {
+                store
+                    .list()
+                    .into_iter()
+                    .filter(|deployment| deployment.managed && !deployment.holds_nothing())
+                    .map(|deployment| deployment.name)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(self
+            .state
+            .snapshot()
+            .into_iter()
+            .filter(|agent| space.is_none_or(|space| agent.space == space))
+            .map(|agent| AgentRow {
+                update: if releasing.contains(&agent.deployment) {
+                    pending(&agent)
+                } else {
+                    Vec::new()
+                },
+                agent: agent.instance_uid,
+                agent_type: agent.service_name,
+                host: agent.host,
+                space: agent.space,
+                version: agent.service_version,
+                // An Agent over plain HTTP stays connected after its last report; one gone
+                // silent past its heartbeat is as good as gone.
+                connected: agent.connected && !agent.stale,
+                healthy: agent.healthy,
+                package_missing: agent.assigned_package_missing,
+            })
+            .collect())
+    }
+
+    fn update(&self, agent: &str) -> Result<UpdateOutcome, Refusal> {
+        let uid = opamp::uid::InstanceUid::parse(agent)
+            .ok_or_else(|| Refusal("not an Agent ID".to_owned()))?;
+        match self.state.update_agent(&uid) {
+            Ok(()) => Ok(UpdateOutcome::Updated),
+            Err(AgentUpdateError::UpToDate) => Ok(UpdateOutcome::UpToDate),
+            Err(e) => Err(Refusal(update_refusal(e))),
+        }
+    }
+}
+
+/// What `agent update` would release to the Agent of `view`, one item each: a Package version
+/// it gains, a Configuration it gains or whose revision changes, a Configuration it loses, and
+/// what its assignment stops tracking while the Agent keeps running it. Empty exactly
+/// when the update finds it up to date, since both read the one comparison of what its Space
+/// releases now with what it was given.
+fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
+    let gains = |change: &str| matches!(change, "new" | "update");
+    let mut items: Vec<String> = view
+        .pending_packages
+        .iter()
+        .map(|package| {
+            if gains(&package.change) {
+                package.display_name.clone()
+            } else {
+                // Nothing is uninstalled: the Agent keeps the Package, its assignment does not.
+                format!("stops tracking {} (keeps running it)", package.display_name)
+            }
+        })
+        .chain(view.pending_configurations.iter().map(|configuration| {
+            match configuration.change.as_str() {
+                "new" | "update" => format!("configuration {}", configuration.name),
+                // The smaller set is applied.
+                "remove" => format!("removes configuration {}", configuration.name),
+                // No assignment is left, and no set is applied: it keeps what it runs.
+                _ => format!(
+                    "stops tracking configuration {} (keeps running it)",
+                    configuration.name
+                ),
+            }
+        }))
+        .collect();
+    if items.is_empty() && !view.pending_deployment.is_empty() {
+        // The same content, released through its Space this time.
+        items.push("release through its Space".to_owned());
+    }
+    items
+}
+
+/// An update's refusal in the words of `classis-server-cli`, which knows Spaces and Agents.
+fn update_refusal(e: AgentUpdateError) -> String {
+    match e {
+        AgentUpdateError::UnknownAgent => "no such Agent".to_owned(),
+        AgentUpdateError::NoSpaceDeployment => "not in a Space Deployment".to_owned(),
+        AgentUpdateError::Conflict(_) => "the Agent is also claimed outside its Space, through \
+            the REST API — remove that claim before you update it"
+            .to_owned(),
+        AgentUpdateError::UpToDate => "already up to date".to_owned(),
+        AgentUpdateError::NothingToGive => {
+            "its Space has nothing to give: no Package and no Configuration".to_owned()
+        }
+        AgentUpdateError::Unsigned(packages) => {
+            format!("Package not signed: {}", packages.join("; "))
+        }
+        AgentUpdateError::NotInRepository(packages) => {
+            format!("Package not in repository: {}", packages.join("; "))
+        }
+        AgentUpdateError::Other(why) => why,
+        AgentUpdateError::Storage(why) => format!("the update cannot be stored: {why}"),
     }
 }
 

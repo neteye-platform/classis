@@ -184,6 +184,8 @@ fn read_deployments(
                     selector: old.selector,
                     packages,
                     configurations: BTreeSet::new(),
+                    // An older Server kept no Space Deployment.
+                    managed: false,
                 },
                 held,
             ))

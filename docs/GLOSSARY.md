@@ -51,10 +51,10 @@ terms below are the ones it uses without defining.
   keeps all of its state, one subdirectory per domain. _Avoid:_ config
   directory, package directory, state directory (that is the Client's).
 - **Operator's socket** — the Server's local Unix socket through which
-  `classis-server-cli` administers Spaces and their enrolment keys.
+  `classis-server-cli` administers Spaces, their enrolment keys and the Agents.
 - **Server CLI** — `classis-server-cli`, the program an operator runs on the
-  Server's host to administer Spaces through the running Server's operator's
-  socket. It is not `classisctl`, the operator tool, which runs on the
+  Server's host to administer Spaces and Agents through the running Server's
+  operator's socket. It is not `classisctl`, the operator tool, which runs on the
   operator's own machine and reaches the Server over the Operator plane.
   _Avoid:_ `classis-cli`, operator CLI, admin CLI.
 - **Public URL** — the Server's optional `public_url`: the base URL hosts reach
@@ -70,6 +70,10 @@ terms below are the ones it uses without defining.
 - **Space** — a named grouping of Hosts on one Server, into which its Space
   enrolment key admits new Hosts. A Space is not a separate Fleet or a
   tenant-isolation boundary. _Avoid:_ tenant, fleet (for a Space).
+- **Space Deployment** — the Deployment the Server creates and keeps for one
+  Space, named `space-<space>` and aimed at `fleet.space = <space>`: the
+  Server sets its Selector and its Packages, the operator only its
+  Configurations. The flag `managed` marks it. _Avoid:_ default deployment.
 - **Space enrolment key** — the reusable initial registration key of one Space:
   each Space has its own, and exactly one is current at a time. Replacing it
   invalidates the old key for new registrations while enrolled Hosts keep their

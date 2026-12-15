@@ -634,6 +634,39 @@ impl PackageStore {
         }
     }
 
+    /// What goes into every Space Deployment: from a Package Repository, the newest Package of
+    /// each Agent type it holds that is a release — SemVer without a pre-release — and has a
+    /// signature that verifies on every entry, so that every Agent of a Space can take it; from
+    /// uploads, nothing.
+    #[must_use]
+    pub fn for_space_deployments(&self) -> BTreeMap<String, PackageId> {
+        if !matches!(self.source, Source::Repository(_)) {
+            return BTreeMap::new();
+        }
+        let sets = self.sets.read().expect("sets lock");
+        let mut newest: BTreeMap<String, PackageId> = BTreeMap::new();
+        for (id, set) in sets.iter() {
+            let release = classis_core::version::parse(&id.version)
+                .is_some_and(|version| version.prerelease.is_none());
+            let signed = !set.entries.is_empty()
+                && set
+                    .entries
+                    .values()
+                    .all(|entry| entry.offered_signature().is_some());
+            if !release || !signed {
+                continue;
+            }
+            let newer = newest.get(&id.agent_type).is_none_or(|held| {
+                classis_core::version::precedence(&id.version, &held.version)
+                    == Some(std::cmp::Ordering::Greater)
+            });
+            if newer {
+                newest.insert(id.agent_type.clone(), id.clone());
+            }
+        }
+        newest
+    }
+
     /// The gate every write to a Package, an entry or a signature passes first.
     ///
     /// # Errors
@@ -1179,6 +1212,22 @@ impl PackageStore {
         resolve(&sets, deployment, description, installed).map(|(set, _)| set.id.clone())
     }
 
+    /// Whether the Agent already runs the Package `id`, or a newer version of it: by the rule
+    /// [`fits_agent`](Self::fits_agent) applies last, it is no upgrade for the Agent. `false` for a
+    /// Package the store does not hold.
+    pub fn runs_this_or_newer(
+        &self,
+        id: &PackageId,
+        description: Option<&AgentDescription>,
+        installed: &InstalledVersions,
+    ) -> bool {
+        self.sets
+            .read()
+            .expect("sets lock")
+            .get(id)
+            .is_some_and(|set| !upgrades(set, installed, description))
+    }
+
     /// Whether an explicit rollout act may release this Package to this Agent: it must exist,
     /// hold an entry for the platform the Agent reports, be built for its type, and be an
     /// **upgrade** over what the Agent reports installed under that type.
@@ -1566,6 +1615,7 @@ mod tests {
             selector: BTreeMap::from([("channel".to_string(), "stable".to_string())]),
             packages: BTreeMap::from([(id.agent_type.clone(), id.clone())]),
             configurations: Default::default(),
+            managed: false,
         }
     }
 

@@ -10,6 +10,7 @@ use tokio_postgres::GenericClient;
 
 use super::{client, sql, Database};
 use crate::configs::validate_name;
+use crate::deployments::validate_deployment_name;
 use crate::deployments::{check_selector, Deployment, DeploymentBackend};
 use crate::packages::PackageId;
 
@@ -72,7 +73,8 @@ pub(crate) async fn read_all(client: &impl GenericClient) -> Result<Vec<Deployme
     let mut deployments = Vec::new();
     for row in client
         .query(
-            "SELECT name, selector, packages, configurations FROM deployments ORDER BY name",
+            "SELECT name, selector, packages, configurations, managed FROM deployments \
+             ORDER BY name",
             &[],
         )
         .await
@@ -80,7 +82,7 @@ pub(crate) async fn read_all(client: &impl GenericClient) -> Result<Vec<Deployme
     {
         let name: String = row.get(0);
         let named = |e: String| format!("deployment {name:?} in the database: {e}");
-        validate_name(&name).map_err(named)?;
+        validate_deployment_name(&name).map_err(named)?;
         let selector: BTreeMap<String, String> =
             serde_json::from_value(row.get(1)).map_err(|e| named(format!("selector: {e}")))?;
         check_selector(&selector).map_err(named)?;
@@ -102,6 +104,7 @@ pub(crate) async fn read_all(client: &impl GenericClient) -> Result<Vec<Deployme
             selector,
             packages,
             configurations,
+            managed: row.get(4),
         });
     }
     Ok(deployments)
@@ -131,11 +134,17 @@ pub(crate) async fn write(
         .collect();
     client
         .execute(
-            "INSERT INTO deployments (name, selector, packages, configurations) \
-             VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET \
+            "INSERT INTO deployments (name, selector, packages, configurations, managed) \
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (name) DO UPDATE SET \
              selector = EXCLUDED.selector, packages = EXCLUDED.packages, \
-             configurations = EXCLUDED.configurations",
-            &[&deployment.name, &selector, &packages, &configurations],
+             configurations = EXCLUDED.configurations, managed = EXCLUDED.managed",
+            &[
+                &deployment.name,
+                &selector,
+                &packages,
+                &configurations,
+                &deployment.managed,
+            ],
         )
         .await
         .map_err(sql)?;
@@ -159,11 +168,12 @@ mod tests {
                 })
                 .unwrap_or_default(),
             configurations: BTreeSet::from(["base".to_string(), "extra".to_string()]),
+            managed: name.starts_with(crate::deployments::SPACE_PREFIX),
         }
     }
 
-    /// The port's contract on either store: what is written is loaded back, a put replaces, and a
-    /// removal tolerates absence.
+    /// The port's contract on either store: what is written is loaded back, the flag of a Space
+    /// Deployment included, a put replaces, and a removal tolerates absence.
     fn contract(open: &dyn Fn() -> Box<dyn DeploymentBackend>) {
         let store = open();
         assert!(store.load().expect("empty").is_empty());
@@ -171,13 +181,19 @@ mod tests {
             .put(&deployment("canary", Some("1.2.3")))
             .expect("put");
         store.put(&deployment("stable", None)).expect("put");
+        store
+            .put(&deployment("space-lab", Some("1.2.3")))
+            .expect("put");
         assert_eq!(
             open().load().expect("load"),
             [
                 deployment("canary", Some("1.2.3")),
+                deployment("space-lab", Some("1.2.3")),
                 deployment("stable", None)
             ]
         );
+        assert!(open().load().expect("load")[1].managed, "the flag is kept");
+        store.remove("space-lab").expect("remove");
         store
             .put(&deployment("canary", Some("1.3.0")))
             .expect("replace");

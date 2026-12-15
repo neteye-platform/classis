@@ -160,6 +160,7 @@ impl Enrolment {
                 }
                 Ok(Admitted {
                     client_id: client.client_id,
+                    space: client.space,
                     watch,
                 })
             }
@@ -183,6 +184,8 @@ impl Enrolment {
 pub struct Admitted {
     /// The host's identity.
     pub client_id: String,
+    /// The Space whose key registered the host.
+    pub space: String,
     /// Present for a WebSocket upgrade: it ends when the token is replaced.
     pub watch: Option<SessionWatch>,
 }

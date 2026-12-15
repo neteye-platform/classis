@@ -18,6 +18,11 @@
 //! forgotten field would quietly become the base for the whole fleet — the class of accident
 //! the rollout model exists to prevent. Channels are therefore a *partition*: a Selector cannot
 //! express "not", so disjoint channels come from membership, which is what labels already are.
+//!
+//! **A Space Deployment is the Server's.** Each Space has one, `space-<space>`, which the Server
+//! creates with the Space and aims at `fleet.space = <space>`. The Server alone chooses its
+//! Selector and its Packages and never deletes it; its Configurations are the operator's, as on
+//! any other Deployment. The `space-` prefix is reserved for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -65,6 +70,44 @@ pub struct Deployment {
     /// The Configurations it holds, by name, in any number. A Configuration
     /// may sit in several Deployments, as a Package may; each fits the Agents of its type.
     pub configurations: BTreeSet<String>,
+    /// Whether this is the Space Deployment of a Space, which the Server keeps: then the
+    /// operator changes only its Configurations.
+    pub managed: bool,
+}
+
+/// The name prefix of every Space Deployment, which no operator's Deployment may carry.
+pub const SPACE_PREFIX: &str = "space-";
+
+/// The name of the Space Deployment of `space`: the prefix, then the Space's name in lower case
+/// with `_` written `-`. No two Spaces share it, since their names differ even ignoring case and
+/// none holds a `-`.
+#[must_use]
+pub fn space_deployment_name(space: &str) -> String {
+    format!(
+        "{SPACE_PREFIX}{}",
+        space.to_ascii_lowercase().replace('_', "-")
+    )
+}
+
+/// Whether `name` can name a Deployment: the name rule of a Configuration. A Space Deployment's
+/// name keeps the length and the characters of that rule after its prefix, so that a Space of the
+/// longest name has one; and the whole name is no device name, whatever the Space is called.
+///
+/// # Errors
+/// Returns what is wrong with the name.
+pub fn validate_deployment_name(name: &str) -> Result<(), String> {
+    match name.strip_prefix(SPACE_PREFIX) {
+        Some(space) => crate::configs::validate_name_characters(space),
+        None => validate_name(name),
+    }
+}
+
+/// What an operator's write to a Space Deployment is refused with.
+fn kept_by_the_server(name: &str, what: &str) -> DeploymentError {
+    DeploymentError::Conflict(format!(
+        "deployment {name:?} is the Space Deployment of a Space, which the Server keeps: {what} \
+         — only its Configurations are yours to change"
+    ))
 }
 
 impl Deployment {
@@ -243,11 +286,20 @@ impl DeploymentStore {
         name: &str,
         selector: BTreeMap<String, String>,
     ) -> Result<Deployment, DeploymentError> {
-        validate_name(name)
+        validate_deployment_name(name)
             .map_err(|e| DeploymentError::Invalid(format!("invalid name {name:?}: {e}")))?;
         check_selector(&selector).map_err(DeploymentError::Invalid)?;
         let mut deployments = self.deployments.write().expect("deployments lock");
         let deployment = match deployments.get(name) {
+            Some(existing) if existing.managed => {
+                return Err(kept_by_the_server(name, "its Selector is the Server's"));
+            }
+            None if name.starts_with(SPACE_PREFIX) => {
+                return Err(DeploymentError::Invalid(format!(
+                    "invalid name {name:?}: the prefix {SPACE_PREFIX:?} is reserved for the \
+                     Space Deployments the Server creates"
+                )));
+            }
             Some(existing) => Deployment {
                 selector,
                 ..existing.clone()
@@ -257,6 +309,7 @@ impl DeploymentStore {
                 selector,
                 packages: BTreeMap::new(),
                 configurations: BTreeSet::new(),
+                managed: false,
             },
         };
         self.write(&deployment)?;
@@ -273,6 +326,9 @@ impl DeploymentStore {
         replace: bool,
     ) -> Result<Deployment, DeploymentError> {
         self.amend(name, |deployment| {
+            if deployment.managed {
+                return Err(kept_by_the_server(name, "its Packages are the Server's"));
+            }
             if !replace {
                 if let Some(held) = deployment.packages.get(&id.agent_type) {
                     if held != id {
@@ -299,6 +355,9 @@ impl DeploymentStore {
         self.amend(name, |deployment| {
             if deployment.packages.get(&id.agent_type) != Some(id) {
                 return Err(DeploymentError::NotFound);
+            }
+            if deployment.managed {
+                return Err(kept_by_the_server(name, "its Packages are the Server's"));
             }
             deployment.packages.remove(&id.agent_type);
             Ok(())
@@ -375,13 +434,72 @@ impl DeploymentStore {
     /// store's — the fleet refuses the delete while an assignment does.
     pub fn delete(&self, name: &str) -> Result<bool, DeploymentError> {
         let mut deployments = self.deployments.write().expect("deployments lock");
-        if deployments.remove(name).is_none() {
-            return Ok(false);
+        match deployments.get(name) {
+            None => return Ok(false),
+            Some(deployment) if deployment.managed => {
+                return Err(kept_by_the_server(name, "it lives as long as its Space"));
+            }
+            Some(_) => {}
         }
+        deployments.remove(name);
         self.backend
             .remove(name)
             .map_err(DeploymentError::Storage)?;
         Ok(true)
+    }
+
+    /// Creates the Space Deployment of `space`, holding `packages`, and has `persist` write it.
+    /// `persist` is where the Space and its Deployment are written together, so it alone writes;
+    /// what it answers is answered, and the Deployment is held only when it succeeds.
+    ///
+    /// # Errors
+    /// [`DeploymentError::Conflict`] when a Deployment of that name exists already; what
+    /// `persist` answers is the inner result.
+    pub fn create_for_space<T, E>(
+        &self,
+        space: &str,
+        packages: BTreeMap<String, PackageId>,
+        persist: impl FnOnce(&Deployment) -> Result<T, E>,
+    ) -> Result<Result<T, E>, DeploymentError> {
+        let name = space_deployment_name(space);
+        validate_deployment_name(&name)
+            .map_err(|e| DeploymentError::Invalid(format!("invalid name {name:?}: {e}")))?;
+        let mut deployments = self.deployments.write().expect("deployments lock");
+        if deployments.contains_key(&name) {
+            return Err(DeploymentError::Conflict(format!(
+                "deployment {name:?} exists already"
+            )));
+        }
+        let deployment = Deployment {
+            name: name.clone(),
+            selector: BTreeMap::from([(crate::labels::SPACE_KEY.to_string(), space.to_string())]),
+            packages,
+            configurations: BTreeSet::new(),
+            managed: true,
+        };
+        let persisted = persist(&deployment);
+        if persisted.is_ok() {
+            deployments.insert(name, deployment);
+        }
+        Ok(persisted)
+    }
+
+    /// Puts `packages` into every Space Deployment in place of what each holds, and answers the
+    /// names of those it changed. It releases nothing: the Agents see the change as pending.
+    ///
+    /// # Errors
+    /// [`DeploymentError::Storage`] when one cannot be written; those before it stay changed.
+    pub fn put_in_space_deployments(
+        &self,
+        packages: &BTreeMap<String, PackageId>,
+    ) -> Result<Vec<String>, DeploymentError> {
+        self.drop_everywhere(|deployment| {
+            if !deployment.managed || &deployment.packages == packages {
+                return false;
+            }
+            deployment.packages.clone_from(packages);
+            true
+        })
     }
 
     /// Reads one Deployment, lets `change` edit a copy, persists it, and swaps it in — the single
@@ -462,6 +580,133 @@ pub(crate) mod tests {
 
     pub(crate) fn id(agent_type: &str, version: &str) -> PackageId {
         PackageId::new(agent_type, version).expect("package id")
+    }
+
+    fn space_deployment(store: &DeploymentStore, space: &str) -> Deployment {
+        let packages = BTreeMap::from([("supervisor".to_string(), id("supervisor", "1.0.0"))]);
+        store
+            .create_for_space(space, packages, |deployment| {
+                Ok::<_, ()>(deployment.clone())
+            })
+            .expect("no such deployment yet")
+            .expect("persisted")
+    }
+
+    /// A Space's Deployment is `space-<space>`, aimed at `fleet.space`, holds what it was given,
+    /// and is the Server's: a second one is refused, and one the persist refuses is not held.
+    #[test]
+    fn a_space_deployment_aims_at_its_space_and_is_held_once_persisted() {
+        let store = DeploymentStore::open(Box::new(Memory::default())).expect("open");
+        let created = space_deployment(&store, "lab");
+        assert_eq!(created.name, "space-lab");
+        assert_eq!(
+            created.selector,
+            BTreeMap::from([("fleet.space".to_string(), "lab".to_string())])
+        );
+        assert!(created.managed);
+        assert_eq!(store.get("space-lab"), Some(created));
+        assert!(matches!(
+            store.create_for_space("lab", BTreeMap::new(), |_| Ok::<_, ()>(())),
+            Err(DeploymentError::Conflict(_))
+        ));
+
+        let refused = store
+            .create_for_space("other", BTreeMap::new(), |_| Err::<(), _>("refused"))
+            .expect("no such deployment yet");
+        assert_eq!(refused, Err("refused"));
+        assert_eq!(store.get("space-other"), None);
+    }
+
+    /// Every Space has a Space Deployment of a valid name, its longest and the characters a
+    /// Deployment's name refuses included.
+    #[test]
+    fn every_space_name_gives_a_valid_deployment_name() {
+        let longest = "A".repeat(classis_core::enrolment_key::MAX_SPACE_LEN);
+        for (space, name) in [
+            ("lab", "space-lab".to_string()),
+            ("Prod_EU", "space-prod-eu".to_string()),
+            // Device names on Windows, which no Configuration may be called; `space-con` is none.
+            ("con", "space-con".to_string()),
+            ("AUX", "space-aux".to_string()),
+            ("lpt1", "space-lpt1".to_string()),
+            (longest.as_str(), format!("space-{}", "a".repeat(32))),
+        ] {
+            assert!(
+                classis_core::enrolment_key::is_valid_space_name(space),
+                "{space}"
+            );
+            assert_eq!(space_deployment_name(space), name);
+            validate_deployment_name(&name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let store = DeploymentStore::open(Box::new(Memory::default())).expect("open");
+            let created = space_deployment(&store, space);
+            assert_eq!(created.name, name);
+            assert_eq!(
+                created.selector["fleet.space"], space,
+                "the Space's own spelling"
+            );
+        }
+    }
+
+    /// The operator changes only the Configurations of a Space Deployment: its Selector, its
+    /// Packages and its life are the Server's, each refused as a conflict that says so. Nor does
+    /// an operator name a Deployment of their own with the reserved prefix.
+    #[test]
+    fn an_operator_changes_only_the_configurations_of_a_space_deployment() {
+        let store = DeploymentStore::open(Box::new(Memory::default())).expect("open");
+        let created = space_deployment(&store, "lab");
+        let selector = BTreeMap::from([("channel".to_string(), "beta".to_string())]);
+        let supervisor = id("supervisor", "1.0.0");
+        let refusals = [
+            store.put("space-lab", selector.clone()).map(|_| ()),
+            store
+                .put_package("space-lab", &id("supervisor", "2.0.0"), true)
+                .map(|_| ()),
+            store
+                .put_package("space-lab", &id("otelcol", "1.0.0"), false)
+                .map(|_| ()),
+            store.remove_package("space-lab", &supervisor).map(|_| ()),
+            store.delete("space-lab").map(|_| ()),
+        ];
+        for refusal in refusals {
+            let Err(DeploymentError::Conflict(message)) = refusal else {
+                panic!("not refused as a conflict: {refusal:?}");
+            };
+            assert!(message.contains("Space Deployment"), "{message}");
+        }
+        assert_eq!(store.get("space-lab"), Some(created));
+
+        store
+            .put_configuration("space-lab", "base")
+            .expect("its Configurations are the operator's");
+        store
+            .remove_configuration("space-lab", "base")
+            .expect("its Configurations are the operator's");
+
+        let Err(DeploymentError::Invalid(message)) = store.put("space-mine", selector) else {
+            panic!("the prefix is not refused");
+        };
+        assert!(message.contains("reserved"), "{message}");
+    }
+
+    /// The newest Packages go into every Space Deployment and into no other, and the names of
+    /// those it changed are answered.
+    #[test]
+    fn packages_go_into_the_space_deployments_alone() {
+        let store = DeploymentStore::open(Box::new(Memory::default())).expect("open");
+        space_deployment(&store, "lab");
+        space_deployment(&store, "prod");
+        channel(&store, "canary", &[("channel", "beta")]);
+        let newest = BTreeMap::from([("supervisor".to_string(), id("supervisor", "2.0.0"))]);
+
+        let changed = store.put_in_space_deployments(&newest).expect("put");
+
+        assert_eq!(changed, ["space-lab", "space-prod"]);
+        assert_eq!(store.get("space-lab").expect("held").packages, newest);
+        assert!(store.get("canary").expect("held").packages.is_empty());
+        assert!(store
+            .put_in_space_deployments(&newest)
+            .expect("put")
+            .is_empty());
     }
 
     /// An Agent belongs to at most one Deployment. Two claiming it is the conflict, and the

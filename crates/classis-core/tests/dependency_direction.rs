@@ -199,6 +199,7 @@ const ROLES: &[(&str, &[(&str, Role)])] = &[
             ("", Root),
             ("cli", Root),
             ("main", Root),
+            ("agents", Core),
             ("protocol", Core),
             ("render", Core),
             ("spaces", Core),

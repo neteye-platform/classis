@@ -58,6 +58,8 @@ pub struct PersistedAgent {
     /// The Host the Agent last arrived over; `None` while nothing names one.
     /// It grants nothing.
     pub host: Option<String>,
+    /// The Space of that Host; `None` while nothing names one.
+    pub space: Option<String>,
 }
 
 impl PersistedAgent {
@@ -97,6 +99,7 @@ impl PersistedAgent {
             assignment,
             labels,
             host,
+            space,
         } = self;
         let mut digest = Sha256::new();
         field(&mut digest, &capabilities.to_le_bytes());
@@ -137,6 +140,8 @@ impl PersistedAgent {
         }
         field(&mut digest, &[u8::from(host.is_some())]);
         field(&mut digest, host.as_deref().unwrap_or_default().as_bytes());
+        field(&mut digest, &[u8::from(space.is_some())]);
+        field(&mut digest, space.as_deref().unwrap_or_default().as_bytes());
         digest.finalize().into()
     }
 }
@@ -252,6 +257,7 @@ pub(crate) mod tests {
             }),
             labels: BTreeMap::from([("rollout".to_string(), "canary".to_string())]),
             host: Some("0192f0c4-host".to_string()),
+            space: Some("lab".to_string()),
         }
     }
 
