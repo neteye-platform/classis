@@ -40,3 +40,9 @@ sha2.workspace = true
 hex.workspace = true
 serde_json.workspace = true
 tempfile = "3"
+
+# Signs release archives with a throwaway test Root, for the per-OS install test
+# (scripts/test-linux-os.sh). Built only with `test-support`.
+[[example]]
+name = "test_package_signer"
+required-features = ["test-support"]

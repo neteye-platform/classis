@@ -6,6 +6,23 @@
       "description": "Keep Cargo version requirements as ranges, which Cargo.lock pins: the preset's pin rules reach [dependencies] but not [workspace.dependencies], and the published opamp crate does not impose exact requirements on its consumers",
       "matchManagers": ["cargo"],
       "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "Each OS image of the per-OS install test is one OS version of the support matrix: raise its digest, never its tag, since a new version is a new row",
+      "matchFileNames": ["scripts/test-linux-os.sh"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The OS images of the per-OS install test, pinned by digest in a shell array that no built-in manager reads",
+      "managerFilePatterns": ["/^scripts/test-linux-os\\.sh$/"],
+      "matchStrings": [
+        "(?<depName>[a-z0-9.-]+\\.[a-z]+/[a-z0-9._/-]+):(?<currentValue>[a-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }
