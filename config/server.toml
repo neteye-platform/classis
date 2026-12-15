@@ -34,7 +34,7 @@
 # The AGENT PLANE: the OpAMP endpoint (/v1/opamp) and the package download the offers point at.
 # Port 4320 is the protocol's default. It listens on the loopback until you publish it to where the
 # fleet is, with listen = "0.0.0.0:4320". The OPERATOR PLANE — the REST API (/api/v1/*), the API
-# docs (/api/v1/docs), and the UI (/) — is the [rest] section in the second half of this file.
+# docs (/api/v1/docs) — is the [rest] section in the second half of this file.
 listen = "127.0.0.1:4320"
 
 # The path the proxy in front of the Server publishes the Agent plane under, such as "/classis";
@@ -321,7 +321,7 @@ max_package_size_bytes = 1073741824
 # [telemetry_offer]
 # metrics_endpoint = "https://collector.example:4318/v1/metrics"
 
-# THE OPERATOR PLANE: the REST API, the API docs, and the bundled UI, on their own
+# THE OPERATOR PLANE: the REST API and the API docs, on their own
 # listener, in plain HTTP. This port carries the authority to reconfigure and re-package the
 # entire fleet — hence loopback by default. Reach it through an SSH tunnel, or publish it
 # deliberately with listen = "0.0.0.0:4321": off the loopback [rest.auth] is required, and the
@@ -334,10 +334,9 @@ listen = "127.0.0.1:4321"
 max_connections = 256
 
 # Basic authentication over the WHOLE Operator plane: the REST API, the OpenAPI document,
-# the API docs, and the UI. Optional on the loopback, required anywhere else. Every request
+# and the API docs. Optional on the loopback, required anywhere else. Every request
 # then needs `Authorization: Basic <base64(user:password)>`; anything else is answered 401 with a
-# challenge, which is what makes a browser ask for the password instead of showing a bare error —
-# so the UI needs no login page.
+# challenge, which is what makes a browser ask for the password instead of showing a bare error.
 #
 # Several users are how a credential is rotated, or one operator's is withdrawn on its own. The
 # operator tools carry it in the URL they are given: --server https://fleet-admin:secret@host:4321

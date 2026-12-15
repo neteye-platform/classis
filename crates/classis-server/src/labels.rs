@@ -35,7 +35,7 @@ pub enum LabelError {
     /// A pair no Selector could use, or a key in the Server's reserved `fleet.` space.
     Invalid(String),
     /// A label key the Agent already reports. Refused rather than applied: a label that could
-    /// override `os.type`, `host.arch`, or `service.name` would let a slip in the UI offer an
+    /// override `os.type`, `host.arch`, or `service.name` would let a slip in a client offer an
     /// Agent an artifact built for another machine.
     RestatesReported(String),
     /// The Agent's record could not be written.

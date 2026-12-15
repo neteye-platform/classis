@@ -77,7 +77,7 @@ async fn the_probes_answer_without_a_credential_and_the_rest_of_the_plane_stays_
         .expect("post");
     assert_eq!(post.status(), 405, "only GET and HEAD");
 
-    for path in ["/api/v1/agents", "/", "/api/v1/docs"] {
+    for path in ["/api/v1/agents", "/api/v1/docs"] {
         assert_eq!(get(&server, path).await.status(), 401, "{path}");
     }
 }

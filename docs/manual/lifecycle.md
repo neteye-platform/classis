@@ -9,9 +9,8 @@ stage, who acts, and where, and links to the page that holds the detail. It
 assumes a running Server and the enrolment key of a Space;
 [Setting up a fleet](setup.md) gets you there.
 
-The Server's UI shows the fleet and releases its updates, and everything the UI
-does is a call to the REST API, so a script can do the same. The API calls are
-on the pages this one links to.
+The Server's REST API shows the fleet and releases its updates; the calls are on
+the pages this one links to.
 
 - [At a glance](#at-a-glance)
 - [1. Install the Client](#1-install-the-client)
@@ -25,7 +24,7 @@ on the pages this one links to.
 | --------------- | ------------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | 1. Installation | you, on the host               | the host                              | The Client is installed as a service and told the Server's address and the server CA. It is registered, and starts nothing. |
 | 2. Enrolment    | you, on the host, once         | the host                              | `enrol` registers the host with its Space's key, gets its token, writes `state.json` and starts the service.                |
-| 3. Updates      | you release, the host installs | **Packages** and **Deployments** tabs | A signed Package reaches the hosts of a channel. Each host verifies it, installs it, and rolls back what will not run.      |
+| 3. Updates      | you release, the host installs | the REST API                          | A signed Package reaches the hosts of a channel. Each host verifies it, installs it, and rolls back what will not run.      |
 | 4. Removal      | you, on the host               | the host                              | `reset` deletes the host's state, `state.json` with it. The Server is not told.                                             |
 
 ## 1. Install the Client
@@ -83,7 +82,7 @@ What happens, in order:
    the token.
 4. **The service starts.** Where the service is registered, `enrol` hands
    `state.json` to the account the service runs as, lets the service start at
-   boot, and starts it. The host appears on the **Agents** tab as connected
+   boot, and starts it. The host appears in `GET /api/v1/agents` as connected
    within seconds.
 
 From then on every OpAMP exchange and every package download carries the token
@@ -139,28 +138,32 @@ A Package reaches a host only as an **upgrade**: never the version it runs,
 never an older one. To take a bad version back, publish the old content as a
 new, greater version and roll that out.
 
-### Releasing an update in the UI
+### Releasing an update
 
-1. **Packages** tab: press **＋ Create**, enter the agent type and the version,
-   and give the first platform's binary as a file. A file named
-   `<agent type>_<version>_<os>_<arch>.tar.gz` fills the fields by itself. Press
-   **OK**, then add each further platform with **＋ Add entry**.
-2. Still there, give each entry its signature in its field: for the Client's
-   own Package, the content of the release's `.sig` of the same name. The
-   Server refuses a signature that does not verify, naming why, and stores
-   nothing.
+All of it is calls to the Operator plane; the full sequence, with the
+signatures, is in the [Rollout walkthrough](rollout.md).
 
-3. **Deployments** tab: select the channel, add the Package (it replaces the
-   older version of that agent type), and press **OK**.
-4. Check the row's counts: how many hosts the channel claims, and how many the
-   rollout would move. Press **Roll out (n)**.
-5. **Agents** tab: each host shows its progress, `Downloading` with percent and
-   speed, then `Installing`, then `Installed` or `InstallFailed` with the
-   reason.
+1. **Store the Package:** `PUT /api/v1/packages/<agent type>/<version>`, then
+   one `PUT` of the binary for each platform, at
+   `/entries/<os>/<arch>`. A file named
+   `<agent type>_<version>_<os>_<arch>.tar.gz` gives all four values.
+2. **Sign each entry:** `PUT` its signature to `…/entries/<os>/<arch>/signature`:
+   for the Client's own Package, the content of the release's `.sig` of the same
+   name. The Server refuses a signature that does not verify, naming why, and
+   stores nothing.
+3. **Put the Package into the channel:**
+   `PUT /api/v1/deployments/<name>/packages/<agent type>/<version>`. It
+   replaces the older version of that agent type.
+4. **Check the channel's counts** on `GET /api/v1/deployments`: how many hosts
+   the channel claims, and how many the rollout would move. Then
+   `POST /api/v1/deployments/<name>/rollout`.
+5. **Watch the hosts** on `GET /api/v1/agents`: each shows its progress,
+   `Downloading` with percent and speed, then `Installing`, then `Installed` or
+   `InstallFailed` with the reason.
 
 A host that joins the channel after the rollout is not updated by itself. Its
-row on the **Agents** tab shows the Package waiting, with a **roll out** control
-of its own.
+entry in `GET /api/v1/agents` shows the Package waiting, and
+`POST /api/v1/agents/<instance_uid>/rollout` rolls it out on its own.
 
 Try a release on a few hosts first: give them a channel of their own
 (`channel = canary`), roll out there, then give the stable channel the same

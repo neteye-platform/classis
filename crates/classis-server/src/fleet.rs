@@ -2394,7 +2394,7 @@ fn display_version(reported: &str) -> String {
         .to_string()
 }
 
-/// One Agent as the REST API and the UI see it.
+/// One Agent as the REST API sees it.
 #[derive(Serialize)]
 pub struct AgentView {
     pub instance_uid: String,
@@ -2405,7 +2405,7 @@ pub struct AgentView {
     /// [`service_instance_name`](Self::service_instance_name).
     pub service_name: String,
     /// The operator's name for this Agent — the `[[supervisor]]` block's `name`. Empty
-    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why the UI
+    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why a client
     /// falls back through the type to the UID rather than showing a blank row.
     pub service_instance_name: String,
     /// The release the Agent reports — `MAJOR.MINOR.PATCH`, with the pre-release when it is not a
@@ -2582,7 +2582,7 @@ pub struct PendingPackageView {
     pub change: String,
 }
 
-/// One package's installation state as the REST API and UI see it.
+/// One package's installation state as the REST API sees it.
 #[derive(Serialize)]
 pub struct PackageStatusView {
     pub name: String,

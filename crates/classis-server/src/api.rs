@@ -1,11 +1,10 @@
-//! The REST API v1 — the Server's integration contract — and the bundled
-//! rudimentary UI. Both belong to the Operator plane and are served on its own listener;
-//! the exceptions, the Agent-facing artifact download and the routes a host installs the Client
+//! The REST API v1 — the Server's integration contract. It belongs to the Operator plane and is
+//! served on its own listener; the exceptions, the Agent-facing artifact download and the routes a host installs the Client
 //! from, are [`download_router`] and [`install_router`].
 //!
 //! The OpenAPI document is generated code-first with `utoipa`: the same annotations that register
 //! a route describe it, so contract and behaviour cannot drift. Any external portal generates a
-//! client from `/api/v1/openapi.json`; the UI is a client of the same routes and nothing more.
+//! client from `/api/v1/openapi.json`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -37,8 +36,8 @@ use crate::packages::{PackageId, PackageSummary, Platform, SignatureState};
     info(
         title = "Classis REST API",
         description = "Read fleet state; create, change, and delete Configurations, Packages \
-                       and the Deployments that aim and release them. The stable contract any UI \
-                       or portal builds on."
+                       and the Deployments that aim and release them. The stable contract any \
+                       client or portal builds on."
     ),
     tags(
         (name = "fleet", description = "The fleet as the Server sees it"),
@@ -53,9 +52,9 @@ use crate::packages::{PackageId, PackageSummary, Platform, SignatureState};
 struct ApiDoc;
 
 /// The Operator plane's credential check, precomputed from `[rest.auth]`. Basic only,
-/// and it guards the whole plane — the API, its document, the docs page, and the UI — because a
-/// browser answers a Basic challenge by itself, which is what spares the rudimentary UI a login
-/// page and a session.
+/// and it guards the whole plane — the API, its document, and the docs page — because a
+/// browser answers a Basic challenge by itself, which spares the docs page a login page and a
+/// session.
 pub struct OperatorAuth(Arc<Credentials>, Option<Arc<crate::throttle::Throttle>>);
 
 impl OperatorAuth {
@@ -164,7 +163,7 @@ async fn authenticate(
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, auth.0.challenge().to_string())],
-            "the REST API and the UI require authentication",
+            "the REST API and its docs require authentication",
         )
             .into_response();
     }
@@ -244,11 +243,6 @@ pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
         // Redoc vendored and served from this same origin so the docs work offline.
         .route("/api/v1/docs", get(docs))
         .route("/api/v1/docs/redoc.js", get(redoc_js))
-        .route("/", get(index))
-        .route("/ui.css", get(ui_css))
-        .route("/ui-carbon.css", get(ui_carbon_css))
-        .route("/ui-quiet.css", get(ui_quiet_css))
-        .route("/shiki.js", get(shiki_js))
         .with_state(state.clone())
         // Inside the guard, so only an authenticated act is logged.
         .layer(middleware::from_fn(log_act));
@@ -266,37 +260,12 @@ pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
     router.layer(middleware::from_fn(security_headers))
 }
 
-/// The policy every page of the plane is held to. Scripts come from this origin, or are the
-/// bundled UI's inline ones named by their hash; styles come from this origin, as the UI's
-/// stylesheet does, or are inline, as the UI's `style` attributes and the API docs' rendered
-/// styles are. Nothing may frame the plane.
-static CONTENT_SECURITY_POLICY: std::sync::LazyLock<header::HeaderValue> =
-    std::sync::LazyLock::new(|| {
-        use base64::Engine as _;
-        use sha2::Digest as _;
-        let page = include_str!("../static/index.html");
-        // Each `<script …>` without a `src`, whatever its other attributes.
-        let hashes: String = page
-            .split("<script")
-            .skip(1)
-            .filter_map(|chunk| chunk.split_once('>'))
-            .filter(|(attributes, _)| !attributes.contains("src="))
-            .filter_map(|(_, rest)| rest.split_once("</script>"))
-            .map(|(script, _)| {
-                let digest = sha2::Sha256::digest(script.as_bytes());
-                format!(
-                    " 'sha256-{}'",
-                    base64::engine::general_purpose::STANDARD.encode(digest)
-                )
-            })
-            .collect();
-        header::HeaderValue::from_str(&format!(
-            "default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; \
-             form-action 'self'; frame-ancestors 'none'"
-        ))
-        .expect("the policy is a header value")
-    });
+/// The policy every page of the plane is held to. Scripts come from this origin; styles come
+/// from this origin or are inline, as the API docs' rendered styles are. Nothing may frame the
+/// plane.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; \
+     object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// The response headers of the Operator plane: its policy, no framing, no content sniffing, no
 /// referrer, no cached `/api/v1` answer, and HSTS. The plane serves TLS on every address,
@@ -310,7 +279,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        CONTENT_SECURITY_POLICY.clone(),
+        header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     headers.insert(
         header::X_FRAME_OPTIONS,
@@ -438,41 +407,6 @@ async fn install_archive(
     stream_artifact(state, &id, sha256, size).await
 }
 
-/// The bundled UI: one embedded page, no frontend toolchain.
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../static/index.html"))
-}
-
-/// The bundled UI's default stylesheet, kept apart from the page so its look can be replaced
-/// without touching the markup or the scripts.
-async fn ui_css() -> Response {
-    stylesheet(include_str!("../static/ui.css"))
-}
-
-/// The bundled UI's second look, after IBM's Carbon Design System.
-async fn ui_carbon_css() -> Response {
-    stylesheet(include_str!("../static/ui-carbon.css"))
-}
-
-/// The bundled UI's third look, the quiet one, where colour says only state and selection.
-async fn ui_quiet_css() -> Response {
-    stylesheet(include_str!("../static/ui-quiet.css"))
-}
-
-/// The vendored Shiki bundle the UI colours an Agent's effective configuration with,
-/// served from this origin like the stylesheets, so `script-src 'self'` admits it.
-async fn shiki_js() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../static/shiki.js"),
-    )
-        .into_response()
-}
-
-fn stylesheet(css: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], css).into_response()
-}
-
 /// The API docs page: renders the OpenAPI document with the vendored Redoc bundle.
 async fn docs() -> Html<&'static str> {
     Html(include_str!("../static/docs.html"))
@@ -532,7 +466,7 @@ fn agent_response(state: &AppState, uid: &InstanceUid) -> Response {
 /// have to answer, so nothing else stops a victim operator's browser from being made to send one.
 ///
 /// Fetch Metadata closes it. A browser sends `Sec-Fetch-Site` on every request and forbids page
-/// scripts from setting it, so a value other than `same-origin` (the bundled UI) or `none` (a
+/// scripts from setting it, so a value other than `same-origin` or `none` (a
 /// user-initiated load) marks a cross-site caller, which is refused. A non-browser client — `curl`,
 /// a portal — sends no such header and is unaffected, which is why this needs no token and no change
 /// to any API client. It is not authentication (that is a separate decision); it only
@@ -588,7 +522,7 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for SameOrigin {
     }
 }
 
-/// One Agent as the REST API and the UI see it.
+/// One Agent as the REST API sees it.
 #[derive(Serialize, ToSchema)]
 #[schema(as = AgentView)]
 struct AgentResponse {
@@ -600,7 +534,7 @@ struct AgentResponse {
     /// [`service_instance_name`](Self::service_instance_name).
     service_name: String,
     /// The operator's name for this Agent — the `[[supervisor]]` block's `name`. Empty
-    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why the UI
+    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why a client
     /// falls back through the type to the UID rather than showing a blank row.
     service_instance_name: String,
     /// The release the Agent reports — `MAJOR.MINOR.PATCH`, with the pre-release when it is not a
@@ -834,7 +768,7 @@ impl From<fleet::PendingPackageView> for PendingPackageResponse {
     }
 }
 
-/// One package's installation state as the REST API and UI see it.
+/// One package's installation state as the REST API sees it.
 #[derive(Serialize, ToSchema)]
 #[schema(as = PackageStatusView)]
 struct PackageStatusResponse {

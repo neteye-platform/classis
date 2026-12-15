@@ -65,7 +65,7 @@ nothing until it is enrolled.
    the **Agent plane** on `127.0.0.1:4320` (the OpAMP endpoint at `/v1/opamp`,
    the package downloads, and the enrolment routes `/v1/enrol` and `/v1/token`),
    and the **Operator plane** on `127.0.0.1:4321` (the REST API under
-   `/api/v1/`, the API docs at `/api/v1/docs`, and the bundled UI at `/`). Both
+   `/api/v1/`, the API docs at `/api/v1/docs`, ). Both
    are on the loopback by default.
 
    ```sh
@@ -94,20 +94,18 @@ nothing until it is enrolled.
    registered it says that `run` runs the Client in the foreground, which the
    second command does.
 
-4. **Open the UI** at <http://127.0.0.1:4321/>. The Agent is listed as
-   _Connected_, with the attributes it reported.
+4. **List the fleet** with `curl http://127.0.0.1:4321/api/v1/agents`. The
+   Agent is listed as connected, with the attributes it reported.
 
-5. **Create a Configuration and roll it out through a Deployment.** In the UI,
-   press **Configurations**, then **＋ Create**, give it a name and the Agent
-   type it is for — `supervisor`, the type the Client's own Agent reports —
-   enter the configuration text and press **OK**. The Client's own Agent is
+5. **Create a Configuration and roll it out through a Deployment.** A
+   Configuration has a name, the Agent type it is for — `supervisor`, the type
+   the Client's own Agent reports — and its text. The Client's own Agent is
    configured with its Supervisor set, and with no Managed Process yet a comment
    is the whole of it: `# no [[supervisor]] block yet`. A Configuration aims at
-   nobody by itself: on **Deployments**, press **＋ Create**, name the
-   deployment, give it a selector every Agent of this host matches —
-   `os.type=linux` on Linux — add the Configuration and press **OK**. Then press
-   the row's **Roll out**, because saving only stores; the rollout act is what
-   reaches the fleet. The same steps over the API:
+   nobody by itself: a Deployment gets a selector every Agent of this host
+   matches — `os.type=linux` on Linux — and holds the Configuration. Then roll
+   the Deployment out, because saving only stores; the rollout act is what
+   reaches the fleet:
 
    ```console
    $ curl -X PUT -H 'Content-Type: application/json' \
@@ -125,8 +123,9 @@ nothing until it is enrolled.
    **Applied** with the matching hash, and its effective configuration appears
    in the fleet table. Rolling the same Configuration out again sends nothing —
    every push is gated on a content hash. An Agent that connects _later_ is not
-   changed by the earlier act: its row on the Agents tab shows the Configuration
-   waiting, with a **roll out** control of its own.
+   changed by the earlier act: its entry in `/api/v1/agents` shows the
+   Configuration waiting, and `POST /api/v1/agents/<instance_uid>/rollout` rolls
+   it out on its own.
 
    A Configuration reaches only the Agents of the Deployment that report its
    `service_name`. A Collector put under the Client later has a type of its own

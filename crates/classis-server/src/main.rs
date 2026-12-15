@@ -500,7 +500,7 @@ async fn main() {
         config.public_url.clone(),
     ));
     // Two planes, two listeners: Agents reach the OpAMP endpoint and the package
-    // downloads their offers point at; operators reach the REST API, its docs, and the UI.
+    // downloads their offers point at; operators reach the REST API, and its docs.
     let agents = classis_server::under_base_path(
         classis_server::agent_app(state.clone(), enrolment),
         // The prefix the store offers its downloads under, so the routes and the offered URLs
@@ -528,7 +528,7 @@ async fn main() {
     if operator_auth.is_some() {
         // Both planes speak plain HTTP: the password crosses the network
         // between the proxy and the Server in clear.
-        info!("the REST API and the UI require authentication");
+        info!("the REST API and its docs require authentication");
     }
     let operators = classis_server::operator_app(state.clone(), operator_auth);
 
@@ -572,7 +572,7 @@ async fn main() {
     });
 
     info!(listen = %config.listen, base_path = %config.base_path, "serving the OpAMP endpoint and package downloads over HTTP");
-    info!(listen = %config.rest.listen, "serving the REST API, the API docs, and the UI over HTTP");
+    info!(listen = %config.rest.listen, "serving the REST API and the API docs over HTTP");
     let (agents, operators) = tokio::join!(
         listen::plane(agent_listener, config.max_connections, handle.clone()).serve(agents),
         listen::plane(operator_listener, config.rest.max_connections, handle).serve(operators),

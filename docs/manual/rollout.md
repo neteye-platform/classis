@@ -219,9 +219,8 @@ next one does either: a stored Package aims at nobody at all.
 
 The calls go to the Operator plane through its proxy, over TLS.
 `--cacert ca.pem` names the CA that signed the proxy's certificate; off the
-loopback, add the operator credential with `-u`. Steps 4 to 6 and 9 can be done
-in the UI's **Packages** and **Deployments** tabs as well;
-[A host's life](lifecycle.md#releasing-an-update-in-the-ui) shows how.
+loopback, add the operator credential with `-u`. [A host's life](lifecycle.md#releasing-an-update)
+shows the same steps in short.
 
 ```console
 $ curl --cacert ca.pem -X PUT -H 'Content-Type: application/json' -d '{}' \
@@ -319,8 +318,8 @@ A Deployment holding a Package with an unsigned entry is refused `409`. The
 message names each Package and the platforms it is unsigned for, and nothing is
 released.
 
-Check the channel's counts first — they are on `GET /api/v1/deployments` and on
-its row in the UI. `claiming_agents` is who is in the channel: `0` means the
+Check the channel's counts first — they are on `GET /api/v1/deployments`.
+`claiming_agents` is who is in the channel: `0` means the
 Selector missed. `targeted_agents` is who the act would actually move, which is
 what the press changes. `conflicting_agents` is who this channel cannot reach
 because a second Deployment claims them too — resolve that by narrowing a
@@ -328,9 +327,9 @@ Selector, because the Server will not pick between two channels.
 
 The act assigns the channel's release — its Package and its Configurations — to
 every Agent it claims, **as the fleet is now**. A host that enrols (or is
-labelled into the channel) afterwards is not touched: its row on the Agents tab
-shows what it would receive _waiting_, with a per-Agent **roll out** control —
-press that, or repeat the channel's act, when it should follow. To try one host
+labelled into the channel) afterwards is not touched: its entry in `GET /api/v1/agents`
+shows what it would receive _waiting_, and the per-Agent act rolls it out —
+use that, or repeat the channel's act, when it should follow. To try one host
 first, use the per-Agent act:
 
 ```console
@@ -454,12 +453,12 @@ forward.
 | A signature answers `400`, naming the step that failed                              | It comes from no Package Signer the Package Root issued — one `classisctl package sign` made is such a one — or its Package Signer has expired, or it covers another Agent type, version or artifact. For the Client's own archives, give the `.sig` of the same name.                       |
 | `InstallFailed`, the signature does not verify                                      | The signature belongs to another artifact, or its Package Signer's certificate has expired by that host's clock — check the clock. The Server refuses such a signature when it is written, and at startup sets aside one it holds, keeping it in the store.                                  |
 | `InstallFailed`, naming an origin                                                   | The download URL, or a redirect hop, leads outside the Client's own Server origin. A Client fetches from its Server alone; this Server offers only paths, so look for a redirect off the Server's origin.                                                                                    |
-| The rollout answers `409` naming unsigned platforms                                 | Sign each named entry on the Packages tab (step 4), then press again.                                                                                                                                                                                                                        |
+| The rollout answers `409` naming unsigned platforms                                 | Sign each named entry (step 4), then roll out again.                                                                                                                                                                                                                                         |
 | An Agent is offered nothing                                                         | Two Deployments claim it, and an Agent belongs to at most one; `package_conflict` on its fleet row names both. Narrow one Selector.                                                                                                                                                          |
 | Deleting a Configuration, a Package or a Deployment answers `409`                   | An Agent's assignment pins it; the message says how many. Roll those Agents out through a Deployment without it — or forget them — and delete it then.                                                                                                                                       |
 | An Agent shows no deployment at all                                                 | It carries no attribute any channel's Selector matches. That is the ordinary state right after an enrolment — label it into a channel (`PUT /api/v1/agents/<uid>/labels`) or set `channel` in its `[attributes]`.                                                                            |
-| A package shows `in no deployment`                                                  | Stored and unreachable: nothing aims it. Put it in a channel.                                                                                                                                                                                                                                |
-| A channel shows `aims at nobody`                                                    | Its Selector names an attribute nobody reports, or a value nobody carries. Compare it against the attributes on the Agents tab.                                                                                                                                                              |
+| A package has an empty `deployments` array                                          | Stored and unreachable: nothing aims it. Put it in a channel.                                                                                                                                                                                                                                |
+| A channel has `claiming_agents` of `0`                                              | Its Selector names an attribute nobody reports, or a value nobody carries. Compare it against the attributes in `GET /api/v1/agents`.                                                                                                                                                        |
 | An upload answers `400` about a signature                                           | A signature goes on the entry's own `…/signature` route; the message names it.                                                                                                                                                                                                               |
 | A signature answers `409`                                                           | The Package is rolled out to an Agent, and its entries — signatures included — are frozen. Ship the next version as a new Package.                                                                                                                                                           |
 | The package routes answer `404`                                                     | The Package or entry the path names does not exist — check the Agent type and version against `GET /api/v1/packages`.                                                                                                                                                                        |

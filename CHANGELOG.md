@@ -11,6 +11,14 @@ its tag exists.
 
 ## [Unreleased]
 
+### Removed
+
+- **The bundled UI.** The Operator plane no longer serves `/`, `/ui.css`,
+  `/ui-carbon.css`, `/ui-quiet.css` or `/shiki.js`; they answer `404`. The REST
+  API under `/api/v1/`, its OpenAPI document and the docs at `/api/v1/docs` are
+  unchanged, as is `[rest.auth]`. Drive the fleet through the REST API, and
+  Spaces through `classis-server-cli`. Nothing in `server.toml` changes.
+
 ## [0.5.0]
 
 ### Added

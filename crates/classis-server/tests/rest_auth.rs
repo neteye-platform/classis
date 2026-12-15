@@ -1,5 +1,5 @@
-//! Basic authentication on the Operator plane: the REST API, the API docs, and the UI
-//! behind one credential set — and the Agent plane deliberately untouched by it.
+//! Basic authentication on the Operator plane: the REST API and the API docs behind one
+//! credential set — and the Agent plane deliberately untouched by it.
 
 mod support;
 
@@ -134,22 +134,14 @@ async fn a_credential_in_the_server_url_authenticates() {
     assert_eq!(response.status(), 200);
 }
 
-/// The guard covers the *plane*, not `/api/v1`: the UI and the API docs are as much of it as the
+/// The guard covers the *plane*, not `/api/v1`: the API docs are as much of it as the
 /// API is, and Basic is what lets a browser answer for them without a login page.
 #[tokio::test]
-async fn the_ui_and_the_api_docs_are_guarded_too() {
+async fn the_api_docs_are_guarded_too() {
     let server = spawn_guarded().await;
     let credential = basic("fleet-admin", "secret");
 
-    for path in [
-        "/",
-        "/ui.css",
-        "/ui-carbon.css",
-        "/ui-quiet.css",
-        "/shiki.js",
-        "/api/v1/docs",
-        "/api/v1/openapi.json",
-    ] {
+    for path in ["/api/v1/docs", "/api/v1/openapi.json"] {
         assert_eq!(
             get(&server, path, None).await.status(),
             401,

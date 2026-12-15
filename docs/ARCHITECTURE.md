@@ -19,7 +19,7 @@ place here more than anywhere else, and none beats one that has stopped being
 true.
 
 ```text
- operator ── REST / bundled UI ──▶ Operator plane :4321 ─┐
+ operator ── REST ────────────▶ Operator plane :4321 ─┐
                                                          │  Server (Linux)
  Client ──── OpAMP, bearer token ──▶ Agent plane :4320 ──┘   │
    │                                                         ├─▶ data_dir: fleet state,
@@ -36,8 +36,7 @@ true.
 ```
 
 - **Operators** drive the fleet through the REST API on the Operator plane,
-  guarded by `[rest.auth]` beyond the loopback; the bundled UI uses the same
-  API.
+  guarded by `[rest.auth]` beyond the loopback.
 - **Clients** reach the Agent plane over OpAMP — WebSocket or plain HTTP —
   through a reverse proxy that terminates TLS 1.3; the Server itself speaks
   plain HTTP to the proxy. A host belongs to one Space and enrols once, with
@@ -544,8 +543,7 @@ that alters one edits its line here ([`AGENTS.md`
   reads once at startup: a manifest that is not well formed is set aside, and a
   Package that a Deployment holds and the directory does not is missing, not
   deleted. An old layout is moved by the offline `server migrate`.
-- The REST API is described by OpenAPI, and the bundled UI uses it alone; the UI
-  colours configurations with a vendored Shiki whose hash is pinned.
+- The REST API is described by OpenAPI; the Server bundles no UI.
 - `classisctl` is the operator's program for packages and for the server CA and
   the certificate the reverse proxy presents; `classis-server-cli` is the operator's
   program for Spaces, answered over the Server's always-on local admin socket,

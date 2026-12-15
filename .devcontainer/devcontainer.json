@@ -86,7 +86,7 @@
   // `forwardPorts` would bind the host side to 127.0.0.1 only; do not add 4320 to it, the two
   // mechanisms fight over the same host port.
   //
-  // The Operator plane (4321, REST API + UI) binds loopback *inside* the container by default,
+  // The Operator plane (4321, REST API) binds loopback *inside* the container by default,
   // which Docker cannot publish — so it goes through `forwardPorts`, which tunnels into the
   // container and reaches a loopback listener. That is also the right exposure for it: the
   // developer, not the network.
@@ -94,7 +94,7 @@
   "forwardPorts": [4321],
   "portsAttributes": {
     "4320": { "label": "Classis Server (Agent plane: OpAMP + downloads)" },
-    "4321": { "label": "Classis Server (Operator plane: REST + UI)" },
+    "4321": { "label": "Classis Server (Operator plane: REST)" },
     // The forwarder of `postStartCommand` listens here and leads to the host's stores. VS Code
     // would offer to forward these ports back to the host, onto the ports the stores already
     // hold there; labelled for the Ports view, ignored by the auto-forwarder.
