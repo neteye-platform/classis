@@ -744,15 +744,38 @@ async fn the_openapi_document_describes_the_contract() {
         "publication is no longer part of the contract"
     );
     // The resource schemas ride along, so a client can be generated without the source.
-    assert!(document["components"]["schemas"]["ConfigurationView"].is_object());
-    assert!(document["components"]["schemas"]["ConfigurationSpec"].is_object());
+    let schemas = &document["components"]["schemas"];
+    assert!(schemas["ConfigurationSpec"].is_object());
     assert!(
-        document["components"]["schemas"]["ConfigurationSpec"]["properties"]
+        schemas["ConfigurationSpec"]["properties"]
             .get("selector")
             .is_none(),
         "a Configuration takes no Selector"
     );
-    assert!(document["components"]["schemas"]["AgentView"].is_object());
+    for (schema, field) in [
+        ("ConfigurationView", "deployments"),
+        ("ConfigurationView", "service_name"),
+        ("DeploymentView", "configurations"),
+        ("AgentView", "assigned_deployment"),
+        ("AgentView", "pending_configurations"),
+        ("AgentView", "inherited_labels"),
+        ("AgentView", "client_agent"),
+        ("AgentView", "ambiguous"),
+        ("AgentView", "ignored_attributes"),
+        ("PendingConfigurationView", "change"),
+        ("PackageSetView", "agent_type"),
+        ("PackageSetView", "version"),
+        ("PackageEntryView", "os"),
+        ("PackageEntryView", "arch"),
+        ("PackageEntryView", "content_hash"),
+        ("PackageEntryView", "signature_state"),
+        ("SignatureSpec", "signature"),
+    ] {
+        assert!(
+            schemas[schema]["properties"][field].is_object(),
+            "{schema} no longer serves {field}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -942,7 +965,7 @@ async fn a_cross_site_state_changing_post_is_refused() {
         .expect("restart");
     assert_eq!(cross.status(), 403, "a cross-site restart is refused");
 
-    // The same-site case from the bundled UI passes the guard — the request reaches the handler,
+    // A same-origin request passes the guard — the request reaches the handler,
     // which then answers 404 for an Agent that is not there. The point is it is *not* 403.
     let same_origin = client
         .post(url(
@@ -1055,6 +1078,12 @@ async fn every_operator_response_carries_the_security_headers() {
         let policy = header("content-security-policy");
         assert!(
             policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'self'"),
+            "{path}: {policy:?}"
+        );
+        assert!(
+            policy
+                .split(';')
+                .any(|directive| directive.trim() == "script-src 'self'"),
             "{path}: {policy:?}"
         );
         assert_eq!(header("x-frame-options"), "DENY", "{path}");

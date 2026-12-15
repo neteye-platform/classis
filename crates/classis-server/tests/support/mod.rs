@@ -13,7 +13,7 @@ use opamp::uid::InstanceUid;
 pub struct TestServer {
     /// The Agent plane: `/v1/opamp` and the package download.
     pub addr: SocketAddr,
-    /// The Operator plane: the REST API, and its docs — a second listener, as
+    /// The Operator plane: the REST API and its docs — a second listener, as
     /// in a real deployment, so a test that calls the wrong one finds out.
     pub rest_addr: SocketAddr,
     pub state: Arc<AppState>,

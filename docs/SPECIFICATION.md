@@ -34,7 +34,7 @@ implements.
 
 ## Mission
 
-Give operators one place — reachable by any portal through a REST API — to decide
+Give operators one place — reachable by any UI through a REST API — to decide
 what every agent in a heterogeneous fleet is running, and to see what each one
 is actually running, whether or not the agent itself speaks OpAMP — on an
 implementation of OpAMP that is as complete as the protocol allows and
@@ -63,7 +63,7 @@ several Agents can share an upstream connection without sharing their
 configuration or identity.
 
 The Server exposes a stable, OpenAPI-described REST API and carries no
-user interface of its own, so any external portal can integrate it
+fleet UI of its own, so any external portal can integrate it
 easily and render the fleet however it likes. The Client is one process that can
 supervise many managed processes at once, installs as a native operating-system
 service that updates itself in place, and runs on Linux and Windows; growing
@@ -89,9 +89,8 @@ closes the loop and widens only as the protocol and its agents actually allow.
   the Rust code is checked against, rather than being replaced by it.
 - **API-first Server, portal-friendly.** The Server's public contract is an
   **OpenAPI-described REST API**, so any portal can generate a client and drive
-  the fleet through it. The Server bundles no UI; one lives wherever the
-  operator wants it — a standalone app or an existing portal — and is expected
-  to be built outside this project.
+  the fleet through it. The Server bundles no fleet UI. Operators can use
+  a standalone app or an existing portal built outside this project.
 - **One Client, many Supervisors.** The client side is a single deployable in
   **Supervisor Mode**, managing local processes and connecting directly to the
   Server. Serving a Collector that carries its own OpAMP client is intrinsic
@@ -198,8 +197,8 @@ Use these exact words in code, comments, and documentation.
 - **Server** — this project's control plane. It tells Agents which configuration
   they should be running and records what they report back. There is exactly one
   Server per fleet. It is **API-first**: its primary interface is the OpenAPI
-  REST API, and it ships no UI, so any external portal can
-  integrate it. The Server runs on Linux only.
+  REST API, which any external portal can integrate. The Server runs on Linux
+  only.
 - **Client** — this project's client deployable: the process an operator
   installs on a machine to place it under management. One Client process runs
   in **Supervisor Mode** and may present itself to the Server as several
@@ -218,7 +217,7 @@ Use these exact words in code, comments, and documentation.
 - **REST API** — the Server's stable HTTP interface for reading fleet state and
   reading and changing configuration, described by an **OpenAPI** specification
   so clients and portals can be generated from it rather than hand-written. It
-  is the integration contract any portal builds on.
+  is the integration contract any UI or portal builds on.
 - **Fleet** — all Agents managed by the Server.
 
 ### Client supervision
@@ -364,10 +363,10 @@ Use these exact words in code, comments, and documentation.
    every push.
 4. **G-4** — **A rejected configuration is visible.** An Agent that refuses a
    configuration surfaces the reason rather than failing silently.
-5. **G-5** — **Any portal can drive the fleet.** The OpenAPI-described REST API
-   exposes fleet state and configuration as a stable contract; an external portal
-   reads the fleet and changes what it runs entirely through that API. The
-   Server bundles no UI.
+5. **G-5** — **Any UI can drive the fleet.** The OpenAPI-described REST API
+   exposes fleet state and configuration as a stable contract; an external UI or
+   portal reads the fleet and changes what it runs entirely through that API.
+   The Server bundles no fleet UI of its own.
 6. **G-6** — **One Client runs many supervisors.** A single Client process runs
    multiple Supervisor instances concurrently, each appearing to the Server as
    its own independent Agent.
@@ -471,8 +470,8 @@ Use these exact words in code, comments, and documentation.
   upstream defines it. Where it falls short of the Baseline the gap is recorded
   in [`CONFORMANCE.md`](CONFORMANCE.md) as a deviation; it is never resolved by
   inventing protocol semantics of this project's own.
-- **Shipping a UI.** The Server provides the OpenAPI REST API and no user
-  interface; one is external and out of scope for this project to build.
+- **Shipping a fleet UI.** The Server provides the OpenAPI REST API. A fleet
+  UI is external and out of scope for this project to build.
 - **Gateway Mode.** Relaying other Clients' connections, enrolment or package
   downloads is deferred until a Gateway is designed for bearer authentication.
 - **Authorization and multi-tenancy.** The Server authenticates _that_ a peer

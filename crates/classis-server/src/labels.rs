@@ -238,7 +238,7 @@ mod tests {
     }
 
     /// The crux: reported wins. A label that could rewrite `os.type` would let a
-    /// slip in the UI offer this Agent an artifact built for another machine.
+    /// mistake offer this Agent an artifact built for another machine.
     #[test]
     fn a_label_never_overrides_what_the_agent_reports() {
         let described = described(&[("os.type", "linux")]);

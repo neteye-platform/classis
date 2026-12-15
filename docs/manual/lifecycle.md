@@ -140,8 +140,8 @@ new, greater version and roll that out.
 
 ### Releasing an update
 
-All of it is calls to the Operator plane; the full sequence, with the
-signatures, is in the [Rollout walkthrough](rollout.md).
+Use the Operator plane for each step. The [Rollout walkthrough](rollout.md)
+includes the full requests and signatures.
 
 1. **Store the Package:** `PUT /api/v1/packages/<agent type>/<version>`, then
    one `PUT` of the binary for each platform, at
@@ -152,8 +152,8 @@ signatures, is in the [Rollout walkthrough](rollout.md).
    name. The Server refuses a signature that does not verify, naming why, and
    stores nothing.
 3. **Put the Package into the channel:**
-   `PUT /api/v1/deployments/<name>/packages/<agent type>/<version>`. It
-   replaces the older version of that agent type.
+   `PUT /api/v1/deployments/<name>/packages/<agent type>/<version>`. Append
+   `?replace=true` to replace a version the channel already holds.
 4. **Check the channel's counts** on `GET /api/v1/deployments`: how many hosts
    the channel claims, and how many the rollout would move. Then
    `POST /api/v1/deployments/<name>/rollout`.

@@ -19,7 +19,7 @@ place here more than anywhere else, and none beats one that has stopped being
 true.
 
 ```text
- operator ── REST ────────────▶ Operator plane :4321 ─┐
+ operator ── REST ───────────────▶ Operator plane :4321 ─┐
                                                          │  Server (Linux)
  Client ──── OpAMP, bearer token ──▶ Agent plane :4320 ──┘   │
    │                                                         ├─▶ data_dir: fleet state,

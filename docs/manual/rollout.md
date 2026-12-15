@@ -280,8 +280,8 @@ configured program.
 
 A **Deployment** is the channel this release goes to: a name, a Selector, the
 Packages it offers, and the Configurations that go with them (step 7). It is the
-only thing that is rolled out, and one press releases the Package and the
-Configurations together.
+unit of rollout: one request releases the Package and the Configurations
+together.
 
 ```console
 $ curl --cacert ca.pem -X PUT -H 'Content-Type: application/json' -d '{"selector": {"channel": "beta"}}' \
@@ -306,8 +306,7 @@ artifact's SHA-256 — names no Deployment.
 
 ## 6. Roll it out
 
-**The rollout act is what distributes** — nothing before this press changed any
-host:
+**Roll out the Deployment.** No earlier step changed a host:
 
 ```console
 $ curl --cacert ca.pem -X POST https://127.0.0.1:4321/api/v1/deployments/canary/rollout
@@ -319,11 +318,10 @@ message names each Package and the platforms it is unsigned for, and nothing is
 released.
 
 Check the channel's counts first — they are on `GET /api/v1/deployments`.
-`claiming_agents` is who is in the channel: `0` means the
-Selector missed. `targeted_agents` is who the act would actually move, which is
-what the press changes. `conflicting_agents` is who this channel cannot reach
-because a second Deployment claims them too — resolve that by narrowing a
-Selector, because the Server will not pick between two channels.
+`claiming_agents` counts Agents in the channel: `0` means the Selector missed.
+`targeted_agents` counts Agents the rollout would move. `conflicting_agents`
+counts Agents another Deployment also claims. Narrow a Selector to resolve
+the conflict: the Server will not pick between two channels.
 
 The act assigns the channel's release — its Package and its Configurations — to
 every Agent it claims, **as the fleet is now**. A host that enrols (or is
@@ -343,7 +341,7 @@ the same — and it is refused while a second one claims it too: naming one here
 would sidestep the conflict rather than fix it.
 
 **Finishing the rollout** is giving the stable channel the same version and
-pressing again. Widening the canary channel instead is _not_ how it ends: both
+rolling it out. Widening the canary channel instead is _not_ how it ends: both
 channels would then claim the same hosts, which is a conflict, not a rollout.
 
 ## 7. Send its configuration
@@ -363,13 +361,13 @@ $ curl --cacert ca.pem -X POST https://127.0.0.1:4321/api/v1/deployments/canary/
 ```
 
 The first two calls only store — saving never distributes; the third is the
-rollout act. Done before step 6, the one press releases the binary and its
-configuration together; done after it, the press sends only the configuration,
-because the package offer has not changed and the hash gates send nothing twice.
+rollout act. If you store the Configuration before step 6, that rollout sends
+the binary and its configuration together. Otherwise, only the configuration
+changes: the hash gates prevent a second offer of the same Package.
 The `service_name` keeps the body away from every Agent of the channel that is
 not a promtail, so one channel can carry the configurations of several Agent
 types. The Configuration's name and the file name in the argument are the same
-string. Change the Configuration and press the channel again: the Supervisor
+string. Change the Configuration and roll out again: the Supervisor
 rewrites the file and restarts the process so it re-reads it. An Agent keeps the
 exact revision it was rolled out — an edit waits, visible per Agent on the fleet
 view, until the next act.

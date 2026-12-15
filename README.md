@@ -9,7 +9,7 @@
 **Classis** is a Rust implementation of OpenTelemetry
 [OpAMP](https://opentelemetry.io/docs/specs/opamp/)-based fleet management: an
 API-first **Server** that manages a fleet over the protocol and exposes an
-OpenAPI-described REST API for any portal or script, and a **Client** that
+OpenAPI-described REST API for any UI or portal, and a **Client** that
 supervises many managed processes at once — OpenTelemetry Collectors and,
 through plugins, foreign agents that do not speak OpAMP. The work is driven by
 a written **specification** ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))
@@ -54,10 +54,9 @@ Collectors **and** agents that were never built to speak OpAMP:
 - **Server** — an API-first control plane (Linux). It holds the configuration
   the fleet should run, tracks what each agent reports back, and only
   reconfigures an agent whose configuration actually differs. Its contract is an
-  **OpenAPI-described REST API**, so any portal or script can read the fleet's
-  state and change what it runs; the Server ships no UI of its own and is built
-  to be integrated into an existing portal. Its operator's commands, for now,
-  are `classis-server-cli` over its local socket and the REST API.
+  **OpenAPI-described REST API**, so any UI or portal can read the fleet's state
+  and change what it runs. The Server ships no fleet UI. Operators manage
+  Spaces with `classis-server-cli` over the Server's local socket.
 - **Client** — one process, installed as a native operating-system service on
   Linux and Windows and able to update its own binary in place. In
   **Supervisor Mode** it runs **many supervisors at once**, each managing one
@@ -81,8 +80,7 @@ Collectors **and** agents that were never built to speak OpAMP:
   [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) rather than left to be
   discovered.
 
-The goal is one place — reachable by any portal — to decide what every agent in
-the
+The goal is one place — reachable by any UI — to decide what every agent in the
 fleet runs and to see what each one is really running, whether or not it speaks
 OpAMP. The full problem statement, goals, vocabulary, and non-goals live in the
 **specification** ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)).
@@ -301,9 +299,8 @@ A minimal closed control loop on one machine:
    **and** WebSocket)
    and the package downloads the offers point at, both behind a bearer token,
    and the two routes a host gets its token from, `/v1/enrol` and `/v1/token`.
-   The **Operator plane** on
-   `127.0.0.1:4321`: the REST API under `/api/v1/`, and the API docs
-   — on loopback, because it is open until
+   The **Operator plane** on `127.0.0.1:4321`: the REST API under `/api/v1/`
+   and its docs at `/api/v1/docs` — on loopback, because it is open until
    `[rest.auth]` guards it with Basic credentials.
 2. **Enrol and start a Client:** a Client runs only once it is enrolled.
    `cargo run -p classis-agent -- --config config/supervisor.toml enrol
@@ -326,8 +323,8 @@ A minimal closed control loop on one machine:
    Agents only through a Deployment.
 4. **Watch the loop close:** a WebSocket Client the Deployment claims receives
    the configuration within a second, an HTTP Client on its next poll. The Agent
-   stores it (under its `state_dir`), reports it **Applied** with the matching
-   hash, and its effective configuration shows up in the table. Distributing the
+   stores it under `state_dir` and reports it **Applied** with the matching
+   hash. `GET /api/v1/agents` shows the effective configuration. Distributing the
    same configuration again sends nothing — the config-hash comparison gates
    every push. An Agent receives every Configuration its Deployment holds for
    its type as named entries and merges them itself; an Agent in no Deployment

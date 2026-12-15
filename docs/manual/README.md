@@ -65,8 +65,8 @@ nothing until it is enrolled.
    the **Agent plane** on `127.0.0.1:4320` (the OpAMP endpoint at `/v1/opamp`,
    the package downloads, and the enrolment routes `/v1/enrol` and `/v1/token`),
    and the **Operator plane** on `127.0.0.1:4321` (the REST API under
-   `/api/v1/`, the API docs at `/api/v1/docs`, ). Both
-   are on the loopback by default.
+   `/api/v1/` and its docs at `/api/v1/docs`). Both are on the loopback by
+   default.
 
    ```sh
    cargo run -p classis-server -- --config config/server.toml
@@ -121,7 +121,7 @@ nothing until it is enrolled.
 6. **Watch the loop close.** A WebSocket Client receives it within a second, an
    HTTP Client on its next poll. It stores the configuration, reports it
    **Applied** with the matching hash, and its effective configuration appears
-   in the fleet table. Rolling the same Configuration out again sends nothing —
+   in `GET /api/v1/agents`. Rolling it out again sends nothing —
    every push is gated on a content hash. An Agent that connects _later_ is not
    changed by the earlier act: its entry in `/api/v1/agents` shows the
    Configuration waiting, and `POST /api/v1/agents/<instance_uid>/rollout` rolls

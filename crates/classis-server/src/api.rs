@@ -1,6 +1,6 @@
 //! The REST API v1 — the Server's integration contract. It belongs to the Operator plane and is
-//! served on its own listener; the exceptions, the Agent-facing artifact download and the routes a host installs the Client
-//! from, are [`download_router`] and [`install_router`].
+//! served on its own listener. The Agent plane serves artifact downloads and Client installation
+//! through [`download_router`] and [`install_router`].
 //!
 //! The OpenAPI document is generated code-first with `utoipa`: the same annotations that register
 //! a route describe it, so contract and behaviour cannot drift. Any external portal generates a
@@ -36,8 +36,8 @@ use crate::packages::{PackageId, PackageSummary, Platform, SignatureState};
     info(
         title = "Classis REST API",
         description = "Read fleet state; create, change, and delete Configurations, Packages \
-                       and the Deployments that aim and release them. The stable contract any \
-                       client or portal builds on."
+                       and the Deployments that aim and release them. The stable contract any UI \
+                       or portal builds on."
     ),
     tags(
         (name = "fleet", description = "The fleet as the Server sees it"),
@@ -247,8 +247,7 @@ pub fn router(state: Arc<AppState>, auth: Option<OperatorAuth>) -> Router {
         // Inside the guard, so only an authenticated act is logged.
         .layer(middleware::from_fn(log_act));
     let router = match auth {
-        // Outside every route, so the guard covers every route on this listener — including the
-        // UI and the API docs, which are as much of the plane as `/api/v1` is.
+        // The guard covers the API, its OpenAPI document and the docs page.
         Some(auth) => router.layer(middleware::from_fn_with_state(Arc::new(auth), authenticate)),
         None => router,
     };

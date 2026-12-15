@@ -134,6 +134,33 @@ async fn a_credential_in_the_server_url_authenticates() {
     assert_eq!(response.status(), 200);
 }
 
+/// Verifies: G-5
+#[tokio::test]
+async fn the_operator_plane_no_longer_serves_the_bundled_ui() {
+    let open = support::spawn().await;
+    let guarded = spawn_guarded().await;
+    let credential = basic("fleet-admin", "secret");
+    for path in [
+        "/",
+        "/ui.css",
+        "/ui-carbon.css",
+        "/ui-quiet.css",
+        "/shiki.js",
+    ] {
+        assert_eq!(get(&open, path, None).await.status(), 404, "open: {path}");
+        assert_eq!(
+            get(&guarded, path, None).await.status(),
+            404,
+            "anonymous: {path}"
+        );
+        assert_eq!(
+            get(&guarded, path, Some(&credential)).await.status(),
+            404,
+            "authenticated: {path}"
+        );
+    }
+}
+
 /// The guard covers the *plane*, not `/api/v1`: the API docs are as much of it as the
 /// API is, and Basic is what lets a browser answer for them without a login page.
 #[tokio::test]
@@ -141,7 +168,11 @@ async fn the_api_docs_are_guarded_too() {
     let server = spawn_guarded().await;
     let credential = basic("fleet-admin", "secret");
 
-    for path in ["/api/v1/docs", "/api/v1/openapi.json"] {
+    for path in [
+        "/api/v1/docs",
+        "/api/v1/docs/redoc.js",
+        "/api/v1/openapi.json",
+    ] {
         assert_eq!(
             get(&server, path, None).await.status(),
             401,

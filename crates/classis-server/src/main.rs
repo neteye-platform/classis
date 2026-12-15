@@ -500,7 +500,7 @@ async fn main() {
         config.public_url.clone(),
     ));
     // Two planes, two listeners: Agents reach the OpAMP endpoint and the package
-    // downloads their offers point at; operators reach the REST API, and its docs.
+    // downloads their offers point at; operators reach the REST API and its docs.
     let agents = classis_server::under_base_path(
         classis_server::agent_app(state.clone(), enrolment),
         // The prefix the store offers its downloads under, so the routes and the offered URLs
