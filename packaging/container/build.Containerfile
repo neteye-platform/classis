@@ -48,4 +48,8 @@ RUN set -eu; \
 # its tags through libgit2, which refuses a repository another account owns unless told otherwise.
 RUN printf '[safe]\n\tdirectory = *\n' > /etc/gitconfig
 
+# The build needs no root: it reads the toolchain and writes only the mounted checkout. The build
+# script runs the image with `--userns=keep-id` and `--user`, as the caller's own UID, so what it
+# writes stays the caller's; this UID, which has no account, is the one a plain `run` gets.
+USER 10001:10001
 WORKDIR /src

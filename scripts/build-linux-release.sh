@@ -30,8 +30,8 @@
 # not: what the image builds is what the release builds.
 #
 # Environment:
-#   CONTAINER_ENGINE  the command that builds and runs the image (default: podman). Rootless
-#                     podman keeps the files the build writes owned by the caller.
+#   CONTAINER_ENGINE  the command that builds and runs the image (default: podman). It must take
+#                     `--userns=keep-id`, as rootless podman does.
 #
 # Exit code 0 when the build and the check pass.
 
@@ -98,7 +98,9 @@ if [[ -n "${OPAMP_PRODUCT_VERSION:-}" ]]; then
   env+=(-e OPAMP_PRODUCT_VERSION="$OPAMP_PRODUCT_VERSION")
 fi
 # `label=disable`: SELinux would otherwise have the checkout relabelled for this one container.
-"${ENGINE[@]}" run --rm --security-opt label=disable \
+# `--userns=keep-id` and `--user`: the build runs as the caller's own UID, not as root, and what
+# it writes into the checkout stays the caller's.
+"${ENGINE[@]}" run --rm --security-opt label=disable --userns=keep-id --user "$(id -u):$(id -g)" \
   "${mounts[@]}" "${env[@]}" \
   -e CARGO_HOME=/src/target/glibc-2.28/cargo-home \
   -e CARGO_TARGET_DIR=/src/target/glibc-2.28 \
