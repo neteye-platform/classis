@@ -97,6 +97,12 @@ exposing a **Supervisor Endpoint** for a Collector that speaks the protocol
 itself — and a **Connection Pool** that carries many Agents over few
 connections, every one of them admitted by an access token.
 
+![The Server's Operator plane, operator's socket and Agent plane, a reverse proxy that terminates TLS 1.3 in front of the Agent plane, and a Client whose Supervisors, Connection Pool and state file reach it with an access token](docs/images/architecture.png)
+
+_The source is [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw):
+open it in [Excalidraw](https://excalidraw.com), and export the PNG again after
+an edit._
+
 On the wire the Server sees only **Agents**, told apart by `instance_uid` and
 never by the connection that carried them — so whether an Agent is a Supervisor
 running a Collector or a Foreign Agent, or a Collector reporting through its own
