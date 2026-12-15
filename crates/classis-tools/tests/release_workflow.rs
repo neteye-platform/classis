@@ -1975,9 +1975,27 @@ fn the_linux_binaries_are_built_for_glibc_2_28_and_installed_on_every_os_before_
             "{step}"
         );
     }
-    // The packer, the Server and its CLI: the three host builds, none of them on an operator's
-    // host.
-    assert_eq!(build.matches("cargo build").count(), 3, "{build}");
+    // The packer, the Server and its CLI are the host builds, and none of them runs on an
+    // operator's host. Read from the steps' own lines, comments left out, so a comment that names
+    // `cargo build` changes nothing.
+    let mut host_builds: Vec<&str> = build
+        .split("\n      - ")
+        .filter(|step| {
+            step.lines()
+                .filter(|line| !line.trim_start().starts_with('#'))
+                .any(|line| line.contains("cargo build"))
+        })
+        .filter_map(|step| {
+            step.lines()
+                .find_map(|line| line.trim_start().strip_prefix("name: "))
+        })
+        .collect();
+    host_builds.sort_unstable();
+    assert_eq!(
+        host_builds,
+        ["Build the CLI", "Build the Server", "Build the packer"],
+        "{build}"
+    );
 
     let linux_os = job(&workflow, "linux-os");
     assert!(

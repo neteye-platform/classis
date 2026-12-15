@@ -135,7 +135,12 @@ case "$FAMILY" in
     prepare='dnf -y --setopt=retries=10 install sudo tar shadow-utils && dnf clean all'
     ;;
   sles)
-    prepare='zypper --non-interactive install --no-recommends sudo curl tar shadow ca-certificates && zypper clean --all'
+    # zypper has no retry option of its own, as dnf and apt-get have: the whole install is tried
+    # up to five times.
+    prepare='for try in 1 2 3 4 5; do \
+        zypper --non-interactive install --no-recommends sudo curl tar shadow ca-certificates && break; \
+        [ "$try" = 5 ] && exit 1; sleep 10; \
+      done && zypper clean --all'
     ;;
   debian)
     prepare='export DEBIAN_FRONTEND=noninteractive \
