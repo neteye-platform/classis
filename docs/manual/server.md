@@ -888,8 +888,8 @@ to the same rules as `public_url`, and a URL that breaks one is refused, naming
 
 `--version <release>` installs that release of the Client in place of the
 Server's own, so a host can start one release behind and test the update: with
-the Server at `0.6.0`, the Package Repository of the `classis-packages` image
-also holds `0.5.0`. The command refuses, before any host fetches it, a release
+the Server at `0.7.0`, the Package Repository of the `classis-packages` image
+also holds `0.6.0`. The command refuses, before any host fetches it, a release
 older than `0.5.0`, the first whose `enrol` accepts the Windows service the
 install script lays, a release newer than the Server, and a release the store
 does not hold signed for every build of `--os`. Without `--version` the command
@@ -897,11 +897,11 @@ names no release, and the host installs the Server's own, whichever release
 the Server is at when the command runs:
 
 ```console
-$ classis-server-cli enrol-command --space lab --os linux --version 0.5.0
-curl … | sudo sh -s -- --url '…' --key 'cle1_lab_…' --version '0.5.0'
+$ classis-server-cli enrol-command --space lab --os linux --version 0.6.0
+curl … | sudo sh -s -- --url '…' --key 'cle1_lab_…' --version '0.6.0'
 $ classis-server-cli agent list --space lab
 AGENT                                 TYPE        HOST     CLIENT                                SPACE  VERSION  HEALTH   UPDATE                       NOTE
-0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    0.5.0    healthy  available: supervisor 0.6.0
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    0.6.0    healthy  available: supervisor 0.7.0
 $ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
 ```

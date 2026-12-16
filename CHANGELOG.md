@@ -11,6 +11,8 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.7.0]
+
 ### Added
 
 - **`classis-server-cli agent revoke <agent-id>`** — revokes the host the Agent
