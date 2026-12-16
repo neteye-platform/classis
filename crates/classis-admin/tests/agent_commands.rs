@@ -27,10 +27,13 @@ fn fleet() -> Arc<FakeAgents> {
     let mut sick = row("0192c", "Prod_EU");
     sick.healthy = false;
     sick.agent_type = "otelcol".to_owned();
+    sick.hostname = None;
     *agents.rows.lock().unwrap() = vec![waiting, gone, sick];
     Arc::new(agents)
 }
 
+/// The HOST column is the host name each Agent reports, and `-` for one that reports none; the
+/// CLIENT column is the `client_id` of its host.
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_list_prints_a_table_of_the_agents() {
     let (_dir, socket) = serve(fleet());
@@ -42,10 +45,10 @@ async fn agent_list_prints_a_table_of_the_agents() {
     assert_eq!(
         outcome.out,
         "\
-AGENT  TYPE        HOST        SPACE    VERSION  HEALTH        UPDATE                       NOTE
-0192a  supervisor  host-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
-0192b  supervisor  host-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
-0192c  otelcol     host-0192c  Prod_EU  1.0.0    unhealthy     -
+AGENT  TYPE        HOST        CLIENT        SPACE    VERSION  HEALTH        UPDATE                       NOTE
+0192a  supervisor  host-0192a  client-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
+0192b  supervisor  host-0192b  client-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
+0192c  otelcol     -           client-0192c  Prod_EU  1.0.0    unhealthy     -
 "
     );
 }
@@ -63,7 +66,8 @@ async fn agent_list_of_a_space_prints_its_agents_alone_and_json_on_request() {
         serde_json::json!([{
             "agent": "0192c",
             "agent_type": "otelcol",
-            "host": "host-0192c",
+            "client_id": "client-0192c",
+            "hostname": null,
             "space": "Prod_EU",
             "version": "1.0.0",
             "connected": true,

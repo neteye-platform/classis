@@ -145,9 +145,10 @@ impl Agents for AdminAgents {
                 } else {
                     Vec::new()
                 },
+                hostname: host_name(&agent),
                 agent: agent.instance_uid,
                 agent_type: agent.service_name,
-                host: agent.host,
+                client_id: agent.host,
                 space: agent.space,
                 version: agent.service_version,
                 // An Agent over plain HTTP stays connected after its last report; one gone
@@ -206,6 +207,16 @@ fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
         items.push("release through its Space".to_owned());
     }
     items
+}
+
+/// The `host.name` the Agent of `view` reports, read from the identifying attributes first as a
+/// Selector reads it; `None` when it reports none, or an empty one.
+fn host_name(view: &crate::fleet::AgentView) -> Option<String> {
+    view.identifying_attributes
+        .get("host.name")
+        .or_else(|| view.non_identifying_attributes.get("host.name"))
+        .filter(|name| !name.is_empty())
+        .cloned()
 }
 
 /// An update's refusal in the words of `classis-server-cli`, which knows Spaces and Agents.

@@ -462,16 +462,15 @@ async fn bind_refuses_what_is_not_a_socket_and_removes_nothing() {
 }
 
 /// A Client Agent of the Space `space`, arriving over the host `host`, as its first report gives
-/// it: the Client's own Agent reports `supervisor.kind.*`, and its version.
+/// it: the Client's own Agent reports `supervisor.kind.*`, its version, and `host.name`, which is
+/// `host` in upper case so that it is told apart from the `client_id`.
 fn report_client_agent(state: &AppState, uid: &opamp::uid::InstanceUid, host: &str, space: &str) {
     let mut report = support::full_report(uid, host, 1);
     let description = report.agent_description.as_mut().expect("described");
-    description
-        .non_identifying_attributes
-        .push(opamp::attributes::string_attr(
-            "supervisor.kind.collector",
-            "true",
-        ));
+    description.non_identifying_attributes.extend([
+        opamp::attributes::string_attr("supervisor.kind.collector", "true"),
+        opamp::attributes::string_attr("host.name", &host.to_uppercase()),
+    ]);
     description
         .identifying_attributes
         .push(opamp::attributes::string_attr("service.version", "1.0.0"));
@@ -483,9 +482,10 @@ fn report_client_agent(state: &AppState, uid: &opamp::uid::InstanceUid, host: &s
     );
 }
 
-/// `agent list` prints every Agent of the Server's fleet with its type and its Space — an Agent
-/// the Client runs is in the Space of its host; `--space` keeps one Space's, and names a Space
-/// that does not exist.
+/// `agent list` prints every Agent of the Server's fleet with its type, its Space, the
+/// `client_id` of its host and the host name it reports — an Agent the Client runs is in the Space
+/// of its host, and one that reports no host name has none; `--space` keeps one Space's, and names
+/// a Space that does not exist.
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_list_prints_every_agent_and_its_space() {
     let rig = rig();
@@ -522,7 +522,10 @@ async fn agent_list_prints_every_agent_and_its_space() {
             .clone()
     };
     assert_eq!(of(&lab)["space"], "lab");
-    assert_eq!(of(&lab)["host"], "h-lab");
+    assert_eq!(of(&lab)["client_id"], "h-lab");
+    assert_eq!(of(&lab)["hostname"], "H-LAB");
+    assert_eq!(of(&collector)["client_id"], "h-lab");
+    assert_eq!(of(&collector)["hostname"], serde_json::Value::Null);
     assert_eq!(of(&lab)["version"], "1.0.0");
     assert_eq!(of(&lab)["connected"], true);
     assert_eq!(of(&lab)["agent_type"], support::AGENT_TYPE);
@@ -532,6 +535,11 @@ async fn agent_list_prints_every_agent_and_its_space() {
     let one = rig.cli(&["agent", "list", "--space", "prod"]).await;
     assert_eq!(one.code, 0, "{}", one.err);
     assert!(one.out.contains(&prod.to_string()), "{}", one.out);
+    assert!(
+        one.out.contains("  H-PROD  h-prod  "),
+        "the host name, then its client_id: {}",
+        one.out
+    );
     assert!(!one.out.contains(&lab.to_string()), "{}", one.out);
 
     let ghost = rig.cli(&["agent", "list", "--space", "ghost"]).await;

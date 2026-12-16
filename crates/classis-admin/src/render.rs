@@ -46,10 +46,11 @@ pub fn install_command(endpoint: &str, key: &str, os: Os) -> String {
 /// The Agents as a table: one header line, then one line per Agent, the columns padded to their
 /// widest cell and parted by two spaces.
 pub fn agent_table(agents: &[AgentRow]) -> String {
-    let mut rows: Vec<[String; 8]> = vec![[
+    let mut rows: Vec<[String; 9]> = vec![[
         "AGENT".to_owned(),
         "TYPE".to_owned(),
         "HOST".to_owned(),
+        "CLIENT".to_owned(),
         "SPACE".to_owned(),
         "VERSION".to_owned(),
         "HEALTH".to_owned(),
@@ -60,7 +61,8 @@ pub fn agent_table(agents: &[AgentRow]) -> String {
         [
             agent.agent.clone(),
             agent.agent_type.clone(),
-            agent.host.clone(),
+            agent.hostname.clone().unwrap_or_else(|| "-".to_owned()),
+            agent.client_id.clone(),
             agent.space.clone(),
             agent.version.clone(),
             health(agent).to_owned(),
@@ -76,7 +78,7 @@ pub fn agent_table(agents: &[AgentRow]) -> String {
             },
         ]
     }));
-    let mut widths = [0; 8];
+    let mut widths = [0; 9];
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());

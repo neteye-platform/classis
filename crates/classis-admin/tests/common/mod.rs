@@ -60,7 +60,8 @@ pub fn row(agent: &str, space: &str) -> AgentRow {
     AgentRow {
         agent: agent.to_owned(),
         agent_type: "supervisor".to_owned(),
-        host: format!("host-{agent}"),
+        client_id: format!("client-{agent}"),
+        hostname: Some(format!("host-{agent}")),
         space: space.to_owned(),
         version: "1.0.0".to_owned(),
         connected: true,

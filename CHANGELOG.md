@@ -11,6 +11,15 @@ its tag exists.
 
 ## [Unreleased]
 
+### Changed
+
+- **`classis-server-cli agent list` shows the host's name** — the HOST column
+  is the `host.name` the Agent reports, `-` when it reports none, and the host's
+  `client_id`, which HOST used to show, moves to the new CLIENT column: the
+  Agents that share a CLIENT run on the same host. In `--json`, the field
+  `host` is renamed `client_id` and the new field `hostname` holds the name,
+  `null` when there is none: a script that read `host` reads `client_id` now.
+
 ### Removed
 
 - **The bundled UI and API documentation endpoints.** The Operator

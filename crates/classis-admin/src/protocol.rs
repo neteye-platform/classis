@@ -49,8 +49,10 @@ pub struct AgentRow {
     pub agent: String,
     /// The `service.name` it reports: the Client's own Agent, or an Agent the Client runs.
     pub agent_type: String,
-    /// The host it arrived over.
-    pub host: String,
+    /// The `client_id` of the host it arrived over.
+    pub client_id: String,
+    /// The `host.name` it reports; `None` when it reports none.
+    pub hostname: Option<String>,
     pub space: String,
     /// The version it reports.
     pub version: String,

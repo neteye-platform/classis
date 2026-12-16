@@ -2179,8 +2179,8 @@ Agent the update its Space has for it:
 
 ```console
 $ classis-server-cli agent list --space lab
-AGENT                                 TYPE        HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
-0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
+AGENT                                 TYPE        HOST     CLIENT                                SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    1.0.0    healthy  available: supervisor 1.2.0
 $ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
 $ classis-server-cli agent update --space lab
@@ -2188,14 +2188,19 @@ $ classis-server-cli agent update --space lab
 ```
 
 - **`agent list [--space <name>] [--json]`** shows each Agent's type (the
-  `service.name` it reports), its Space, the version it reports, its health
+  `service.name` it reports), the name of its host (the `host.name` it reports;
+  `-` when it reports none), the `client_id` of its host (CLIENT: the identity
+  the Server gave the host when it enrolled, the one every Agent of that host
+  shares — two machines can report the same name, never the same
+  `client_id`), its Space, the version it reports, its health
   (`healthy`, `unhealthy` or `disconnected`), what `agent update` would release
   to it from its [Space Deployment](#space-deployments) — a Package version,
   `configuration <name>`, `removes configuration <name>`, or `stops tracking …`
   for what its assignment no longer pins while the Agent keeps running it; `-`
   when it is up to date — and the note `its Package is not in the repository`
   when the Package it was last given has left the Package Repository.
-  `--json` prints the same rows as JSON.
+  `--json` prints the same rows as JSON, where `hostname` is the host's name
+  (`null` when the Agent reports none) and `client_id` the host's identity.
 - **`agent update <agent-id>`** is the per-Agent rollout act through the
   Agent's Space Deployment: it releases to this Agent alone. It prints
   `updated`, or `already up to date` when a release would change nothing.
