@@ -422,7 +422,9 @@ Use these exact words in code, comments, and documentation.
     lifetime is optional and defaults to none. Expiry is checked at admission
     and does not by itself close an established WebSocket session. Replacing
     the token invalidates the previous one and ends sessions admitted with it
-    without changing the Host's identity.
+    without changing the Host's identity. Revoking a Host deletes its client
+    credentials: neither they nor its token admit it again, the sessions
+    admitted with that token end, and the Host's Agents leave the fleet.
 18. **G-18** — **One Configuration serves many hosts.** A Configuration declares
     parameters and blocks. The Server fills in its Server-side parameters per
     Agent and validates every value against its declared type, so a value that
@@ -480,7 +482,7 @@ Use these exact words in code, comments, and documentation.
   are real needs deferred rather than half-built. On the Agent plane one bound
   holds: a Host receives only the configurations and packages released to an
   Agent it speaks for. Authenticating another Host never grants that access.
-- **Incident response.** Replacing a Space enrolment key is a product
-  capability. Investigating and remediating Clients already enrolled with a
-  leaked key, and remediating a compromised Host State file, are manual
-  incident response outside product support.
+- **Incident response.** Replacing a Space enrolment key and revoking a
+  Host's client credentials are product capabilities. Investigating what a
+  leaked key or a compromised Host State file was used for, and cleaning the
+  machines involved, are manual incident response outside product support.

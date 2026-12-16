@@ -96,9 +96,9 @@ impl Spaces for AdminSpaces {
     }
 }
 
-/// The operator's view of the Server's Agents: every Agent and its Space, and the per-Agent
-/// update through its Space Deployment. Every refusal names Spaces and Agents, and no Deployment
-/// but a Space Deployment.
+/// The operator's view of the Server's Agents: every Agent and its Space, the per-Agent
+/// update through its Space Deployment, and the revocation of the host an Agent runs on. Every
+/// refusal names Spaces and Agents, and no Deployment but a Space Deployment.
 pub struct AdminAgents {
     enrolment: Arc<Enrolment>,
     state: Arc<AppState>,
@@ -168,6 +168,35 @@ impl Agents for AdminAgents {
             Err(AgentUpdateError::UpToDate) => Ok(UpdateOutcome::UpToDate),
             Err(e) => Err(Refusal(update_refusal(e))),
         }
+    }
+
+    /// The client is deleted before the Agents are forgotten, so that none of them is admitted
+    /// again in between. A host whose client is gone already, from a revocation that could not
+    /// forget its Agents, is no refusal: what is left of it is forgotten.
+    fn revoke(&self, agent: &str) -> Result<Vec<String>, Refusal> {
+        let uid = opamp::uid::InstanceUid::parse(agent)
+            .ok_or_else(|| Refusal("not an Agent ID".to_owned()))?;
+        let host = match self.state.host_of(&uid) {
+            None => return Err(Refusal("no such Agent".to_owned())),
+            Some(None) => {
+                return Err(Refusal(
+                    "the Agent arrived over no enrolled host: there is nothing to revoke"
+                        .to_owned(),
+                ))
+            }
+            Some(Some(host)) => host,
+        };
+        self.enrolment
+            .revoke(&host)
+            .map_err(|e| Refusal(format!("the host cannot be revoked: {e}")))?;
+        let mut forgotten: Vec<String> = self
+            .state
+            .forget_host(&host)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        forgotten.sort();
+        Ok(forgotten)
     }
 }
 

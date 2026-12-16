@@ -155,6 +155,7 @@ fn describe(request: &Request) -> (&'static str, Option<String>, Option<String>)
         Request::EnrolCommand { space, .. } => ("admin.enrol_command", Some(space.clone()), None),
         Request::AgentList { space } => ("admin.agent_list", space.clone(), None),
         Request::AgentUpdate { agent } => ("admin.agent_update", None, Some(agent.clone())),
+        Request::AgentRevoke { agent } => ("admin.agent_revoke", None, Some(agent.clone())),
     }
 }
 
@@ -179,6 +180,9 @@ async fn carry_out(request: Request, ports: Ports) -> Response {
         Request::AgentUpdate { agent } => agents
             .update(&agent)
             .map(|outcome| Response::Update { outcome }),
+        Request::AgentRevoke { agent } => agents
+            .revoke(&agent)
+            .map(|agents| Response::Revoked { agents }),
     })
     .await;
     match outcome {

@@ -1035,8 +1035,10 @@ host, as `host`. A host downloads only the artifacts offered to its own Agents
 offered](#a-host-fetches-only-what-its-agents-are-offered)).
 
 A host that loses its `state.json` is lost for good: its client stays in the
-Server's records, with nothing left that can present its secret or its token. A
-client is never deleted.
+Server's records, with nothing left that can present its secret or its token,
+until an operator revokes it with
+[`agent revoke`](#agents-from-the-command-line), the one act that deletes a
+client.
 
 ## Security decisions in the log
 
@@ -1924,7 +1926,9 @@ is speaking, so forgetting one Agent leaves the host's client and token as they
 are. A Client that is still running and still pointed at this Server reports
 again within its polling or heartbeat interval and the row comes back.
 Forgetting tidies the view; **to remove an agent for good, stop it on the host**
-(`supervisor service uninstall`) and then forget it here.
+(`supervisor service uninstall`) and then forget it here. To cut a host off
+whatever runs on it, revoke it with
+[`classis-server-cli agent revoke`](#agents-from-the-command-line).
 
 It is refused with `409` while the Agent is still reporting — connected, and
 heard from within the staleness budget. That is not caution for its own sake:
@@ -2185,6 +2189,8 @@ $ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
 $ classis-server-cli agent update --space lab
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: already up to date
+$ classis-server-cli agent revoke 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: revoked
 ```
 
 - **`agent list [--space <name>] [--json]`** shows each Agent's type (the
@@ -2207,6 +2213,16 @@ $ classis-server-cli agent update --space lab
 - **`agent update --space <name>`** is `agent update` for each Agent of the
   Space, one after the other: an Agent that is refused does not stop the
   others, and the command then exits `1`.
+- **`agent revoke <agent-id>`** revokes the host the Agent runs on, for a
+  machine that is lost, compromised or enrolled twice. The Server deletes the
+  host's client: its access token and its client credentials admit nothing from
+  then on, and its open WebSocket sessions end with `1008`. Every Agent of that
+  host is forgotten with it — the credentials are the host's, so the Client's
+  own Agent and every Agent it runs go together: every row of `agent list`
+  with the same CLIENT — and the command prints one line for each. Nothing happens on the machine: stop the Client there
+  (`supervisor service uninstall`), or it keeps asking for a new token, with a
+  back-off, and being refused. To
+  bring the host back, enrol it again: it gets a new `client_id`.
 
 A refusal names the Agent and says why in the words of Spaces and Agents:
 `not in a Space Deployment`, `its Space has nothing to give` (its Space

@@ -1365,20 +1365,54 @@ impl AppState {
         if record.connected && !is_silent(record, self.stale_after(), self.clock.now_ms()) {
             return Err(ForgetError::StillReporting);
         }
+        self.drop_record(&mut fleet, uid);
+        drop(fleet);
+        self.push.send_modify(|rev| *rev += 1);
+        info!(agent = %uid, "agent forgotten");
+        Ok(())
+    }
+
+    /// The host the Agent `uid` arrived over: `None` for an Agent nobody knows, `Some(None)` for
+    /// one admitted over no host.
+    #[must_use]
+    pub fn host_of(&self, uid: &InstanceUid) -> Option<Option<String>> {
+        let fleet = self.fleet.lock().expect("fleet lock");
+        fleet.get(uid).map(|record| record.host.clone())
+    }
+
+    /// Forgets every Agent that arrived over the host `host`, reporting or not: the fleet's half
+    /// of revoking that host, whose credentials admit nothing any more, so none of its Agents can
+    /// report again to be offered anything. Returns their identities, in no order.
+    pub fn forget_host(&self, host: &str) -> Vec<InstanceUid> {
+        let mut fleet = self.fleet.lock().expect("fleet lock");
+        let uids: Vec<InstanceUid> = fleet
+            .iter()
+            .filter(|(_, record)| record.host.as_deref() == Some(host))
+            .map(|(uid, _)| *uid)
+            .collect();
+        for uid in &uids {
+            self.drop_record(&mut fleet, uid);
+        }
+        drop(fleet);
+        if !uids.is_empty() {
+            self.push.send_modify(|rev| *rev += 1);
+        }
+        info!(host, agents = uids.len(), "the agents of a host forgotten");
+        uids
+    }
+
+    /// Drops the record of `uid` from `fleet` and from the store, with what only it held.
+    fn drop_record(&self, fleet: &mut HashMap<InstanceUid, AgentRecord>, uid: &InstanceUid) {
         let removed = fleet.remove(uid);
         // Forgetting that left a stored record behind would be remembering under another name —
         // the record leaves the store with the row, its labels with it.
         self.unpersist(uid);
         if let Some(record) = removed {
             // A Client Agent forgotten takes its labels from the Agents that inherited them.
-            self.unplace(&mut fleet, uid, record.placement.group.clone());
+            self.unplace(fleet, uid, record.placement.group.clone());
             // A pinned revision only this Agent referenced is unreferenced now.
             self.collect_revisions(record.assigned_configurations().keys().cloned());
         }
-        drop(fleet);
-        self.push.send_modify(|rev| *rev += 1);
-        info!(agent = %uid, "agent forgotten");
-        Ok(())
     }
 
     /// The queued restart for this Agent as the Baseline's command-only message, taken exactly

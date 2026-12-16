@@ -402,7 +402,10 @@ and every download carries the token, and `transport::admit` finds its client by
 the hash. Only a refusal with `error="invalid_token"` makes the Client post to
 `/v1/token` again with its client secret; it never renews ahead of time.
 `supervisor reset` deletes the host's state directory and does not contact the
-Server, which keeps the client's record.
+Server, which keeps the client's record. Only `agent revoke` deletes it:
+`Enrolment::revoke` removes the client, so neither its token nor its secret
+admits it, and ends its sessions as a replaced token does; then
+`AppState::forget_host` forgets every Agent that arrived over it.
 
 **A Supervisor starts its program.** Without a process account the runner starts
 the Managed Process, its version probe and a package's preflight as the Client.
@@ -559,7 +562,9 @@ that alters one edits its line here ([`AGENTS.md`
   `enrol-command` prints a host's install-and-enrol one-liner against `--url`
   or `public_url`, refusing while both are unset; `agent update` is the
   per-Agent rollout through the Agent's Space Deployment, and names no
-  Deployment to the operator.
+  Deployment to the operator; `agent revoke` revokes the host an Agent arrived
+  over, since a credential proves a host and never one Agent, and forgets every
+  Agent of that host.
 
 ### Release and repository
 

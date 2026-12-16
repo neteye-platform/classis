@@ -40,6 +40,10 @@ pub enum Request {
     AgentUpdate {
         agent: String,
     },
+    /// Revokes the host one Agent arrived over, and forgets every Agent of that host.
+    AgentRevoke {
+        agent: String,
+    },
 }
 
 /// One Agent as `agent list` shows it.
@@ -84,5 +88,6 @@ pub enum Response {
     Enrol { endpoint: String, key: String },
     Agents { agents: Vec<AgentRow> },
     Update { outcome: UpdateOutcome },
+    Revoked { agents: Vec<String> },
     Refused { message: String },
 }

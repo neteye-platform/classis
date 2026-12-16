@@ -10,7 +10,9 @@
 //! - as a [`TokenStore`] it checks a client secret's hash and replaces the client's one token,
 //!   which ends every WebSocket session admitted with the token before it ([`Sessions`]);
 //! - [`admit`](Enrolment::admit) reads the Bearer credential of a request, hashes it, and asks the
-//!   clients who holds it.
+//!   clients who holds it;
+//! - [`revoke`](Enrolment::revoke) deletes a client at the operator's word, which ends its
+//!   sessions as a replaced token does.
 //!
 //! The host an admitted request arrived over is the `client_id` of the client holding the token:
 //! the Server derives it, a host never states one.
@@ -29,7 +31,9 @@ use tokio::sync::watch;
 use tracing::{error, info};
 use zeroize::Zeroizing;
 
-use crate::client_store::{ActiveToken, ClientRecord, ClientStore, Hash, TokenReplaced};
+use crate::client_store::{
+    ActiveToken, ClientRecord, ClientRemoved, ClientStore, Hash, TokenReplaced,
+};
 use crate::fleet::Clock;
 use crate::spaces::Spaces;
 use crate::throttle::Throttle;
@@ -113,6 +117,29 @@ impl Enrolment {
     #[must_use]
     pub fn spaces(&self) -> &Spaces {
         &self.spaces
+    }
+
+    /// Revokes the host `client_id`: its client is deleted, so neither its access token nor its
+    /// client credentials admit it again, and every WebSocket session admitted with its token ends
+    /// as when the token is replaced. `Ok(false)` when there is no such client.
+    ///
+    /// # Errors
+    /// Returns an error when the client cannot be deleted; it then stands, and so do its sessions.
+    pub fn revoke(&self, client_id: &str) -> Result<bool, String> {
+        match self.clients.remove(client_id)? {
+            ClientRemoved::NoSuchClient => Ok(false),
+            ClientRemoved::Removed { token } => {
+                if let Some(token) = token {
+                    self.sessions.replaced(&token);
+                }
+                info!(
+                    event = "client.revoked",
+                    client = client_id,
+                    "a host was revoked"
+                );
+                Ok(true)
+            }
+        }
     }
 
     fn now_secs(&self) -> u64 {
@@ -498,6 +525,9 @@ mod tests {
             token_hash: &Hash,
         ) -> Result<Option<crate::client_store::Admitted>, String> {
             self.inner.find_by_token(token_hash)
+        }
+        fn remove(&self, client_id: &str) -> Result<ClientRemoved, String> {
+            self.inner.remove(client_id)
         }
     }
 

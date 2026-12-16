@@ -180,14 +180,17 @@ set of Spaces) as a single trust domain, and do not place mutually distrusting
 hosts in one fleet; isolate them by separate Server instance or network
 segment. A new token cuts the old one off, but the client secret in the same
 `state.json` can obtain another. Resetting the host and enrolling it again makes
-a new client and leaves the old one valid: its client credentials still obtain
-tokens, and the Server has no command to remove or disable them. Remediating a
-leaked `state.json` is manual incident response, outside what the product
-supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked Space enrolment key
-is replaced with `classis-server-cli space rotate-key <name>` on the Server's operator
-socket. That socket serves the Server's account and root
-alone — the peer's account is read from the connection before a byte of its
-request — so either can create Spaces and obtain or rotate their keys. The
+a new client and leaves the old one valid until an operator revokes it:
+`classis-server-cli agent revoke <agent-id>` deletes the host's client, so
+neither its client credentials nor its token admit it, ends its WebSocket
+sessions, and forgets its Agents. Finding out what a leaked `state.json` was
+used for, and cleaning the machine, remain manual incident response, outside
+what the product supports ([Non-Goals](SPECIFICATION.md#non-goals)). A leaked
+Space enrolment key is replaced with
+`classis-server-cli space rotate-key <name>` on the Server's operator socket.
+That socket serves the Server's account and root alone — the peer's account is
+read from the connection before a byte of its request — so either can create
+Spaces and obtain or rotate their keys. The
 Server does not check who can write the socket's directory, which is safe in a
 pod of its own and not on a host with other accounts, as described in
 [The operator's socket](manual/server.md#the-operators-socket).

@@ -91,6 +91,13 @@ enum AgentCommand {
         #[arg(long, value_name = "NAME")]
         space: Option<String>,
     },
+    /// Revoke the host an Agent runs on: its credentials stop admitting it, and every Agent of
+    /// that host is forgotten. Nothing is stopped or uninstalled on the host.
+    Revoke {
+        /// The Agent's ID, as `agent list` prints it.
+        #[arg(value_name = "AGENT_ID")]
+        agent: String,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -183,6 +190,21 @@ where
             // `required_unless_present` leaves no other case.
             let space = space.unwrap_or_default();
             update_space(&server, space, out, err)
+        }
+        Tree::Agent(AgentCommand::Revoke { agent }) => {
+            let request = Request::AgentRevoke {
+                agent: agent.clone(),
+            };
+            match server.ask(&request, err) {
+                Ok(Response::Revoked { agents }) => Ok(agents
+                    .iter()
+                    .try_for_each(|revoked| writeln!(out, "{revoked}: revoked"))),
+                Ok(Response::Refused { message }) => {
+                    let _ = writeln!(err, "classis-server-cli: {agent}: {message}");
+                    Err(1)
+                }
+                other => unexpected(other, err),
+            }
         }
     };
     match shown {

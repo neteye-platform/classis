@@ -10,7 +10,8 @@
 //! The adapters answer the admission question — who holds this token — without scanning: the
 //! filesystem adapter from an index it loads when it opens and keeps current, as
 //! [`AgentStore`](crate::agent_store::AgentStore) answers what is pinned, and a database from an
-//! index of its own. A client is never deleted here: an operator removing a host is out of scope.
+//! index of its own. A client is deleted only when an operator revokes its host
+//! ([`ClientStore::remove`]): neither its secret nor its token admits it from then on.
 
 /// A SHA-256 hash, of a client secret or of an access token.
 pub type Hash = [u8; 32];
@@ -91,6 +92,16 @@ pub enum TokenReplaced {
     Replaced { previous: Option<Hash> },
 }
 
+/// What removing a client came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientRemoved {
+    /// There is no client of that identifier; nothing was written.
+    NoSuchClient,
+    /// The client is gone. `token` is the hash of the token it held, so a caller can close what
+    /// was admitted with it; `None` when it held none.
+    Removed { token: Option<Hash> },
+}
+
 /// The storage port of the clients. Every operation is one step: it
 /// either happened whole or left the clients as they were.
 pub trait ClientStore: Send + Sync {
@@ -128,6 +139,12 @@ pub trait ClientStore: Send + Sync {
     /// # Errors
     /// Returns an error when the store cannot be read.
     fn find_by_token(&self, token_hash: &Hash) -> Result<Option<Admitted>, String>;
+
+    /// Deletes the client, its secret's hash and its token with it: the revocation of a host.
+    ///
+    /// # Errors
+    /// Returns an error when the record cannot be deleted; the client then stands.
+    fn remove(&self, client_id: &str) -> Result<ClientRemoved, String>;
 }
 
 #[cfg(test)]

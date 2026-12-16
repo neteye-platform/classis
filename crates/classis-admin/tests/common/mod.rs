@@ -53,6 +53,20 @@ impl Agents for FakeAgents {
             .unwrap_or(Ok(UpdateOutcome::Updated))
             .map_err(Refusal)
     }
+
+    /// Every Agent of the host of `agent`, which is its `client_id`, leaves the rows.
+    fn revoke(&self, agent: &str) -> Result<Vec<String>, Refusal> {
+        let mut rows = self.rows.lock().unwrap();
+        let host = rows
+            .iter()
+            .find(|row| row.agent == agent)
+            .map(|row| row.client_id.clone())
+            .ok_or_else(|| Refusal("no such Agent".to_owned()))?;
+        let (revoked, kept): (Vec<AgentRow>, Vec<AgentRow>) =
+            rows.drain(..).partition(|row| row.client_id == host);
+        *rows = kept;
+        Ok(revoked.into_iter().map(|row| row.agent).collect())
+    }
 }
 
 /// An Agent row of `space`, its ID `agent`.

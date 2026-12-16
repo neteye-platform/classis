@@ -7,7 +7,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::client_store::{ActiveToken, Admitted, ClientRecord, ClientStore, Hash, TokenReplaced};
+use crate::client_store::{
+    ActiveToken, Admitted, ClientRecord, ClientRemoved, ClientStore, Hash, TokenReplaced,
+};
 
 /// One JSON file per client under `<data_dir>/clients/`, owner-only, replaced in one step and
 /// synced before the act that changed it is answered. The file holds the hashes
@@ -209,5 +211,19 @@ impl ClientStore for FsClientStore {
                 space: client.space.clone(),
                 expires_at: client.token.and_then(|token| token.expires_at),
             }))
+    }
+
+    fn remove(&self, client_id: &str) -> Result<ClientRemoved, String> {
+        let mut index = self.index.lock().expect("clients lock");
+        let Some(current) = index.clients.get(client_id) else {
+            return Ok(ClientRemoved::NoSuchClient);
+        };
+        let token = current.token.map(|token| token.hash);
+        super::remove_file(&self.path(client_id))?;
+        index.clients.remove(client_id);
+        if let Some(token) = token {
+            index.by_token.remove(&token);
+        }
+        Ok(ClientRemoved::Removed { token })
     }
 }

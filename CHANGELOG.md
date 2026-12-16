@@ -11,6 +11,14 @@ its tag exists.
 
 ## [Unreleased]
 
+### Added
+
+- **`classis-server-cli agent revoke <agent-id>`** — revokes the host the Agent
+  runs on: the Server deletes the host's client, so its access token and its
+  client credentials admit nothing, ends its WebSocket sessions, and forgets
+  every Agent of that host. Nothing happens on the machine; stop the Client
+  there, or it keeps asking for a token and being refused.
+
 ### Changed
 
 - **`classis-server-cli agent list` shows the host's name** — the HOST column

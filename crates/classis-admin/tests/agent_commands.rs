@@ -1,5 +1,5 @@
-//! `classis-server-cli agent list` and `agent update` end to end, over a Unix socket in a temporary
-//! directory, against an in-memory `Agents`.
+//! `classis-server-cli agent list`, `agent update` and `agent revoke` end to end, over a Unix
+//! socket in a temporary directory, against an in-memory `Agents`.
 
 #![cfg(unix)]
 
@@ -154,6 +154,40 @@ async fn agent_update_of_a_space_updates_each_of_its_agents() {
         empty.err,
         "classis-server-cli: no Agent is in the Space nobody\n"
     );
+}
+
+/// `agent revoke` prints every Agent the revocation of its host forgot, one line each — the
+/// Agent named and the others of its host, not those of another host — and a refusal names the
+/// Agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_revoke_prints_every_agent_of_the_host_it_forgot() {
+    let agents = fleet();
+    let mut collector = row("0192d", "lab");
+    collector.client_id = "client-0192a".to_owned();
+    agents.rows.lock().unwrap().push(collector);
+    let (_dir, socket) = serve(agents.clone());
+
+    let revoked = run_cli(&socket, &["agent", "revoke", "0192a"]).await;
+
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    assert_eq!(revoked.err, "");
+    assert_eq!(revoked.out, "0192a: revoked\n0192d: revoked\n");
+    let left: Vec<String> = agents
+        .rows
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|row| row.agent.clone())
+        .collect();
+    assert_eq!(left, ["0192b", "0192c"]);
+
+    let again = run_cli(&socket, &["agent", "revoke", "0192a"]).await;
+    assert_eq!(again.code, 1);
+    assert_eq!(again.out, "");
+    assert_eq!(again.err, "classis-server-cli: 0192a: no such Agent\n");
+
+    let bare = run_cli(&socket, &["agent", "revoke"]).await;
+    assert_eq!(bare.code, 2, "an Agent ID is required");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -713,3 +713,24 @@ async fn agent_list_shows_what_an_update_stops_tracking() {
     let updated = rig.cli(&["agent", "update", &agent]).await;
     assert_eq!(updated.out, format!("{agent}: updated\n"));
 }
+
+/// `agent revoke` of an Agent whose host has no client any more — a report that landed after an
+/// earlier revocation — forgets what is left of that host and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_revoke_forgets_what_is_left_of_a_host_whose_client_is_gone() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let (left, other) = (
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+    );
+    report_client_agent(&rig.state, &left, "h-gone", "lab");
+    report_client_agent(&rig.state, &other, "h-other", "lab");
+
+    let revoked = rig.cli(&["agent", "revoke", &left.to_string()]).await;
+
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    assert_eq!(revoked.out, format!("{left}: revoked\n"));
+    assert_eq!(rig.state.host_of(&left), None);
+    assert_eq!(rig.state.host_of(&other), Some(Some("h-other".to_owned())));
+}

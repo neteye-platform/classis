@@ -448,10 +448,10 @@ Reset this host? Everything in /var/lib/classis/state is deleted: its enrolment,
 ```
 
 A host enrolled again is a new one: a new `client_id`, and new `instance_uid`s for
-its Agents. The Server keeps what it recorded for the old one. This build has no
-command to remove an enrolled host from the Server or to disable its client
-there; a host without its `state.json` is gone, and what the Server stored for
-it is garbage.
+its Agents. The Server keeps what it recorded for the old one until an operator
+revokes it with `classis-server-cli agent revoke <agent-id>`
+([Agents from the command line](server.md#agents-from-the-command-line)), which
+deletes its client and forgets its Agents.
 
 **Repeated failures are backed off.** Past `max_failures` refused
 authentications within `window_secs` — a `401`, or a Bearer `400

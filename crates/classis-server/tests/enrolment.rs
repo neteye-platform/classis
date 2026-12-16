@@ -543,6 +543,77 @@ async fn an_open_session_outlives_its_tokens_expiry_and_ends_with_1008_when_it_i
     rig.renew(&mut bystander).await;
 }
 
+/// `agent revoke` of one Agent revokes its host: the open session ends with 1008, the token admits
+/// no new exchange, the client credentials get no new token, and every Agent of that host leaves
+/// the fleet, while another host goes on. The Agent is then no longer known.
+/// Verifies: G-17
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revoked_host_is_admitted_no_more_and_its_agents_are_forgotten() {
+    use classis_admin::agents::Agents as _;
+    let rig = rig(Setup::default()).await;
+    let host = rig.enrol().await;
+    let bystander = rig.enrol().await;
+    let mut socket = websocket(&rig, Some(&host.token)).await.expect("admitted");
+    let (uid, collector, other) = (
+        InstanceUid::default(),
+        InstanceUid::default(),
+        InstanceUid::default(),
+    );
+    send(&mut socket, &report(&uid, 1)).await;
+    recv(&mut socket).await;
+    rig.report(&host.token, &report(&collector, 1)).await;
+    rig.report(&bystander.token, &report(&other, 1)).await;
+    let agents = classis_server::admin::AdminAgents::new(rig.enrolment.clone(), rig.state.clone());
+
+    let mut host_agents = vec![uid.to_string(), collector.to_string()];
+    host_agents.sort();
+    assert_eq!(
+        agents.revoke(&collector.to_string()).expect("revoked"),
+        host_agents,
+        "every Agent of the host, the one named among them"
+    );
+
+    let closed = loop {
+        match tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("the session is ended within five seconds")
+        {
+            Some(Ok(Message::Close(frame))) => break frame,
+            Some(Ok(_)) => continue,
+            other => panic!("the session was not closed with a frame: {other:?}"),
+        }
+    };
+    assert_eq!(
+        closed.expect("a close frame").code,
+        CloseCode::Policy,
+        "1008"
+    );
+    let refused = rig.post(&host.token, &report(&uid, 2)).await;
+    assert_eq!(refused.status(), 401);
+    assert_eq!(challenge(&refused).as_deref(), Some(NOT_ADMITTED));
+    assert!(
+        oauth_token::client::request_token(
+            &reqwest::Client::new(),
+            rig.url("/v1/token"),
+            &host.client_id,
+            &host.secret,
+        )
+        .await
+        .is_err(),
+        "the client credentials get no new token"
+    );
+    assert_eq!(rig.host_of(&uid), None);
+    assert_eq!(rig.host_of(&collector), None);
+
+    assert_eq!(rig.host_of(&other), Some(bystander.client_id.clone()));
+    rig.report(&bystander.token, &report(&other, 2)).await;
+    assert_eq!(
+        agents.revoke(&uid.to_string()).map_err(|refusal| refusal.0),
+        Err("no such Agent".to_owned())
+    );
+}
+
 /// A request whose `Upgrade` header lists `websocket` among other protocols is upgraded by the
 /// endpoint, so it is admitted as a WebSocket session and ends with 1008 when its token is
 /// replaced, as a plain `Upgrade: websocket` one does.
