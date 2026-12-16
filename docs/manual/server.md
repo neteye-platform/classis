@@ -2259,10 +2259,10 @@ $ classis-server-cli agent revoke 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
   then on, and its open WebSocket sessions end with `1008`. Every Agent of that
   host is forgotten with it — the credentials are the host's, so the Client's
   own Agent and every Agent it runs go together: every row of `agent list`
-  with the same CLIENT — and the command prints one line for each. Nothing happens on the machine: stop the Client there
-  (`supervisor service uninstall`), or it keeps asking for a new token, with a
-  back-off, and being refused. To
-  bring the host back, enrol it again: it gets a new `client_id`.
+  with the same CLIENT — and the command prints one line for each. Nothing
+  happens on the machine: stop the Client there (`supervisor service
+  uninstall`), or it keeps asking for a new token, with a back-off, and being
+  refused. To bring the host back, enrol it again: it gets a new `client_id`.
 
 A refusal names the Agent and says why in the words of Spaces and Agents:
 `not in a Space Deployment`, `its Space has nothing to give` (its Space
