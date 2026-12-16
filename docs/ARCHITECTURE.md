@@ -411,7 +411,10 @@ the hash. Only a refusal with `error="invalid_token"` makes the Client post to
 Server, which keeps the client's record. Only `agent revoke` deletes it:
 `Enrolment::revoke` removes the client, so neither its token nor its secret
 admits it, and ends its sessions as a replaced token does; then
-`AppState::forget_host` forgets every Agent that arrived over it.
+`AppState::forget_host` remembers the host as revoked and forgets every Agent
+that arrived over it, so a report admitted before the revocation, over plain
+HTTP or as a WebSocket frame already read, is refused under the fleet lock
+instead of bringing an Agent back.
 
 **A Supervisor starts its program.** Without a process account the runner starts
 the Managed Process, its version probe and a package's preflight as the Client.

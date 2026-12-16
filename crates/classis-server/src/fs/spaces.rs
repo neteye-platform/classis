@@ -151,7 +151,7 @@ impl SpaceStore for FsSpaceStore {
         Ok(true)
     }
 
-    /// The Space first, then its Deployment: two files, so not one step, as for a creation.
+    /// Its Deployment first, then the Space: two files, so not one step, as for a creation.
     fn delete(&self, name: &str, deployment: Option<&str>) -> Result<bool, String> {
         use crate::deployments::DeploymentBackend as _;
         if !classis_core::enrolment_key::is_valid_space_name(name) {

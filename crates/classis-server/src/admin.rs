@@ -50,8 +50,14 @@ impl AdminSpaces {
     }
 }
 
+/// A Space's refusal in the words of `classis-server-cli`, which names the flag that lifts it.
 fn refusal(error: SpaceError) -> Refusal {
-    Refusal(error.to_string())
+    match error {
+        SpaceError::Enrolled => Refusal(format!(
+            "{error} — delete it with --revoke-hosts to revoke them too"
+        )),
+        error => Refusal(error.to_string()),
+    }
 }
 
 impl Spaces for AdminSpaces {

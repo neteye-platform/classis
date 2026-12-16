@@ -41,10 +41,7 @@ impl std::fmt::Display for SpaceError {
             SpaceError::InvalidName(why) => f.write_str(why),
             SpaceError::Exists => f.write_str("a space of that name exists, ignoring case"),
             SpaceError::NotFound => f.write_str("no such space"),
-            SpaceError::Enrolled => f.write_str(
-                "hosts are still enrolled in the space — delete it with --revoke-hosts to revoke \
-                 them too",
-            ),
+            SpaceError::Enrolled => f.write_str("hosts are still enrolled in the space"),
             SpaceError::Store(why) => f.write_str(why),
         }
     }

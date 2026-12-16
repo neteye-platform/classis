@@ -913,8 +913,9 @@ Two things stand behind it:
   otherwise; with both absent it refuses, because the Server never guesses the
   address its proxy answers for. The `space` commands answer regardless.
 - **The Server's own Client package must be uploaded first.** The scripts fetch
-  `/v1/install/{os}/{arch}/{version}`, which serves only a signed `supervisor`
-  package. Upload the release's Client archive and its verified `.sig` to
+  `/v1/install/{os}/{arch}`, or `/v1/install/{os}/{arch}/{version}` with
+  `--version`, and both serve only a signed `supervisor` package. Upload the
+  release's Client archive and its verified `.sig` to
   `supervisor@<server-version>` before the first host bootstraps, or the archive
   route answers `404` and no host installs. `enrol-command` checks the store
   only for a release given with `--version`, so that `--with-key` reads a key
@@ -1102,17 +1103,21 @@ likes stays out of the default `info`:
   plain-HTTP poll, a download, or a WebSocket upgrade before its session starts.
   Set `RUST_LOG=info,classis_server=debug` while you investigate.
 - **`info`** — every decision taken: a host enrolled (`enrolment.registered`), a
-  token issued (`token.issued`), a WebSocket session started or ended
-  (`session.started`, `session.ended` with the reason `token replaced`), an
-  operator act (`operator.act`), a package outcome (`package.outcome`), and
-  every request on the operator's socket (`admin.space_create`,
-  `admin.space_list`, `admin.space_rotate_key`, `admin.enrol_command`), each
-  with the peer's `uid`, the `space` it names and `outcome=done`. The key itself
-  is never logged, though three of the four give one out.
+  token issued (`token.issued`), a host revoked (`client.revoked`), a WebSocket
+  session started or ended (`session.started`, `session.ended` with the reason
+  `token replaced`, which a revoked host's session ends with too), an operator
+  act (`operator.act`), a package outcome (`package.outcome`), and every request
+  on the operator's socket (`admin.space_create`, `admin.space_list`,
+  `admin.space_rotate_key`, `admin.space_delete`, `admin.enrol_command`,
+  `admin.agent_list`, `admin.agent_update`, `admin.agent_revoke`), each with the
+  peer's `uid`, the `space` or `agent` it names and `outcome=done`. The key
+  itself is never logged, though `admin.space_create`, `admin.space_rotate_key`
+  and `admin.enrol_command` give one out.
 - **`warn`** — what an admitted host should never ask for: a report that claims
   an `instance_uid` recorded under another host (`identity.claimed`), or that
-  would make a host speak for more Agents than it may (`identity.limit`), or a
-  request on the operator's socket that is refused (the same `admin.*` events
+  would make a host speak for more Agents than it may (`identity.limit`), or that
+  was admitted before its host was revoked (`host.revoked`), or a request on the
+  operator's socket that is refused (the same `admin.*` events
   with `outcome=refused`).
 - **`error`** — a store that failed under a request: `admission.failed`,
   `enrolment.failed`, `token.failed`.

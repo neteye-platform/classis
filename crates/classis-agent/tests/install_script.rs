@@ -992,6 +992,65 @@ mod the_windows_download_run {
         assert!(!destination.exists(), "the refused answer left a file");
     }
 
+    /// Runs the script's own `Get-VersionSegment` with `-Version` given as `version`, or not given
+    /// at all, in a harness of that function and the refusal it calls. The version travels in an
+    /// environment variable, so no quoting of the harness can change it.
+    fn version_segment(dir: &Path, version: Option<&str>) -> std::process::Output {
+        let script = powershell();
+        let harness = format!(
+            "$ErrorActionPreference = 'Stop'\n$Version = $env:CLASSIS_TEST_VERSION\n\
+             $VersionGiven = ${}\n{}\n{}\nWrite-Output \"segment=[$(Get-VersionSegment)]\"\n",
+            version.is_some(),
+            function_text(&script, "Stop-Install"),
+            function_text(&script, "Get-VersionSegment"),
+        );
+        let path = dir.join("get-version-segment.ps1");
+        std::fs::write(&path, harness).expect("write the harness");
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&path)
+            .env("CLASSIS_TEST_VERSION", version.unwrap_or(""))
+            .stdin(Stdio::null())
+            .output()
+            .expect("run powershell.exe")
+    }
+
+    /// `-Version` names the release as one more path segment of the download, and nothing without
+    /// it; an empty one, or one that is not a release's digits, letters, `.` and `-` starting with
+    /// a digit, is refused before anything is fetched, as `install.sh` refuses `--version`.
+    #[test]
+    fn the_version_is_one_more_segment_of_the_download_or_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (version, segment) in [
+            (None, ""),
+            (Some("0.5.0"), "/0.5.0"),
+            (Some("0.6.0-rc.1"), "/0.6.0-rc.1"),
+        ] {
+            let out = version_segment(dir.path(), version);
+            assert!(out.status.success(), "{version:?}: {}", text(&out.stderr));
+            assert_eq!(
+                text(&out.stdout).trim(),
+                format!("segment=[{segment}]"),
+                "{version:?}"
+            );
+        }
+        for version in ["", "v0.5.0", "..", "0.5.0/x", "0.5.0\n", "0.5.0 x"] {
+            let out = version_segment(dir.path(), Some(version));
+            assert!(!out.status.success(), "{version:?} was taken");
+            assert!(
+                text(&out.stderr).contains("classis install:"),
+                "{version:?} is not refused by the script: {}",
+                text(&out.stderr)
+            );
+        }
+    }
+
     /// The whole shipped script, parsed by PowerShell itself and never run: a quoting mistake fails
     /// the parse of the file, so an operator pasting it would get a parse error where the script
     /// should have refused them. Parsing needs no elevation and touches no network.

@@ -2168,11 +2168,11 @@ impl AppState {
     /// # Errors
     /// [`DeploymentError::Conflict`] while an assignment names the Space Deployment; what
     /// `persist` answers is the inner result.
-    pub fn delete_space_deployment<T, E>(
+    pub fn delete_space_deployment<E>(
         &self,
         space: &str,
-        persist: impl FnOnce(Option<&str>) -> Result<T, E>,
-    ) -> Result<Result<T, E>, DeploymentError> {
+        persist: impl FnOnce(Option<&str>) -> Result<bool, E>,
+    ) -> Result<Result<bool, E>, DeploymentError> {
         let name = deployments::space_deployment_name(space);
         let Some(store) = self
             .deployment_store()
@@ -2184,13 +2184,13 @@ impl AppState {
         let pinning = self.agent_store.pinning(Pin::Deployment(&name));
         if pinning > 0 {
             return Err(DeploymentError::Conflict(format!(
-                "the Space Deployment {name:?} is pinned by the assignment of {pinning} Agent(s) \
-                 — delete the Space with --revoke-hosts, which forgets them"
+                "the Space Deployment {name:?} is still pinned by the stored assignment of \
+                 {pinning} Agent(s)"
             )));
         }
         let deleted = store.delete_for_space(&name, |name| persist(Some(name)));
         drop(fleet);
-        if deleted.is_ok() {
+        if matches!(deleted, Ok(true)) {
             info!(space = %space, deployment = %name, "deleted the space with its space deployment");
         }
         Ok(deleted)

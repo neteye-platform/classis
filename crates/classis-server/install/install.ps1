@@ -31,6 +31,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Base = ''
+# Whether -Version was given at all: an empty one is refused, as install.sh refuses it, not taken
+# for none.
+$VersionGiven = $PSBoundParameters.ContainsKey('Version')
 
 function Stop-Install {
     param([string]$Message)
@@ -99,7 +102,8 @@ function Assert-Key {
 # A version is one path segment of the download: a release's digits, letters, `.` and `-`, starting
 # with a digit, so it can be neither `..` nor a second segment.
 function Get-VersionSegment {
-    if (-not $Version) { return '' }
+    if (-not $VersionGiven) { return '' }
+    if (-not $Version) { Stop-Install '-Version needs a value' }
     # `\z` and not `$`, which also matches before a final newline.
     if ($Version -notmatch '^[0-9][A-Za-z0-9.-]*\z') { Stop-Install "$Version is not a version" }
     "/$Version"
