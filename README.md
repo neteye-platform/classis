@@ -577,8 +577,12 @@ repository move or transfer:
   while the repository has no `CODEOWNERS` file), merges by squash only, keeps
   the history linear, blocks force pushes and branch deletion, and requires the
   organisation's **common-pull-request-checks** (CodeQL, the pull request title,
-  pre-commit, Semgrep, Trivy FS and Trivy Config) as status checks. The jobs of
-  the **Checks** and **CI** workflows run on every pull request but are not
+  pre-commit, Semgrep, Trivy FS and Trivy Config) and the job `result` of the
+  **Linux OS** workflow as status checks. `result` passes only when the release
+  Client installs and connects on every Linux OS version of the support matrix,
+  so a change that breaks one of them cannot merge; it is the one job to
+  require, since its name stays the same when an OS version is added. The jobs
+  of the **Checks** and **CI** workflows run on every pull request but are not
   required by the ruleset;
 - a **ruleset on every branch** that requires signed commits;
 - a **ruleset on tags** that blocks updates, deletions and force pushes and

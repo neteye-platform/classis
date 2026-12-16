@@ -17,6 +17,7 @@ to run it, where it puts things, and every configuration key.
 
 **Run it:**
 
+- [Supported operating systems](#supported-operating-systems)
 - [Running it](#running-it)
 - [Running it as an OS service](#running-it-as-an-os-service)
 - [Enrolling the host](#enrolling-the-host)
@@ -304,6 +305,31 @@ It refuses to start, as a service or in the foreground, and names `enrol`. A
 host that is not enrolled has nothing to present to the Server, and a Client
 that came up anyway would manage nothing, which is the failure hardest to
 notice. See [Enrolling the host](#enrolling-the-host).
+
+## Supported operating systems
+
+The Linux Client and `classisctl` run on these Linux versions, on `amd64` and
+`arm64`. The `install.sh` one-liner, the `.tar.gz`, and the `.deb` or `.rpm` of
+the OS all carry the same binary.
+
+| Operating system             | Versions     | Their glibc      |
+| ---------------------------- | ------------ | ---------------- |
+| Red Hat Enterprise Linux     | 8, 9, 10     | 2.28, 2.34, 2.39 |
+| Debian                       | 12, 13       | 2.36, 2.41       |
+| SUSE Linux Enterprise Server | 15 SP7, 16   | 2.38, 2.40       |
+| Ubuntu LTS                   | 24.04, 26.04 | 2.39, 2.43       |
+
+Each release builds the Linux Client and `classisctl` against glibc 2.28, the
+glibc of RHEL 8, so they load on that glibc and every later one. The host needs
+systemd, which is what `service install` registers the Client with.
+
+Every pull request and every release installs the Client on each of these
+versions with the `install.sh` one-liner, in a container of that version that
+boots systemd, and checks that it connects to a Server and reports healthy.
+These tests do not cover: the kernel of each version, since a container runs on
+the kernel of its host; cgroup v1, which RHEL 8 uses by default; and SELinux in
+enforcing mode. A Linux version not in the table, with glibc 2.28 or later and
+systemd, is likely to work but is not tested.
 
 ## Running it
 

@@ -19,6 +19,18 @@ its tag exists.
   These paths return `404`. Use `classis-server-cli` to manage Spaces and list
   or update Agents. The fleet REST endpoints and `[rest.auth]` are unchanged.
 
+### Fixed
+
+- **The Linux Client and `classisctl` run on RHEL 8 and every later Linux
+  version of the support matrix.** Up to 0.6.0 they needed glibc 2.39 and did
+  not start on RHEL 8 and 9, Debian 12 or SLES 15 SP7 (`version 'GLIBC_2.32'
+  not found`). They are now built against glibc 2.28. The supported Linux
+  versions are RHEL 8, 9 and 10, Debian 12 and 13, SLES 15 SP7 and 16, and
+  Ubuntu 24.04 and 26.04, on `amd64` and `arm64`
+  ([Supported operating systems](docs/manual/client.md#supported-operating-systems)).
+  A host where the install failed needs nothing removed first: run the
+  `install.sh` one-liner again.
+
 ## [0.6.0]
 
 ### Added
