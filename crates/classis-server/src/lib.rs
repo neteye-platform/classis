@@ -402,8 +402,8 @@ pub fn under_base_path(router: Router, base_path: &str) -> Router {
     }
 }
 
-/// The **Operator plane**: the REST API, its OpenAPI document and docs page, and the
-/// bundled UI — on their own listener, guarded as a whole by `[rest.auth]` when one is configured.
+/// The **Operator plane**: the REST API on its own listener, guarded by `[rest.auth]`
+/// when configured.
 /// Without it the plane is open, which is what its loopback default is for.
 pub fn operator_app(state: Arc<AppState>, auth: Option<api::OperatorAuth>) -> Router {
     api::router(state, auth)

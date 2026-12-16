@@ -8,8 +8,8 @@
 
 **Classis** is a Rust implementation of OpenTelemetry
 [OpAMP](https://opentelemetry.io/docs/specs/opamp/)-based fleet management: an
-API-first **Server** that manages a fleet over the protocol and exposes an
-OpenAPI-described REST API for any UI or portal, and a **Client** that
+API-first **Server** that manages a fleet over the protocol and exposes a
+REST API for any UI or portal, and a **Client** that
 supervises many managed processes at once — OpenTelemetry Collectors and,
 through plugins, foreign agents that do not speak OpAMP. The work is driven by
 a written **specification** ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))
@@ -53,10 +53,11 @@ Collectors **and** agents that were never built to speak OpAMP:
 
 - **Server** — an API-first control plane (Linux). It holds the configuration
   the fleet should run, tracks what each agent reports back, and only
-  reconfigures an agent whose configuration actually differs. Its contract is an
-  **OpenAPI-described REST API**, so any UI or portal can read the fleet's state
-  and change what it runs; the Server ships only a rudimentary UI of its own and
-  is built to be integrated into an existing portal.
+  reconfigures an agent whose configuration actually differs. Its contract is a
+  **REST API**, so any UI or portal can read the fleet's state
+  and change what it runs. The Server ships no fleet UI. Operators manage
+  Spaces and list or update Agents with `classis-server-cli` over the Server's
+  local socket.
 - **Client** — one process, installed as a native operating-system service on
   Linux and Windows and able to update its own binary in place. In
   **Supervisor Mode** it runs **many supervisors at once**, each managing one
@@ -91,7 +92,7 @@ The picture keeps the shape of the
 [OpAMP reference architecture](https://opentelemetry.io/docs/specs/opamp/) — a
 supervisor owning a Collector, exchanging OpAMP with a backend — and extends it
 with what makes Classis different: an **API-first Server** on two listeners,
-whose contract is an OpenAPI REST API, a single **Client**, **Supervisors**
+whose contract is a REST API, a single **Client**, **Supervisors**
 whose compiled-in kinds each know their agent behind a hexagonal core — each
 exposing a **Supervisor Endpoint** for a Collector that speaks the protocol
 itself — and a **Connection Pool** that carries many Agents over few
@@ -104,7 +105,7 @@ running a Collector or a Foreign Agent, or a Collector reporting through its own
 reached through a reverse proxy that terminates TLS 1.3, and every OpAMP
 exchange and package download on it carries a bearer access token. A host gets
 its token by enrolling with the key of the Space it joins, with no operator
-approval; the **Operator plane**, where the REST API and the UI live, is a
+approval; the **Operator plane**, where the REST API lives, is a
 listener of its own and stays on the loopback unless it is published behind a
 password. The Supervisor Endpoint is bound to loopback and admits only the
 process its Supervisor started, by a token. A Supervisor's **kind** is the
@@ -145,8 +146,8 @@ TLS and listener behind the `client` and `server` features),
 `classis-core` (what both ends share beyond the protocol), `classis-server` (the
 Server), `classis-agent` (the Client, in all its modes), `classis-tools` (the
 operator command-line tools), `classis-admin` (the operator's commands for
-Spaces, the program `classis-server-cli`, answered by the Server over its local
-admin socket), `oauth-token` (the client-credentials grant and bearer parsing),
+Spaces and Agents, `classis-server-cli`, over the Server's local admin socket),
+`oauth-token` (the client-credentials grant and bearer parsing),
 and `oauth-registration` (dynamic registration). This section is the single
 source for build/test/run commands — both humans and agents rely on it
 (AGENTS.md links here).
@@ -299,10 +300,9 @@ A minimal closed control loop on one machine:
    **and** WebSocket)
    and the package downloads the offers point at, both behind a bearer token,
    and the two routes a host gets its token from, `/v1/enrol` and `/v1/token`.
-   The **Operator plane** on
-   `127.0.0.1:4321`: the REST API under `/api/v1/`, the API docs,
-   and the bundled UI at `/` — on loopback, because it is open until
-   `[rest.auth]` guards it with Basic credentials.
+   The **Operator plane** on `127.0.0.1:4321`: the REST API under `/api/v1/`,
+   on loopback because it is open until `[rest.auth]` guards it with Basic
+   credentials.
 2. **Enrol and start a Client:** a Client runs only once it is enrolled.
    `cargo run -p classis-agent -- --config config/supervisor.toml enrol
    <base-url> <key>` registers the host with the Server using the enrolment
@@ -316,51 +316,50 @@ A minimal closed control loop on one machine:
    `http://127.0.0.1:4320` base. The Server speaks plain HTTP, and the Client
    accepts plaintext to the loopback alone. Point `endpoint` at an `http://` or,
    through a proxy, `https://` URL to use the polling transport instead.
-3. **Open the UI** at <http://127.0.0.1:4321/> — the Agent is listed as
-   _Connected_. Press **Configurations**, create a Configuration with its
-   configuration text, and press **OK**. Then press **Deployments**, create a
-   deployment whose Selector (`key=value` pairs an Agent's reported attributes
-   must equal, never empty) matches the Agent, add the Configuration, press
-   **OK**, and press the row's **Roll out** — a Configuration reaches Agents
-   only through a Deployment.
+3. **List Agents and roll out a Configuration.** Run `cargo run -p
+   classis-admin -- --socket fleet-run/admin.sock agent list --space lab`.
+   Use the REST calls below to add a Configuration to `space-lab`, the Space
+   Deployment created with `lab`, and roll it out. A second Deployment that
+   matches the same Agent would cause a conflict.
 4. **Watch the loop close:** a WebSocket Client the Deployment claims receives
    the configuration within a second, an HTTP Client on its next poll. The Agent
-   stores it (under its `state_dir`), reports it **Applied** with the matching
-   hash, and its effective configuration shows up in the table. Distributing the
+   stores it under `state_dir` and reports it **Applied** with the matching
+   hash. `GET /api/v1/agents` shows the effective configuration. Distributing the
    same configuration again sends nothing — the config-hash comparison gates
    every push. An Agent receives every Configuration its Deployment holds for
    its type as named entries and merges them itself; an Agent in no Deployment
    is left running what it already runs.
 
-The same operations are available to any portal through the REST API — the
-OpenAPI document at `/api/v1/openapi.json` is the contract to generate a client
-from:
+The Server keeps the OpenAPI definitions in the code but does not serve the
+schema over HTTP. To use the REST API directly:
 
 ```console
 $ curl http://127.0.0.1:4321/api/v1/agents                   # the fleet, with reported attributes
 $ curl http://127.0.0.1:4321/api/v1/configurations           # every Configuration
 $ curl -X PUT -H 'Content-Type: application/json' \
-       -d '{"service_name": "otelcol", "body": "receivers: {}"}' \
-       http://127.0.0.1:4321/api/v1/configurations/linux-base  # content for one Agent type
-$ curl -X PUT -H 'Content-Type: application/json' -d '{"selector": {"os.type": "linux"}}' \
-       http://127.0.0.1:4321/api/v1/deployments/linux       # aimed at a subset
-$ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/linux/configurations/linux-base
-$ curl -X POST http://127.0.0.1:4321/api/v1/deployments/linux/rollout  # distribute
+       -d '{"service_name": "supervisor", "body": "# no [[supervisor]] block yet\n"}' \
+       http://127.0.0.1:4321/api/v1/configurations/base
+$ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/space-lab/configurations/base
+$ curl -X POST http://127.0.0.1:4321/api/v1/deployments/space-lab/rollout
+```
 
+The following examples stage content separately. Package uploads require a
+writable store. The Server manages the Packages of `space-lab` itself; for
+updates see [Space Deployments](docs/manual/server.md#space-deployments) and
+[the operator's socket](docs/manual/server.md#the-operators-socket).
+
+```console
 # Content the agent reads by path rather than is configured with: written next
-# to the
-# configuration under its own name, never passed to the process as configuration.
+# to the configuration under its own name, never passed to the process as configuration.
 $ curl -X PUT -H 'Content-Type: application/json' \
        -d '{"service_name": "otelcol", "body": "rules: []", "role": "supplementary"}' \
        http://127.0.0.1:4321/api/v1/configurations/ruleset
 
 # A Package is identified by its Agent type and version, with one entry per
-# platform;
-# each Agent is offered the entry that fits it. An entry is offered only with a signature that
+# platform; each Agent is offered the entry that fits it. An entry is offered only with a signature that
 # verifies up to the Package Roots compiled into the Server and the Client — the `.sig` a release
 # publishes beside each archive. Only the Client's own Package, `supervisor`, is
-# signed
-# today; no other Package can be delivered yet. Saving stages it: nothing reaches the fleet until
+# signed today; no other Package can be delivered yet. Saving stages it: nothing reaches the fleet until
 # a Deployment holding it is rolled out.
 $ curl -X PUT http://127.0.0.1:4321/api/v1/packages/supervisor/0.1.0
 $ curl -X PUT --data-binary @supervisor_0.1.0_linux_amd64.tar.gz \
@@ -368,8 +367,6 @@ $ curl -X PUT --data-binary @supervisor_0.1.0_linux_amd64.tar.gz \
 $ curl -X PUT -H 'Content-Type: application/json' \
        -d "{\"signature\": \"$(cat supervisor_0.1.0_linux_amd64.tar.gz.sig)\"}" \
        http://127.0.0.1:4321/api/v1/packages/supervisor/0.1.0/entries/linux/amd64/signature
-$ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/linux/packages/supervisor/0.1.0
-$ curl -X POST http://127.0.0.1:4321/api/v1/deployments/linux/rollout
 ```
 
 The Server serves no TLS: put a reverse proxy that terminates TLS 1.3 in front
@@ -453,7 +450,7 @@ and Windows. The test is
 
 What still needs a human, per platform: starting at **boot** (a runner never
 reboots), the logs (`journalctl -u classis` on Linux), the Agent in the fleet
-UI, and an **SELinux-enforcing host** (Fedora, RHEL, or SUSE 16 with
+view, and an **SELinux-enforcing host** (Fedora, RHEL, or SUSE 16 with
 `getenforce` answering `Enforcing`): the `.rpm` install must start — a service
 dying with `status=203/EXEC` and an AVC denial in `ausearch -m avc` is the
 failure keeping the programs under `/opt` prevents. Each wrapped kind —
@@ -477,7 +474,7 @@ docs/ARCHITECTURE.md  # the system as it currently stands
 docs/CONFORMANCE.md   # OpAMP Protocol Baseline + capability conformance matrix
 docs/SECURITY-MODEL.md # the Dev Container, secrets, pinned actions, the fleet trust model, supported versions
 docs/HARDENING.md     # candidate hardening measures for the Client-Server link (a backlog, not decisions)
-crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (the operator tool) · classis-admin (operator's Spaces commands, the program classis-server-cli, over the Server's admin socket)
+crates/               # Cargo workspace: opamp (shared) · classis-core · classis-server · classis-agent · classis-tools (the operator tool) · classis-admin (operator's Space and Agent commands, the program classis-server-cli, over the Server's admin socket)
 config/               # annotated example configuration files (server.toml, supervisor.toml)
 packaging/            # what release.yml packs with: Linux maintainer scripts, the WiX sources, the Server's Containerfile
 scripts/              # consistency checks and sensors (check-all.sh runs them all), run in CI

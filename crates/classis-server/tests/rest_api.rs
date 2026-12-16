@@ -1,6 +1,6 @@
 //! The REST API v1 as the integration contract: Configuration CRUD, the
 //! Deployments that hold and release Configurations, loud rejection of invalid input, and the
-//! OpenAPI document any portal generates a client from.
+//! OpenAPI schema generated from the registered routes.
 
 mod support;
 
@@ -201,6 +201,7 @@ async fn a_configuration_takes_no_selector_and_has_no_rollout_of_its_own() {
 /// Over the wire: saving proposes, the Deployment's rollout act
 /// distributes — for the channel or per Agent — and a later edit waits as `update` until the next
 /// act pins it.
+/// Verifies: G-5
 #[tokio::test]
 async fn a_configuration_waits_until_it_is_rolled_out() {
     let server = spawn().await;
@@ -621,15 +622,16 @@ async fn a_configuration_without_an_agent_type_is_refused() {
         .await
         .expect("get");
     assert_eq!(gone.status(), 404, "nothing was stored");
+}
 
-    let document: serde_json::Value = client
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get the document")
-        .json()
-        .await
-        .expect("json");
+fn urlencoding(s: &str) -> String {
+    s.replace(' ', "%20")
+}
+
+#[test]
+fn the_openapi_document_describes_the_contract() {
+    let document = serde_json::to_value(classis_server::api::openapi_for_tests())
+        .expect("the OpenAPI document serializes");
     for schema in ["ConfigurationSpec", "ConfigurationView"] {
         assert!(
             document["components"]["schemas"][schema]["required"]
@@ -638,30 +640,6 @@ async fn a_configuration_without_an_agent_type_is_refused() {
             "the document marks service_name required in {schema}"
         );
     }
-}
-
-fn urlencoding(s: &str) -> String {
-    s.replace(' ', "%20")
-}
-
-/// Verifies: G-5
-#[tokio::test]
-async fn the_openapi_document_describes_the_contract() {
-    let server = spawn().await;
-    let response = reqwest::Client::new()
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get");
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok()),
-        Some("application/json")
-    );
-    let document: serde_json::Value = response.json().await.expect("json");
     let paths = document["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/agents"));
     // OpenAPI 3.1 requires a description on every response, and a generator may refuse a
@@ -689,8 +667,6 @@ async fn the_openapi_document_describes_the_contract() {
         silent.is_empty(),
         "responses without a description: {silent:?}"
     );
-    // Deployments and entry signatures are part of the contract — a portal
-    // generates against this document, and a route it cannot see is a route it cannot call.
     for route in [
         "/api/v1/deployments",
         "/api/v1/deployments/{name}",
@@ -716,8 +692,7 @@ async fn the_openapi_document_describes_the_contract() {
         "no package route still carries a name segment: {:?}",
         paths.keys().collect::<Vec<_>>()
     );
-    // Forgetting an Agent is part of the contract a portal generates against, and the
-    // description is where the "reaches no host" caveat has to be readable.
+    // Forgetting an Agent must not imply that the Server changes anything on the host.
     let forget = &paths["/api/v1/agents/{instance_uid}"]["delete"];
     assert!(forget.is_object(), "DELETE on an Agent is described");
     assert!(
@@ -744,60 +719,38 @@ async fn the_openapi_document_describes_the_contract() {
         "publication is no longer part of the contract"
     );
     // The resource schemas ride along, so a client can be generated without the source.
-    assert!(document["components"]["schemas"]["ConfigurationView"].is_object());
-    assert!(document["components"]["schemas"]["ConfigurationSpec"].is_object());
+    let schemas = &document["components"]["schemas"];
+    assert!(schemas["ConfigurationSpec"].is_object());
     assert!(
-        document["components"]["schemas"]["ConfigurationSpec"]["properties"]
+        schemas["ConfigurationSpec"]["properties"]
             .get("selector")
             .is_none(),
         "a Configuration takes no Selector"
     );
-    assert!(document["components"]["schemas"]["AgentView"].is_object());
-}
-
-#[tokio::test]
-async fn the_docs_page_and_its_vendored_renderer_are_served_same_origin() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-
-    // The docs page renders the OpenAPI document and pulls its renderer from this same origin.
-    let page = client
-        .get(url(server.rest_addr, "/api/v1/docs"))
-        .send()
-        .await
-        .expect("get docs");
-    assert_eq!(page.status(), 200);
-    assert!(page
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.starts_with("text/html")));
-    let html = page.text().await.expect("html");
-    assert!(
-        html.contains("spec-url=\"/api/v1/openapi.json\""),
-        "points at the document"
-    );
-    assert!(
-        html.contains("/api/v1/docs/redoc.js"),
-        "loads the vendored renderer"
-    );
-
-    // The vendored bundle is served as JavaScript — no CDN, so the docs work offline.
-    let js = client
-        .get(url(server.rest_addr, "/api/v1/docs/redoc.js"))
-        .send()
-        .await
-        .expect("get renderer");
-    assert_eq!(js.status(), 200);
-    assert!(js
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.contains("javascript")));
-    assert!(
-        js.text().await.expect("js").len() > 100_000,
-        "the real bundle, not a stub"
-    );
+    for (schema, field) in [
+        ("ConfigurationView", "deployments"),
+        ("ConfigurationView", "service_name"),
+        ("DeploymentView", "configurations"),
+        ("AgentView", "assigned_deployment"),
+        ("AgentView", "pending_configurations"),
+        ("AgentView", "inherited_labels"),
+        ("AgentView", "client_agent"),
+        ("AgentView", "ambiguous"),
+        ("AgentView", "ignored_attributes"),
+        ("PendingConfigurationView", "change"),
+        ("PackageSetView", "agent_type"),
+        ("PackageSetView", "version"),
+        ("PackageEntryView", "os"),
+        ("PackageEntryView", "arch"),
+        ("PackageEntryView", "content_hash"),
+        ("PackageEntryView", "signature_state"),
+        ("SignatureSpec", "signature"),
+    ] {
+        assert!(
+            schemas[schema]["properties"][field].is_object(),
+            "{schema} no longer serves {field}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -942,7 +895,7 @@ async fn a_cross_site_state_changing_post_is_refused() {
         .expect("restart");
     assert_eq!(cross.status(), 403, "a cross-site restart is refused");
 
-    // The same-site case from the bundled UI passes the guard — the request reaches the handler,
+    // A same-origin request passes the guard — the request reaches the handler,
     // which then answers 404 for an Agent that is not there. The point is it is *not* 403.
     let same_origin = client
         .post(url(
@@ -1025,7 +978,7 @@ async fn a_post_from_a_foreign_origin_without_fetch_metadata_is_refused() {
     assert_eq!(port_80.status(), 403, "an Origin on port 80 is refused");
 }
 
-/// Every response of the Operator plane — the UI, the API, the API docs and a miss alike —
+/// Every response of the Operator plane — the API and a miss alike —
 /// forbids framing and content sniffing, sends no referrer and tells a browser to come back over
 /// TLS only, and an `/api/v1` answer is never cached.
 /// Verifies: Q-1
@@ -1033,17 +986,7 @@ async fn a_post_from_a_foreign_origin_without_fetch_metadata_is_refused() {
 async fn every_operator_response_carries_the_security_headers() {
     let server = spawn().await;
     let client = reqwest::Client::new();
-    for path in [
-        "/",
-        "/ui.css",
-        "/ui-carbon.css",
-        "/ui-quiet.css",
-        "/shiki.js",
-        "/api/v1/agents",
-        "/api/v1/docs",
-        "/api/v1/openapi.json",
-        "/no-such-page",
-    ] {
+    for path in ["/api/v1/agents", "/api/v1/configurations", "/no-such-page"] {
         let response = client
             .get(url(server.rest_addr, path))
             .send()
@@ -1059,7 +1002,13 @@ async fn every_operator_response_carries_the_security_headers() {
         };
         let policy = header("content-security-policy");
         assert!(
-            policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'self'"),
+            policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'none'"),
+            "{path}: {policy:?}"
+        );
+        assert!(
+            policy
+                .split(';')
+                .any(|directive| directive.trim() == "script-src 'none'"),
             "{path}: {policy:?}"
         );
         assert_eq!(header("x-frame-options"), "DENY", "{path}");
@@ -1072,324 +1021,6 @@ async fn every_operator_response_carries_the_security_headers() {
         );
         if path.starts_with("/api/v1/") {
             assert_eq!(header("cache-control"), "no-store", "{path}");
-        }
-    }
-}
-
-/// The bundled UI runs under the plane's policy: every inline script of the page, whatever its
-/// attributes, is one the policy names by its hash, and no element carries an inline event
-/// handler the policy would block.
-#[tokio::test]
-async fn the_policy_names_every_inline_script_of_the_ui() {
-    use base64::Engine as _;
-    use sha2::Digest as _;
-    let server = spawn().await;
-    let response = reqwest::get(url(server.rest_addr, "/")).await.expect("get");
-    let policy = response
-        .headers()
-        .get("content-security-policy")
-        .and_then(|v| v.to_str().ok())
-        .expect("a policy")
-        .to_string();
-    let script_src = policy
-        .split(';')
-        .map(str::trim)
-        .find(|d| d.starts_with("script-src "))
-        .expect("a script-src directive")
-        .to_string();
-    assert!(!script_src.contains("'unsafe-inline'"), "{script_src}");
-    let page = response.text().await.expect("page");
-    let lower = page.to_ascii_lowercase();
-
-    // Every `<script …>` without a `src`, whatever its attributes, is named by its hash.
-    let mut inline = 0;
-    let mut rest = 0;
-    while let Some(start) = lower[rest..].find("<script").map(|i| rest + i) {
-        let open_end = start + lower[start..].find('>').expect("a closed tag");
-        let close = open_end + lower[open_end..].find("</script").expect("a closed script");
-        rest = close;
-        if lower[start..open_end].contains("src=") {
-            continue;
-        }
-        let body = &page[open_end + 1..close];
-        let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(body));
-        assert!(
-            script_src.contains(&format!("'sha256-{hash}'")),
-            "an inline script the policy does not name: {}",
-            &page[start..open_end + 1]
-        );
-        inline += 1;
-    }
-
-    // No element of the page, nor one its scripts write, carries an inline event handler.
-    for (at, _) in lower.match_indices('<') {
-        let tag = &lower[at + 1..];
-        if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            continue;
-        }
-        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
-        assert!(
-            !tag.split_whitespace()
-                .any(|attr| attr.starts_with("on") && attr.contains('=')),
-            "an inline event handler: <{tag}>"
-        );
-    }
-    assert!(inline > 0, "the page has inline scripts to name");
-}
-
-/// The bundled UI's look lives in its own stylesheets: the page links the default, carries no
-/// `<style>` of its own, names every look its style combo offers, and each is served as CSS from
-/// the plane's origin, which the policy admits. Light, dark or the system's is a choice of its
-/// own, the same for every look.
-#[tokio::test]
-async fn the_ui_takes_its_look_from_its_own_stylesheet() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-    let page = client
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI");
-    let policy = page
-        .headers()
-        .get("content-security-policy")
-        .and_then(|v| v.to_str().ok())
-        .expect("a policy")
-        .to_string();
-    assert!(
-        policy
-            .split(';')
-            .map(str::trim)
-            .any(|d| d.starts_with("style-src ") && d.contains("'self'")),
-        "{policy}"
-    );
-    let html = page.text().await.expect("html").to_ascii_lowercase();
-    assert!(
-        html.contains(r#"<link id="ui-style" rel="stylesheet" href="/ui.css" />"#),
-        "the page no longer links /ui.css"
-    );
-    assert!(!html.contains("<style"), "the page carries a <style> again");
-
-    // The theme is one choice for every look — light, dark, or the system's — remembered under
-    // one key, not one per look.
-    assert!(
-        html.contains(r#"const ui_themes = ["system", "light", "dark"];"#),
-        "the theme's buttons do not offer system, light and dark"
-    );
-    assert!(
-        html.contains(
-            r#"<div id="theme-switch" class="theme-switch" role="group" aria-label="theme">"#
-        ),
-        "the theme is not chosen by a group of buttons"
-    );
-    assert!(
-        html.contains(r#"matchmedia("(prefers-color-scheme: dark)")"#),
-        "the system theme does not follow the system's preference"
-    );
-    assert!(
-        !html.contains("themekey"),
-        "a look remembers its own theme again"
-    );
-    assert!(
-        html.contains(r#"const attr_hue = { host: "blue", os: "teal", service: "pink", supervisor: "slate" };"#),
-        "the attribute namespaces lost their hues"
-    );
-
-    // Each look defines the theme it does not open in, since the page always sets one outright.
-    for (path, other_theme) in [
-        ("/ui.css", r#":root[data-theme="light"]"#),
-        ("/ui-carbon.css", r#":root[data-theme="light"]"#),
-        ("/ui-quiet.css", r#":root[data-theme="dark"]"#),
-    ] {
-        assert!(
-            html.contains(&format!(r#"href: "{path}""#)),
-            "the style combo does not offer {path}"
-        );
-        let css = client
-            .get(url(server.rest_addr, path))
-            .send()
-            .await
-            .expect("get the stylesheet");
-        assert_eq!(css.status(), 200, "{path}");
-        assert_eq!(
-            css.headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok()),
-            Some("text/css; charset=utf-8"),
-            "{path}"
-        );
-        let css = css.text().await.expect("css");
-        assert!(css.contains(":root"), "{path}");
-        assert!(css.contains(other_theme), "{path} lacks {other_theme}");
-        // Every hue the page gives an attribute namespace is one the look defines, and a list
-        // value's count of further entries has its rule.
-        for hue in ["blue", "teal", "pink", "slate"] {
-            assert!(
-                html.contains(&format!(r#": "{hue}""#)),
-                "the page gives no namespace {hue}"
-            );
-            assert!(
-                css.contains(&format!(".chip.hue-{hue} ")),
-                "{path} lacks {hue}"
-            );
-        }
-        assert!(
-            css.contains(".chip-count "),
-            "{path} lacks the list value's count"
-        );
-    }
-}
-
-/// The vendored Shiki bundle is served from the plane's own origin as JavaScript, under the same
-/// policy as every page, and it is the file the pin names: the bundle cannot change without
-/// `scripts/vendor-shiki.lock` changing in the same commit.
-#[tokio::test]
-async fn the_ui_serves_the_pinned_shiki_bundle() {
-    use sha2::Digest as _;
-    let server = spawn().await;
-    let response = reqwest::get(url(server.rest_addr, "/shiki.js"))
-        .await
-        .expect("get the bundle");
-    assert_eq!(response.status(), 200);
-    let header = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_string()
-    };
-    assert!(
-        header("content-type").starts_with("text/javascript"),
-        "{}",
-        header("content-type")
-    );
-    let policy = header("content-security-policy");
-    assert!(
-        policy.contains("script-src 'self'")
-            && !policy.contains("'unsafe-eval'")
-            && !policy.contains("'wasm-unsafe-eval'"),
-        "{policy}"
-    );
-    let body = response.bytes().await.expect("the bundle");
-    let digest: String = sha2::Sha256::digest(&body)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let lock = include_str!("../../../scripts/vendor-shiki.lock");
-    let pinned = lock
-        .lines()
-        .find_map(|line| line.strip_prefix("sha256 "))
-        .expect("the lock pins a sha256");
-    assert_eq!(
-        digest, pinned,
-        "static/shiki.js differs from the bundle scripts/vendor-shiki.lock pins"
-    );
-    assert!(
-        lock.lines().any(|line| line == "shiki 4.5.0"),
-        "the lock pins another Shiki than 4.5.0"
-    );
-    let text = std::str::from_utf8(&body).expect("utf-8");
-    assert!(
-        text.starts_with("/*\n * Shiki 4.5.0") && text.contains("window.fleetHighlight"),
-        "the bundle lost its header or its one function"
-    );
-    let header_end = text.find("*/").expect("the header ends");
-    assert!(
-        text[..header_end]
-            .contains("the CSS-variables theme with this project's TOML and\n * INI token rules"),
-        "the header does not name the project's TOML and INI token rules"
-    );
-}
-
-/// The UI loads the vendored Shiki bundle without waiting for it, chooses the grammar of an
-/// Agent's effective configuration by the type the Agent reports — `otelcol*` YAML, the fleet's
-/// own Client and Telegraf TOML, Fluent Bit INI, anything else none — and each look defines the
-/// CSS-variables theme's colours in its light and its dark theme. The project's TOML and INI token
-/// rules in the bundle name only those colours, so no look needs a variable of its own for them.
-#[tokio::test]
-async fn the_ui_colours_an_effective_configuration_by_the_agents_type() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-    let html = client
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI")
-        .text()
-        .await
-        .expect("html");
-    assert!(
-        html.contains(r#"<script id="shiki" src="/shiki.js" defer></script>"#),
-        "the page does not load /shiki.js deferred"
-    );
-    assert!(
-        html.contains(
-            r#"const CONFIG_GRAMMARS = new Map([["supervisor", "toml"], ["telegraf", "toml"], ["fluent-bit", "ini"]]);"#
-        ),
-        "supervisor and telegraf are not TOML, or fluent-bit is not INI"
-    );
-    assert!(
-        html.contains(
-            r#"const configGrammar = (type) => ((type || "").startsWith("otelcol") ? "yaml" : CONFIG_GRAMMARS.get(type) || null);"#
-        ),
-        "otelcol* is not YAML, or another type is not left plain"
-    );
-    // Both places the configuration shows are coloured: the cell and the dialog.
-    assert!(
-        html.contains("colourConfigs(rows);"),
-        "the cell is not coloured"
-    );
-    assert!(
-        html.contains("agent.effective_config, configGrammar(agent.service_name));"),
-        "the dialog is not coloured"
-    );
-
-    const NAMES: [&str; 11] = [
-        "foreground",
-        "background",
-        "token-keyword",
-        "token-string",
-        "token-string-expression",
-        "token-constant",
-        "token-comment",
-        "token-parameter",
-        "token-function",
-        "token-punctuation",
-        "token-link",
-    ];
-    let bundle = include_str!("../static/shiki.js");
-    let mut named = 0;
-    for (at, _) in bundle.match_indices("var(--shiki-") {
-        let rest = &bundle[at + "var(--shiki-".len()..];
-        let name = &rest[..rest.find(')').expect("the var() closes")];
-        assert!(
-            NAMES.contains(&name),
-            "the bundle's token rules name --shiki-{name}, which no look defines"
-        );
-        named += 1;
-    }
-    assert!(
-        named > 0,
-        "the bundle carries no token rules of the project's"
-    );
-
-    for path in ["/ui.css", "/ui-carbon.css", "/ui-quiet.css"] {
-        let css = client
-            .get(url(server.rest_addr, path))
-            .send()
-            .await
-            .expect("get the stylesheet")
-            .text()
-            .await
-            .expect("css");
-        for name in NAMES {
-            // Once in the theme the look opens in, once in the other.
-            assert_eq!(
-                css.matches(&format!("--shiki-{name}:")).count(),
-                2,
-                "{path} does not define --shiki-{name} for light and dark"
-            );
         }
     }
 }
@@ -1732,227 +1363,6 @@ async fn set_labels(
         .send()
         .await
         .expect("put labels")
-}
-
-/// The bundled UI splits content from rollout: the Configurations tab edits content with no
-/// Selector and no rollout press, the Deployments form holds Configurations in place through the
-/// Deployment's own route, and the fields the page reads are the ones the API serves. A rename on
-/// either side breaks here rather than in an empty column.
-#[tokio::test]
-async fn the_ui_edits_configurations_as_content_and_deployments_hold_them() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-    let html = client
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI")
-        .text()
-        .await
-        .expect("html");
-    for needle in [
-        "c.deployments",
-        "d.configurations",
-        "${depPath(name)}/configurations/${encodeURIComponent(configuration)}",
-        "${depPath(d.name)}/configurations/${encodeURIComponent(pick)}",
-        "${depPath(d.name)}/configurations/${encodeURIComponent(del.dataset.name)}",
-        "${depPath(act.dataset.name)}/rollout",
-        "a.assigned_deployment",
-        "p.change",
-    ] {
-        assert!(
-            html.contains(needle),
-            "the UI no longer contains {needle:?}"
-        );
-    }
-    for gone in ["config-selector", "config-rollout"] {
-        assert!(!html.contains(gone), "the UI still contains {gone:?}");
-    }
-    assert!(
-        !html.contains("configurations/${encodeURIComponent(config.name)}/rollout"),
-        "a Configuration has no rollout press of its own"
-    );
-
-    let document: serde_json::Value = client
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get the document")
-        .json()
-        .await
-        .expect("json");
-    let schemas = &document["components"]["schemas"];
-    for (schema, field) in [
-        ("ConfigurationView", "deployments"),
-        ("ConfigurationView", "service_name"),
-        ("DeploymentView", "configurations"),
-        ("AgentView", "assigned_deployment"),
-        ("AgentView", "pending_configurations"),
-        ("PendingConfigurationView", "change"),
-    ] {
-        assert!(
-            schemas[schema]["properties"][field].is_object(),
-            "{schema} no longer serves {field}"
-        );
-    }
-}
-
-/// Every field of the UI's forms says, in words beside it, whether the action needs it, and a
-/// field the action refuses to run without carries `required` for assistive technology too — the
-/// placeholder alone vanishes the moment the field is typed into.
-#[tokio::test]
-async fn the_forms_mark_every_field_required_or_optional() {
-    let server = spawn().await;
-    let html = reqwest::Client::new()
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI")
-        .text()
-        .await
-        .expect("html");
-    // The caption that labels the control with this id: the `<label class="field…">` it sits in.
-    let caption = |id: &str| -> String {
-        let at = html
-            .find(&format!("id=\"{id}\""))
-            .unwrap_or_else(|| panic!("the UI has no field {id}"));
-        let label = html[..at]
-            .rfind("<label class=\"field")
-            .unwrap_or_else(|| panic!("{id} has no caption"));
-        html[label..at].to_string()
-    };
-    for id in [
-        "config-name",
-        "config-type",
-        "set-type",
-        "set-version",
-        "entry-os",
-        "entry-arch",
-        "entry-file",
-        "dep-name",
-        "dep-selector",
-    ] {
-        let caption = caption(id);
-        assert!(caption.contains(">required<"), "{id}: {caption}");
-        assert!(
-            caption.ends_with("required aria-required=\"true\" "),
-            "{id} does not carry `required`: {caption}"
-        );
-    }
-    for id in ["config-role", "dep-package-pick", "dep-config-pick"] {
-        assert!(caption(id).contains(">optional<"), "{id}: {}", caption(id));
-    }
-    assert!(html.contains(
-        "<label class=\"field-cap\" for=\"config\">Body <b class=\"need req\">required</b></label>"
-    ));
-}
-
-/// The bundled UI's Agents tab marks inherited labels — the fields the page reads are the ones the
-/// API documents.
-#[tokio::test]
-async fn the_ui_marks_inherited_labels() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-    let html = client
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI")
-        .text()
-        .await
-        .expect("html");
-    for needle in ["a.inherited_labels", "a.ambiguous", "a.ignored_attributes"] {
-        assert!(
-            html.contains(needle),
-            "the UI no longer contains {needle:?}"
-        );
-    }
-    let document: serde_json::Value = client
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get the document")
-        .json()
-        .await
-        .expect("json");
-    let schemas = &document["components"]["schemas"];
-    for field in [
-        "inherited_labels",
-        "client_agent",
-        "ambiguous",
-        "ignored_attributes",
-    ] {
-        assert!(
-            schemas["AgentView"]["properties"][field].is_object(),
-            "AgentView no longer serves {field}"
-        );
-    }
-}
-
-/// The Packages tab shows each entry's SHA-256 and signature state, and puts a signature through
-/// the entry's signature route — so the fields it reads must be the
-/// ones the API serves. A rename on either side breaks here rather than in an empty column. The
-/// tab neither offers nor imports a signing file, and names no verification key: what
-/// `classisctl package sign` makes is refused.
-#[tokio::test]
-async fn the_ui_shows_the_sha256_and_the_signature_state_the_api_serves() {
-    let server = spawn().await;
-    let client = reqwest::Client::new();
-    let html = client
-        .get(url(server.rest_addr, "/"))
-        .send()
-        .await
-        .expect("get the UI")
-        .text()
-        .await
-        .expect("html");
-    for needle in [
-        "e.content_hash",
-        "p.agent_type",
-        "p.version",
-        "e.os",
-        "e.arch",
-        "/entries/${encodeURIComponent(os)}/${encodeURIComponent(arch)}/signature",
-        "entrySigPath(p.agent_type, p.version, sign.dataset.os, sign.dataset.arch), { signature }",
-        "e.signature_state",
-    ] {
-        assert!(
-            html.contains(needle),
-            "the UI no longer contains {needle:?}"
-        );
-    }
-    for gone in [
-        "classis-signing-v1",
-        "verification_key",
-        "\"invalid\"",
-        "unchecked",
-    ] {
-        assert!(!html.contains(gone), "the UI still names {gone:?}");
-    }
-
-    let document: serde_json::Value = client
-        .get(url(server.rest_addr, "/api/v1/openapi.json"))
-        .send()
-        .await
-        .expect("get the document")
-        .json()
-        .await
-        .expect("json");
-    let schemas = &document["components"]["schemas"];
-    for (schema, field) in [
-        ("PackageSetView", "agent_type"),
-        ("PackageSetView", "version"),
-        ("PackageEntryView", "os"),
-        ("PackageEntryView", "arch"),
-        ("PackageEntryView", "content_hash"),
-        ("PackageEntryView", "signature_state"),
-        ("SignatureSpec", "signature"),
-    ] {
-        assert!(
-            schemas[schema]["properties"][field].is_object(),
-            "{schema} no longer carries {field}"
-        );
-    }
 }
 
 /// A Space Deployment is shown as the Server's, refuses an operator's write to its Selector and

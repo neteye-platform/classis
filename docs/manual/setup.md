@@ -154,7 +154,7 @@ token_lifetime_secs = 0
 # enrol-command refuses and every host is enrolled by hand. https:// anywhere, http:// only to 127.0.0.1 or ::1.
 # public_url = "https://fleet.example.com"
 
-# The Operator plane: REST API, API docs and UI. On the loopback it needs no password.
+# The Operator plane: REST API. On the loopback it needs no password.
 [rest]
 listen = "127.0.0.1:4321"
 ```
@@ -265,8 +265,6 @@ it names and start it again.
 $ curl http://127.0.0.1:4321/api/v1/agents
 []
 ```
-
-The UI is at <http://127.0.0.1:4321/>.
 
 ## 3. Package signatures
 
@@ -402,7 +400,7 @@ from the first.
 the state directory (`/var/lib/classis/state/` on Linux), owner-only. Where the
 service is registered for that state directory, it hands the file to the account
 the service runs as, lets the service start at boot, and starts it. The host
-appears on the **Agents** tab as connected within seconds.
+appears in `GET /api/v1/agents` as connected within seconds.
 
 `enrol` is refused on a host that holds a `state.json`: the message says the
 host is enrolled already and names `reset` as what ends the enrolment. A host
@@ -474,9 +472,9 @@ the reverse proxy in place of the old pair; the Clients reconnect on their own.
 They trust the server CA, not one particular certificate, so nothing changes on
 the hosts.
 
-### The UI's own certificate
+### The Operator plane's own certificate
 
-The Operator plane — the UI, the REST API and its docs — serves plain HTTP like
+The Operator plane serves plain HTTP like
 the Agent plane, and `[rest.tls]` is refused. To publish it, put it behind a
 reverse proxy too, presenting a certificate from your organization's PKI when
 its browsers already trust that root, so nobody imports the fleet's server CA.
