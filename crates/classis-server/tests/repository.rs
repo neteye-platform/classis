@@ -512,8 +512,7 @@ async fn a_package_the_repository_no_longer_holds_is_missing_not_deleted() {
     assert_eq!(downloaded.status(), 404);
 }
 
-/// A rollout refused for an unsigned entry points at the repository: the Packages tab writes
-/// nothing there.
+/// A rollout refused for an unsigned entry points at the read-only Package Repository.
 #[tokio::test]
 async fn an_unsigned_entry_is_refused_with_a_remedy_that_works_on_a_repository() {
     let root = tempfile::tempdir().expect("repository");
@@ -571,6 +570,7 @@ async fn an_unsigned_entry_is_refused_with_a_remedy_that_works_on_a_repository()
     assert!(
         why.contains("unsigned entries")
             && why.contains("into the Package Repository and restart the Server")
+            && !why.contains("/signature")
             && !why.contains("Packages tab"),
         "{why}"
     );

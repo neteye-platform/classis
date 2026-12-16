@@ -65,8 +65,7 @@ nothing until it is enrolled.
    the **Agent plane** on `127.0.0.1:4320` (the OpAMP endpoint at `/v1/opamp`,
    the package downloads, and the enrolment routes `/v1/enrol` and `/v1/token`),
    and the **Operator plane** on `127.0.0.1:4321` (the REST API under
-   `/api/v1/`, the API docs at `/api/v1/docs`, and the bundled UI at `/`). Both
-   are on the loopback by default.
+   `/api/v1/`). Both are on the loopback by default.
 
    ```sh
    cargo run -p classis-server -- --config config/server.toml
@@ -94,39 +93,32 @@ nothing until it is enrolled.
    registered it says that `run` runs the Client in the foreground, which the
    second command does.
 
-4. **Open the UI** at <http://127.0.0.1:4321/>. The Agent is listed as
-   _Connected_, with the attributes it reported.
+4. **List the Agents in the Space** with `cargo run -p classis-admin --
+   --socket fleet-run/admin.sock agent list --space lab`.
+   For the full reported attributes, use `curl http://127.0.0.1:4321/api/v1/agents`.
 
-5. **Create a Configuration and roll it out through a Deployment.** In the UI,
-   press **Configurations**, then **＋ Create**, give it a name and the Agent
-   type it is for — `supervisor`, the type the Client's own Agent reports —
-   enter the configuration text and press **OK**. The Client's own Agent is
-   configured with its Supervisor set, and with no Managed Process yet a comment
-   is the whole of it: `# no [[supervisor]] block yet`. A Configuration aims at
-   nobody by itself: on **Deployments**, press **＋ Create**, name the
-   deployment, give it a selector every Agent of this host matches —
-   `os.type=linux` on Linux — add the Configuration and press **OK**. Then press
-   the row's **Roll out**, because saving only stores; the rollout act is what
-   reaches the fleet. The same steps over the API:
+5. **Roll out a Configuration through the Space Deployment.** The Client's
+   own Agent reports the type `supervisor`. With no Managed Process yet, a
+   comment is enough for its configuration. Use `space-lab`, the Deployment
+   the Server created for `lab`. A second Deployment matching the same Agent
+   would cause a conflict. Saving alone does not release the Configuration:
 
    ```console
    $ curl -X PUT -H 'Content-Type: application/json' \
           -d '{"service_name": "supervisor", "body": "# no [[supervisor]] block yet\n"}' \
           http://127.0.0.1:4321/api/v1/configurations/base
-   $ curl -X PUT -H 'Content-Type: application/json' \
-          -d '{"selector": {"os.type": "linux"}}' \
-          http://127.0.0.1:4321/api/v1/deployments/dev
-   $ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/dev/configurations/base
-   $ curl -X POST http://127.0.0.1:4321/api/v1/deployments/dev/rollout
+   $ curl -X PUT http://127.0.0.1:4321/api/v1/deployments/space-lab/configurations/base
+   $ curl -X POST http://127.0.0.1:4321/api/v1/deployments/space-lab/rollout
    ```
 
 6. **Watch the loop close.** A WebSocket Client receives it within a second, an
    HTTP Client on its next poll. It stores the configuration, reports it
    **Applied** with the matching hash, and its effective configuration appears
-   in the fleet table. Rolling the same Configuration out again sends nothing —
+   in `GET /api/v1/agents`. Rolling it out again sends nothing —
    every push is gated on a content hash. An Agent that connects _later_ is not
-   changed by the earlier act: its row on the Agents tab shows the Configuration
-   waiting, with a **roll out** control of its own.
+   changed by the earlier act: its entry in `/api/v1/agents` shows the
+   Configuration waiting, and `POST /api/v1/agents/<instance_uid>/rollout` rolls
+   it out on its own.
 
    A Configuration reaches only the Agents of the Deployment that report its
    `service_name`. A Collector put under the Client later has a type of its own

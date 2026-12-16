@@ -4,7 +4,7 @@
 
 The Server is the control plane: it holds the configuration the fleet should
 run, tracks what every Agent reports back, distributes software, and exposes all
-of it as an OpenAPI-described REST API. It runs on Linux, as an ordinary
+of it through a REST API. It runs on Linux, as an ordinary
 foreground process — unlike the Client, it does not install itself as a service.
 
 - [What the Server does](#what-the-server-does)
@@ -64,9 +64,9 @@ foreground process — unlike the Client, it does not install itself as a servic
   ([How a host joins the fleet](#how-a-host-joins-the-fleet)).
 - **Serves two listeners over plain HTTP**, behind a proxy that terminates TLS:
   OpAMP over both transports, the package download and the enrolment routes on
-  one, the REST API, the OpenAPI document and its docs page, and a rudimentary
-  UI on the other. Beside them it answers the operator's `classis-server-cli` on
-  a Unix socket ([The operator's socket](#the-operators-socket)).
+  one, the REST API on the other.
+  Beside them it answers the operator's `classis-server-cli` on a Unix socket
+  ([The operator's socket](#the-operators-socket)).
 
 ## Running it
 
@@ -121,15 +121,8 @@ download route admit a request by its access token, and answer one without a
 valid token `401` ([How a host joins the
 fleet](#how-a-host-joins-the-fleet)).
 
-**The Operator plane** — `[rest] listen`, `127.0.0.1:4321` by default:
-
-| Path                                         | What it is                                                                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `/api/v1/…`                                  | The REST API.                                                                                                                        |
-| `/api/v1/openapi.json`                       | The OpenAPI document — the contract to generate a client from. It describes this plane, so the artifact download above is not in it. |
-| `/api/v1/docs`                               | Interactive API documentation (Redoc, vendored and served from this origin, so it works offline).                                    |
-| `/`                                          | The bundled UI: one embedded page, no frontend toolchain. It is deliberately rudimentary — the API is the product.                   |
-| `/ui.css`, `/ui-carbon.css`, `/ui-quiet.css` | The bundled UI's three looks, embedded beside the page; its style combo chooses between them.                                        |
+**The Operator plane** — `[rest] listen`, `127.0.0.1:4321` by default — serves
+[the REST API](#the-rest-api) under `/api/v1/`.
 
 The Agent plane is guarded by access tokens; the Operator plane has a credential
 of its own, [`[rest.auth]`](#the-operator-plane-restauth). This port carries the
@@ -363,10 +356,10 @@ listen = "127.0.0.1:4321"   # "0.0.0.0:4321" publishes the plane, and then needs
 max_connections = 256
 ```
 
-| Key               | Default            | Meaning                                                                                                                                                                                                                                                                                      |
-| ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listen`          | `"127.0.0.1:4321"` | Where the REST API, the API docs, and the UI are served, in plain HTTP. It must differ from `listen` above — two equal addresses are refused at startup by name, rather than surfacing later as _address already in use_. An address other than `127.0.0.1` or `::1` requires `[rest.auth]`. |
-| `max_connections` | `256`              | The connections the Operator plane holds at once. `0` is refused at startup.                                                                                                                                                                                                                 |
+| Key               | Default            | Meaning                                                                                                                                                                                                                                                                             |
+| ----------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listen`          | `"127.0.0.1:4321"` | Where the REST API is served, in plain HTTP. It must differ from `listen` above — two equal addresses are refused at startup by name, rather than surfacing later as _address already in use_. An address other than `127.0.0.1` or `::1` requires `[rest.auth]`.                   |
+| `max_connections` | `256`              | The connections the Operator plane holds at once. `0` is refused at startup.                                                                                                                                                                                                        |
 
 #### `[rest.auth]`
 
@@ -387,7 +380,7 @@ fleet-admin = "$argon2id$v=19$m=19456,t=2,p=1$…"
 #### `[rest.tls]`
 
 Removed. The section is refused at startup, naming it: the proxy in front of the
-Operator plane serves the UI's certificate.
+Operator plane serves its certificate.
 
 ### `[blobs]`
 
@@ -1392,7 +1385,7 @@ layout would otherwise open successfully and empty, which reads as "nothing
 uploaded yet".
 
 A Package that no Deployment holds reaches nobody, and the package list says so
-— `in no deployment` in the UI, an empty `deployments` array in the API. That is
+— an empty `deployments` array in the API. That is
 the state a Selector matching no one used to be.
 
 ### Put it in a channel, roll it out
@@ -1423,8 +1416,7 @@ Adding the same one again is the same request arriving twice and succeeds.
 
 A rollout of a Deployment holding no Package and no Configuration is refused
 `409`, and so is one holding a Package with an unsigned entry — naming each such
-Package and the platforms it is unsigned for — and nothing is released. The UI
-marks such a package `⚠` on the channel's row.
+Package and the platforms it is unsigned for — and nothing is released.
 
 **While a Package is rolled out to at least one Agent its entries are frozen**,
 signatures included (the fleet is installing those bytes; uploads and signature
@@ -1784,8 +1776,9 @@ volume that a step before the Server fills from
 
 ## The REST API
 
-The OpenAPI document at `/api/v1/openapi.json` is the contract; `/api/v1/docs`
-renders it. Every error response carries a JSON body with an `error` field, so a
+The Server defines the REST API with OpenAPI annotations in the source code.
+It does not serve the schema over HTTP.
+Every error response carries a JSON body with an `error` field, so a
 generated client has something to show. All of it is served on the Operator
 plane (`127.0.0.1:4321` by default), in plain HTTP behind the proxy, and, when
 [`[rest.auth]`](#the-operator-plane-restauth) is configured, needs Basic
@@ -1899,8 +1892,8 @@ Supervisor Agent labelled `ring = late` stays in that ring whatever its Client
 is labelled. The Server tells a Client's Agents apart by the host they
 reported under: the Agents of one host are one group. Where a group holds more
 than one Client Agent, no Agent of it inherits anything, and the fleet view
-marks them as ambiguous. The Agents tab
-shows inherited labels on each Agent, marked as such.
+marks them as ambiguous. The API shows inherited labels on each Agent, marked
+as such.
 
 **What a Selector matches** is each Agent's effective description, the same for
 every Deployment. For each key it takes the first source that has it:
@@ -2067,8 +2060,8 @@ off.
 
 ### The Operator plane: `[rest.auth]`
 
-`[rest.auth]` guards **the whole Operator plane** — `/api/v1/…`, the OpenAPI
-document, the API docs, and the UI at `/`. With it, every request needs Basic
+`[rest.auth]` guards **the whole REST API** under `/api/v1/`. When the
+section is configured, every API request needs Basic
 credentials and anything else is answered `401` with a `WWW-Authenticate: Basic`
 challenge. On a loopback `[rest] listen` the section is optional, and the
 plane's address is what protects it. On any other address it is required: a
@@ -2082,11 +2075,9 @@ listen = "0.0.0.0:4321"          # publishing it requires the section below
 fleet-admin = "$argon2id$v=19$m=19456,t=2,p=1$…"
 ```
 
-Basic, and only Basic, because the audience is a browser and `curl`: the browser
-answers the challenge by itself, so the bundled UI needs no login page, no
-session, and no cookie. Several users are how a credential is rotated — add the
-new one, hand it out, remove the old — or how one operator's is withdrawn
-without touching anyone else's.
+Only Basic is supported. To rotate a credential, add the
+new one, hand it out, then remove the old one. Separate accounts let you
+withdraw one operator's access without affecting anyone else.
 
 **The operator tools carry it in the URL** they are given, which needs no new
 flag. On the Server's host, or through an SSH tunnel to it, the plane answers in

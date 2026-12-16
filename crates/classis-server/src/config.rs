@@ -35,7 +35,7 @@ pub struct ServerConfig {
     /// offers every package download under it. The Operator plane is not moved.
     #[serde(default)]
     pub base_path: String,
-    /// The **Operator plane** — REST API, API docs, and the bundled UI — on its own listener.
+    /// The **Operator plane** — REST API — on its own listener.
     /// Absent means the default, which is loopback.
     #[serde(default)]
     pub rest: RestConfig,
@@ -783,7 +783,7 @@ impl AdmissionThrottleConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestConfig {
-    /// Address and port the REST API, the API docs, and the bundled UI bind.
+    /// Address and port the REST API binds.
     #[serde(default = "default_rest_listen")]
     pub listen: SocketAddr,
     /// Optional Basic authentication over the whole plane; required off the loopback.

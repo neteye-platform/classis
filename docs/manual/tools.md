@@ -146,7 +146,7 @@ $ classisctl package fetch --agent otelcol-contrib --version 0.158.0 \
 | `--platform <os/arch>` | Repeatable. `linux/amd64`, `windows/amd64`, … A platform the release does not publish is refused with the list of those it does.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `--out-dir <path>`     | Where artifacts are written. Created if missing. Defaults to the working directory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `--server <url>`       | The Operator plane's `https://` URL. Create the Package and upload each artifact as its platform's entry. It stops there: putting the Package in a deployment is an operator act, and the tool prints the call that does it. Cannot be combined with `--no-upload`.                                                                                                                                                                                                                                                                                                                         |
-| `--cacert <file>`      | The CA certificate (PEM) the Operator plane's certificate chains to — for a fleet made with [`pki init`](#pki), the `server-ca.pem` in its offline directory, or your PKI's CA when `[rest.tls]` names a certificate of its own ([setup](setup.md#the-uis-own-certificate)). It replaces the system's roots for the calls to the Server alone; the downloads from upstream are still checked against the system's roots. Without it, a Server certificate no system root vouches for ends the upload with `invalid peer certificate: UnknownIssuer`. Cannot be combined with `--no-upload`. |
+| `--cacert <file>`      | The CA certificate (PEM) the Operator plane's certificate chains to — for a fleet made with [`pki init`](#pki), the `server-ca.pem` in its offline directory, or your PKI's CA for the reverse proxy ([setup](setup.md#the-operator-planes-own-certificate)). It replaces the system's roots for the calls to the Server alone; the downloads from upstream are still checked against the system's roots. Without it, a Server certificate no system root vouches for ends the upload with `invalid peer certificate: UnknownIssuer`. Cannot be combined with `--no-upload`.                |
 | `--no-upload`          | Write the artifacts and stop, without the upload question.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 `--version` names the _release to fetch_, not this tool's own version —
@@ -255,7 +255,7 @@ only the request that failed.
 - **It does not aim, and it does not roll out.** A Package reaches a host only
   once a Deployment holds it, and which channel that is is not a decision a
   fetch tool should make. What it stores sits in the store, visible as
-  `in no deployment`, until you put it somewhere
+  a package with an empty `deployments` array, until you put it somewhere
   ([step 5](rollout.md#5-put-it-in-a-deployment)); the tool prints the call.
 
 ### Prerequisites and limits
@@ -318,8 +318,7 @@ Package with an unsigned entry. Nothing is configured for it on either side.
 
 `sign --signing-info` signs every entry a signing file names, one Package of
 several platforms at once. The Client and the Server refuse what it makes, as
-they refuse every signature of a key of your own, and the Packages tab neither
-offers nor imports a signing file. The file is JSON:
+they refuse every signature of a key of your own. The file is JSON:
 
 ```json
 {

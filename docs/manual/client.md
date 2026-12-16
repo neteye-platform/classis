@@ -2408,15 +2408,7 @@ and the platform is the entry's, spelled as the Agent reports it. The Package is
 typed `supervisor`, the Client's own Agent type, each entry is signed, and it
 reaches a Client only through a Deployment that holds it.
 
-**In the UI:** on the **Packages** tab, press **＋ Create** and choose the first
-release archive: a file named `supervisor_<version>_<os>_<arch>.tar.gz` fills
-the agent type, the version and the platform by itself. Press **OK**, add each
-further platform's archive with **＋ Add entry**, then give each entry, in its
-signature field, the content of the `.sig` of the same name. On the
-**Deployments** tab, add
-the Package to the channel, press **OK**, and press the row's **Roll out**.
-
-**Over the API**, the same steps:
+**The steps**, over the API:
 
 ```console
 $ curl --cacert ca.pem -X PUT -H 'Content-Type: application/json' -d '{}' \

@@ -1240,11 +1240,13 @@ async fn upload(
     plan: &Plan,
     artifact: &Path,
 ) -> Result<(), String> {
-    let set = format!("{server}/api/v1/packages/{service_name}/{version}");
-    eprintln!("  creating the Set at {set} …");
+    let set_path = format!("/api/v1/packages/{service_name}/{version}");
+    let set = format!("{server}{set_path}");
+    eprintln!("  creating the Set at {set_path} …");
     put_json(client, &set, "{}".to_string()).await?;
 
-    let entry = format!("{set}/entries/{}/{}", plan.os, plan.arch);
+    let entry_path = format!("{set_path}/entries/{}/{}", plan.os, plan.arch);
+    let entry = format!("{server}{entry_path}");
     eprintln!("  uploading {} …", artifact.display());
     let bytes =
         std::fs::read(artifact).map_err(|e| format!("cannot read {}: {e}", artifact.display()))?;
@@ -1255,10 +1257,10 @@ async fn upload(
     expect_ok(response, &entry).await?;
     eprintln!(
         "  stored as the {}/{} entry — and it reaches nobody yet: it is unsigned, and a package \
-         aims at nothing by itself. Sign the entry on the Packages tab (or PUT its …/signature), \
+         aims at nothing by itself. PUT the signature to <server>{entry_path}/signature, \
          then put it in a deployment when it should reach hosts:\n    \
-         curl -X PUT <server>/api/v1/deployments/<ring>/packages/{}/{}",
-        plan.os, plan.arch, service_name, version
+         curl -X PUT <server>/api/v1/deployments/<ring>/packages/{service_name}/{version}",
+        plan.os, plan.arch
     );
     Ok(())
 }
@@ -1295,8 +1297,8 @@ async fn upload_default_configurations(
         eprintln!("  storing the default configuration {} …", config.name);
         put_json(client, &url, spec.to_string()).await?;
         eprintln!(
-            "  saved — read it over, put it into the deployment that should carry it and press \
-             that deployment's rollout when it should reach hosts, since it carries example values"
+            "  saved — read it over, replace the example values, then add it to a deployment \
+             and roll it out when it should reach hosts"
         );
     }
     Ok(())

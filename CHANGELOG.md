@@ -22,6 +22,14 @@ its tag exists.
   A `429` to an enrolment or an OpAMP connection now comes from a proxy in front
   of the Server.
 
+### Removed
+
+- **The bundled UI and API documentation endpoints.** The Operator
+  plane no longer serves `/`, `/ui.css`, `/ui-carbon.css`, `/ui-quiet.css`,
+  `/shiki.js`, `/api/v1/docs`, `/api/v1/docs/redoc.js` or `/api/v1/openapi.json`.
+  These paths return `404`. Use `classis-server-cli` to manage Spaces and list
+  or update Agents. The fleet REST endpoints and `[rest.auth]` are unchanged.
+
 ## [0.6.0]
 
 ### Added

@@ -54,7 +54,7 @@ the project already has:
   header a package offers cannot replace it, and its own telemetry carries it
   only to a destination at the Server's origin. The Agent plane asks no peer for
   a certificate.
-- Basic authentication over the **whole** Operator plane, the UI included
+- Basic authentication over the **whole** REST API
   (`[rest.auth]`), required beyond the loopback, on a listener that is
   loopback until an operator publishes it. A verification that
   succeeded is remembered by the SHA-256 of the header and compared in constant
@@ -264,9 +264,9 @@ worth seeing at a glance. ✅ in force, ⚠️ partial, ❌ absent.
   - ✅ headers ≤ 30 s · ✅ Basic over the whole plane, required beyond the
     loopback · ✅ Fetch-Metadata CSRF guard on the body-less
     `POST` routes, by `Origin` where a browser sends no Fetch Metadata
-  - ✅ a Content-Security-Policy that names the UI's inline scripts by hash and
-    forbids framing · ✅ `nosniff`, `no-referrer` and HSTS (`max-age=31536000`,
-    no subdomains) on every response · ✅ `/api/v1` answers never cached
+  - ✅ a Content-Security-Policy that forbids scripts and framing · ✅ `nosniff`,
+    `no-referrer` and HSTS (`max-age=31536000`, no subdomains) on every
+    response · ✅ `/api/v1` answers never cached
   - ✅ the package upload has no deadline, but is held to the floor above, and
     its size to `max_package_size_bytes` and the whole store, uploads still
     arriving included, to `max_total_package_bytes` · ✅ capped and

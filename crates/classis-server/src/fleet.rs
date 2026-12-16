@@ -2562,7 +2562,7 @@ fn offer(record: &AgentRecord, desired: Option<&DesiredConfig>) -> Option<AgentR
     })
 }
 
-/// The version a reader of the fleet table wants: the release, without the commit the build came
+/// The version the fleet view reports: the release, without the commit the build came
 /// from.
 ///
 /// A value that is not a version is returned as it stands. `service.version` is whatever an Agent
@@ -2574,7 +2574,7 @@ fn display_version(reported: &str) -> String {
         .to_string()
 }
 
-/// One Agent as the REST API and the UI see it.
+/// One Agent as the REST API sees it.
 #[derive(Serialize)]
 pub struct AgentView {
     pub instance_uid: String,
@@ -2585,7 +2585,7 @@ pub struct AgentView {
     /// [`service_instance_name`](Self::service_instance_name).
     pub service_name: String,
     /// The operator's name for this Agent — the `[[supervisor]]` block's `name`. Empty
-    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why the UI
+    /// for a foreign OpAMP client that reports no `service.instance.name`, which is why a client
     /// falls back through the type to the UID rather than showing a blank row.
     pub service_instance_name: String,
     /// The release the Agent reports — `MAJOR.MINOR.PATCH`, with the pre-release when it is not a
@@ -2767,7 +2767,7 @@ pub struct PendingPackageView {
     pub change: String,
 }
 
-/// One package's installation state as the REST API and UI see it.
+/// One package's installation state as the REST API sees it.
 #[derive(Serialize)]
 pub struct PackageStatusView {
     pub name: String,
@@ -3210,9 +3210,10 @@ fn refuse_unreleasable(
     if unsigned.is_empty() {
         return Ok(());
     }
-    // A Server on a Package Repository writes no signature: the Packages tab would get `409`.
+    // A Server on a Package Repository writes no signature: the signature route would return `409`.
     let remedy = if store.refuse_write().is_ok() {
-        "sign every entry on the Packages tab"
+        "upload each missing signature with PUT \
+         /api/v1/packages/{agent_type}/{version}/entries/{os}/{arch}/signature"
     } else {
         "write a signature that verifies for every entry into the Package Repository and restart \
          the Server"
@@ -3837,7 +3838,7 @@ mod tests {
         assert!(fleet[&uid].restart_pending, "the intent was restored");
     }
 
-    /// The fleet table shows the release, and the build stays reachable beside it. A
+    /// The fleet view shows the release, and the build stays reachable beside it. A
     /// Foreign Agent that numbers itself in its own way is shown as it reported.
     #[test]
     fn the_displayed_version_drops_the_commit_and_keeps_the_pre_release() {
@@ -4891,7 +4892,7 @@ mod tests {
     }
 
     /// A Supervisor Agent matches a Selector on a label set only on its Client Agent, its own label
-    /// of the same key wins, the Agents tab is told which labels are inherited, and all of it
+    /// of the same key wins, the fleet view identifies inherited labels, and all of it
     /// survives a restart.
     #[test]
     fn a_supervisor_agent_inherits_its_client_agents_labels_below_its_own() {

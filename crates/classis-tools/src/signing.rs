@@ -124,7 +124,7 @@ impl SigningFile {
         }
     }
 
-    /// Writes the file, signatures and all, in the shape the UI reads back.
+    /// Writes the signing file with its signatures.
     ///
     /// # Errors
     /// Returns the message when the file cannot be written.
