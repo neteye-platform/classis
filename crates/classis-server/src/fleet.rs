@@ -531,6 +531,11 @@ pub struct AppState {
     /// Which Agents each group holds, so placing one Agent touches its group
     /// alone. Locked strictly after `fleet`, and only while it is held.
     groups: Mutex<HashMap<String, HashSet<InstanceUid>>>,
+    /// The `client_id` of every host revoked since the Server started. A report admitted before
+    /// its host was revoked is refused when it reaches the fleet, so it cannot bring back what
+    /// the revocation forgot. In memory alone: no report admitted before a restart outlives it,
+    /// and a `client_id` is never issued again. Locked strictly after `fleet` when both are held.
+    revoked_hosts: Mutex<HashSet<String>>,
     push: watch::Sender<u64>,
     /// Hands every WebSocket connection its identity for the duplicate detection.
     next_conn: AtomicU64,
@@ -620,6 +625,7 @@ impl AppState {
             written: Mutex::new(written),
             configs,
             groups: Mutex::new(HashMap::new()),
+            revoked_hosts: Mutex::new(HashSet::new()),
             push: watch::channel(0).0,
             next_conn: AtomicU64::new(1),
             connection_offer: None,
@@ -1383,7 +1389,15 @@ impl AppState {
     /// Forgets every Agent that arrived over the host `host`, reporting or not: the fleet's half
     /// of revoking that host, whose credentials admit nothing any more, so none of its Agents can
     /// report again to be offered anything. Returns their identities, in no order.
+    ///
+    /// The host is marked revoked before its Agents are forgotten, so a report admitted before
+    /// the revocation is either recorded first and forgotten here, or reaches the fleet after and
+    /// is refused.
     pub fn forget_host(&self, host: &str) -> Vec<InstanceUid> {
+        self.revoked_hosts
+            .lock()
+            .expect("revoked hosts lock")
+            .insert(host.to_owned());
         let uids = self.forget_where(|record| record.host.as_deref() == Some(host));
         info!(host, agents = uids.len(), "the agents of a host forgotten");
         uids
@@ -1623,6 +1637,28 @@ impl AppState {
         let mut fleet = self.fleet.lock().expect("fleet lock");
         let mut reply_flags = 0u64;
         let mut identification = None;
+
+        // A report admitted before its host was revoked records nothing: the revocation forgot
+        // the host's Agents, and a record made now would outlive it.
+        if let Some(host) = host_id {
+            let revoked = self
+                .revoked_hosts
+                .lock()
+                .expect("revoked hosts lock")
+                .contains(host);
+            if revoked {
+                drop(fleet);
+                warn!(
+                    event = "host.revoked",
+                    host, "refusing a report: its host was revoked after it was admitted"
+                );
+                return Processed {
+                    reply: bad_request("this host was revoked"),
+                    uid: None,
+                    disconnected: false,
+                };
+            }
+        }
 
         // An instance_uid belongs to the host its record names: another host
         // does not speak for it. The report is refused outright: the reporter is adopted under no
@@ -4053,6 +4089,38 @@ mod tests {
             full.admit_upload(),
             Err(StoreFull::AtLimit { limit: 0 })
         ));
+    }
+
+    /// A report admitted before its host was revoked reaches the fleet after the revocation forgot
+    /// the host's Agents: it is refused with an error and brings none of them back, while another
+    /// host still reports.
+    /// Verifies: G-17
+    #[test]
+    fn a_report_admitted_before_its_host_was_revoked_records_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(dir.path().join("configs")).expect("state");
+        let report = |uid: &InstanceUid| AgentToServer {
+            instance_uid: uid.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let revoked = InstanceUid::default();
+        let other = InstanceUid::default();
+        state.process_for_host(report(&revoked), Transport::Http, None, on("h1"));
+        assert_eq!(state.forget_host("h1"), vec![revoked]);
+
+        let late = state.process_for_host(report(&revoked), Transport::Http, None, on("h1"));
+        assert_eq!(late.uid, None, "the report is adopted under no identity");
+        assert_eq!(
+            late.reply.error_response.expect("an error").r#type,
+            ServerErrorResponseType::BadRequest as i32
+        );
+        assert!(
+            state.host_of(&revoked).is_none(),
+            "the revoked host's Agent stays forgotten"
+        );
+
+        let own = state.process_for_host(report(&other), Transport::Http, None, on("h2"));
+        assert_eq!(own.uid, Some(other), "another host still reports");
     }
 
     /// A host does not speak for another host's Agent: the report is refused with an error, nothing
