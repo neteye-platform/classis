@@ -111,6 +111,29 @@ impl SpaceStore for PgSpaceStore {
             Ok(changed == 1)
         })
     }
+
+    fn delete(&self, name: &str, deployment: Option<&str>) -> Result<bool, String> {
+        let (name, deployment) = (name.to_string(), deployment.map(str::to_string));
+        self.database.run(move |pool| async move {
+            let mut client = client(&pool).await?;
+            let transaction = client.transaction().await.map_err(sql)?;
+            let deleted = transaction
+                .execute("DELETE FROM spaces WHERE name = $1", &[&name])
+                .await
+                .map_err(sql)?;
+            if deleted == 0 {
+                return Ok(false);
+            }
+            if let Some(deployment) = &deployment {
+                transaction
+                    .execute("DELETE FROM deployments WHERE name = $1", &[deployment])
+                    .await
+                    .map_err(sql)?;
+            }
+            transaction.commit().await.map_err(sql)?;
+            Ok(true)
+        })
+    }
 }
 
 /// Adds one Space inside the caller's transaction, or answers `false` when its name — ignoring
@@ -148,7 +171,8 @@ mod tests {
 
     /// The port's contract on either store: a Space is created once, its name unique ignoring ASCII
     /// case, found by its exact name only, its key replaced only by a well-formed key of its own
-    /// name, and all of it still there when the store is opened again.
+    /// name, deleted by its exact name only, and all of it still there when the store is opened
+    /// again.
     fn contract(open: &dyn Fn() -> Box<dyn SpaceStore>) {
         let store = open();
         assert!(store.load().expect("empty").is_empty());
@@ -213,6 +237,18 @@ mod tests {
             "the key of a refused replacement is not stored"
         );
 
+        // A Space is deleted by its exact name, its key with it, and its name, ignoring case, is
+        // free again; deleting what is not there deletes nothing.
+        assert!(store.create(&space("gone", 'g')).expect("create"));
+        for other in ["GONE", "nobody", "", "../x"] {
+            assert!(!store.delete(other, None).expect("no error"), "{other:?}");
+        }
+        assert!(store.delete("gone", None).expect("delete"));
+        assert_eq!(store.get("gone").expect("get"), None);
+        assert!(!store.delete("gone", None).expect("again"));
+        assert!(store.create(&space("Gone", 'h')).expect("free again"));
+        assert!(store.delete("Gone", None).expect("delete"));
+
         let before = held(&*store);
         drop(store);
         assert_eq!(held(&*open()), before, "what reopening finds");
@@ -268,7 +304,7 @@ mod tests {
 
     /// A Space and its Space Deployment are written in one transaction: when the Deployment's
     /// write fails, the Space is not kept either; once it succeeds, both are there, and a second
-    /// Space of the name, ignoring case, writes neither.
+    /// Space of the name, ignoring case, writes neither. They are deleted together as well.
     #[test]
     fn a_space_and_its_deployment_are_written_together_on_postgres() {
         use crate::deployments::DeploymentBackend as _;
@@ -317,6 +353,15 @@ mod tests {
             .create_with_deployment(&space("LAB", 'b'), &other)
             .expect("a clash is no error"));
         assert_eq!(deployments.load().expect("load"), [deployment]);
+
+        // Deleted together too; a Space that is not there takes no Deployment with it.
+        assert!(!store
+            .delete("LAB", Some("space-lab"))
+            .expect("no such space"));
+        assert_eq!(deployments.load().expect("load").len(), 1);
+        assert!(store.delete("lab", Some("space-lab")).expect("delete"));
+        assert_eq!(store.get("lab").expect("get"), None);
+        assert!(deployments.load().expect("load").is_empty());
     }
 
     /// A replacement that fails leaves the key as it was, on either store.

@@ -44,6 +44,7 @@ run "Action reference self-test" scripts/test-check-action-refs.sh
 run "Action references" scripts/check-action-refs.sh
 run "Build hardening self-test" scripts/test-check-build-hardening.sh
 run "Build hardening" scripts/check-build-hardening.sh
+run "glibc baseline self-test" scripts/test-check-glibc-baseline.sh
 run "Tests-kept sensor self-test" scripts/test-sensor-tests-kept.sh
 run "Tests-kept sensor" scripts/sensor-tests-kept.sh
 run "Git hooks self-test" scripts/test-git-hooks.sh

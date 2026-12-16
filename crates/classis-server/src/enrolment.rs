@@ -10,7 +10,9 @@
 //! - as a [`TokenStore`] it checks a client secret's hash and replaces the client's one token,
 //!   which ends every WebSocket session admitted with the token before it ([`Sessions`]);
 //! - [`admit`](Enrolment::admit) reads the Bearer credential of a request, hashes it, and asks the
-//!   clients who holds it.
+//!   clients who holds it;
+//! - [`revoke`](Enrolment::revoke) deletes a client at the operator's word, which ends its
+//!   sessions as a replaced token does.
 //!
 //! The host an admitted request arrived over is the `client_id` of the client holding the token:
 //! the Server derives it, a host never states one.
@@ -29,7 +31,9 @@ use tokio::sync::watch;
 use tracing::{error, info};
 use zeroize::Zeroizing;
 
-use crate::client_store::{ActiveToken, ClientRecord, ClientStore, Hash, TokenReplaced};
+use crate::client_store::{
+    ActiveToken, ClientRecord, ClientRemoved, ClientStore, Hash, TokenReplaced,
+};
 use crate::fleet::Clock;
 use crate::spaces::Spaces;
 use crate::Records;
@@ -98,6 +102,37 @@ impl Enrolment {
     #[must_use]
     pub fn spaces(&self) -> &Spaces {
         &self.spaces
+    }
+
+    /// Revokes the host `client_id`: its client is deleted, so neither its access token nor its
+    /// client credentials admit it again, and every WebSocket session admitted with its token ends
+    /// as when the token is replaced. `Ok(false)` when there is no such client.
+    ///
+    /// # Errors
+    /// Returns an error when the client cannot be deleted; it then stands, and so do its sessions.
+    pub fn revoke(&self, client_id: &str) -> Result<bool, String> {
+        match self.clients.remove(client_id)? {
+            ClientRemoved::NoSuchClient => Ok(false),
+            ClientRemoved::Removed { token } => {
+                if let Some(token) = token {
+                    self.sessions.replaced(&token);
+                }
+                info!(
+                    event = "client.revoked",
+                    client = client_id,
+                    "a host was revoked"
+                );
+                Ok(true)
+            }
+        }
+    }
+
+    /// The `client_id` of every host enrolled in the Space `space`, in order.
+    ///
+    /// # Errors
+    /// Returns an error when the clients cannot be read.
+    pub fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+        self.clients.enrolled_in(space)
     }
 
     fn now_secs(&self) -> u64 {
@@ -484,6 +519,12 @@ mod tests {
         ) -> Result<Option<crate::client_store::Admitted>, String> {
             self.inner.find_by_token(token_hash)
         }
+        fn remove(&self, client_id: &str) -> Result<ClientRemoved, String> {
+            self.inner.remove(client_id)
+        }
+        fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+            self.inner.enrolled_in(space)
+        }
     }
 
     fn new_client() -> NewClient {
@@ -581,6 +622,46 @@ mod tests {
             .expect("authorise")
             .expect("the key is current");
         enrolment.spaces().rotate("lab").expect("rotate");
+
+        assert!(enrolment
+            .register(&grant, new_client())
+            .expect("register")
+            .is_none());
+        assert_eq!(
+            crate::fs::FsClientStore::open(dir.path())
+                .expect("the clients")
+                .load()
+                .expect("load"),
+            []
+        );
+    }
+
+    /// A registration that judged its key current and finds its Space deleted when it comes to
+    /// store its client is refused, and stores nothing: the Space's name could otherwise enrol
+    /// into a Space that no longer is.
+    #[test]
+    fn a_registration_whose_space_was_deleted_meanwhile_stores_no_client() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        crate::fs::open_data_dir(dir.path(), true).expect("the data directory");
+        let clients = crate::fs::FsClientStore::open(dir.path()).expect("the clients");
+        let enrolment = enrolment_over(dir.path(), Box::new(clients));
+        let key = enrolment.spaces().create("lab").expect("a space");
+        let grant = enrolment
+            .authorise(&key)
+            .expect("authorise")
+            .expect("the key is current");
+        enrolment
+            .spaces()
+            .delete(
+                "lab",
+                || Ok(()),
+                |store| {
+                    store
+                        .delete("lab", None)
+                        .map_err(crate::spaces::SpaceError::Store)
+                },
+            )
+            .expect("delete");
 
         assert!(enrolment
             .register(&grant, new_client())

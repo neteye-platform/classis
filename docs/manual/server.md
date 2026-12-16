@@ -111,7 +111,8 @@ is one deliberate line, `listen = "0.0.0.0:4320"`.
 | `/v1/opamp`                                    | The OpAMP endpoint. `GET` upgrades to WebSocket, `POST` is the plain-HTTP exchange — the same path serves both. Needs `Authorization: Bearer <access token>`.                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/v1/packages/{agent_type}/{version}/file` | An artifact's bytes: the one `/api/v1` route that belongs to the Agents, because the `download_url` in a package offer is a path the Client resolves against _its own_ endpoint. It sits outside the Operator plane's `[rest.auth]` and, like `/v1/opamp`, needs the host's access token. A host is served only the artifact offered to one of its own Agents, and every other request is answered `404` ([A host fetches only what its Agents are offered](#a-host-fetches-only-what-its-agents-are-offered)). |
 | `/v1/install.sh`, `/v1/install.ps1`            | The two install scripts, served to a host that holds no credential yet — a host fetches one and pipes it to `sh`/PowerShell to install the Client and enrol it ([How a host joins the fleet](#how-a-host-joins-the-fleet)). `GET`; no token. Their bytes are compiled into the Server and identical for every host.                                                                                                                                                                                             |
-| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts. `GET`; no token. The platform is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version, or written into the Package Repository, is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                                              |
+| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts run without `--version`. `GET`; no token. The version is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version, or written into the Package Repository, is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                       |
+| `/v1/install/{os}/{arch}/{version}`            | The Client archive of the release `{version}`, fetched by those scripts run with `--version`. As the route above, for this Server's own release or a release from `0.5.0` up to it; any other version — older, newer, a pre-release, not a version — is the same `404`.                                                                                                                                                                                                                                         |
 
 The Agent plane asks no peer for a client certificate. `/v1/enrol`, `/v1/token`
 and the install routes stand outside bearer admission — a host that has not
@@ -875,8 +876,9 @@ single command that installs the Client on a host and enrols it, so an operator
 pastes one line instead of fetching a package by hand. It prints the host's
 `curl` (Linux) or PowerShell one-liner that fetches `/v1/install.sh` or
 `/v1/install.ps1` from the Server's public endpoint and runs it with
-`--url <base>` and `--key <enrolment-key>`; the key is passed as an argument to
-`enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
+`--url <base>` and `--key <enrolment-key>`, and `--version <release>` when one
+was asked for; the key is passed as an argument to `enrol`, never part of a
+URL, so it reaches no access log. `--with-key` prints
 the key alone on the line before the command, which also makes
 `enrol-command --space <name> --os linux --url <base> --with-key` the way to
 read the current key of a Space. `--url <base>` gives the base URL hosts reach
@@ -885,6 +887,26 @@ through more than one proxy, such as a master and its satellites. It is held
 to the same rules as `public_url`, and a URL that breaks one is refused, naming
 `--url`.
 
+`--version <release>` installs that release of the Client in place of the
+Server's own, so a host can start one release behind and test the update: with
+the Server at `0.7.0`, the Package Repository of the `classis-packages` image
+also holds `0.6.0`. The command refuses, before any host fetches it, a release
+older than `0.5.0`, the first whose `enrol` accepts the Windows service the
+install script lays, a release newer than the Server, and a release the store
+does not hold signed for every build of `--os`. Without `--version` the command
+names no release, and the host installs the Server's own, whichever release
+the Server is at when the command runs:
+
+```console
+$ classis-server-cli enrol-command --space lab --os linux --version 0.6.0
+curl … | sudo sh -s -- --url '…' --key 'cle1_lab_…' --version '0.6.0'
+$ classis-server-cli agent list --space lab
+AGENT                                 TYPE        HOST     CLIENT                                SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    0.6.0    healthy  available: supervisor 0.7.0
+$ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
+```
+
 Two things stand behind it:
 
 - **`public_url` or `--url` must be given.** `enrol-command` prints its command
@@ -892,10 +914,13 @@ Two things stand behind it:
   otherwise; with both absent it refuses, because the Server never guesses the
   address its proxy answers for. The `space` commands answer regardless.
 - **The Server's own Client package must be uploaded first.** The scripts fetch
-  `/v1/install/{os}/{arch}`, which serves only the signed `supervisor` package of
-  the release this Server is built from. Upload that release's Client archive and
-  its verified `.sig` to `supervisor@<server-version>` before the first host
-  bootstraps, or the archive route answers `404` and no host installs.
+  `/v1/install/{os}/{arch}`, or `/v1/install/{os}/{arch}/{version}` with
+  `--version`, and both serve only a signed `supervisor` package. Upload the
+  release's Client archive and its verified `.sig` to
+  `supervisor@<server-version>` before the first host bootstraps, or the archive
+  route answers `404` and no host installs. `enrol-command` checks the store
+  only for a release given with `--version`, so that `--with-key` reads a key
+  before any Client is uploaded.
 
 TLS is settled before the script runs: the host fetched it over TLS, verifying
 the Server against the trust the host already holds (a preprovisioned CA or the
@@ -936,7 +961,8 @@ enrolled at once.
 - **Reading the key, enrolling a host and restarting the Server never change
   it.** Only a rotation does. The old key then enrols nothing, and the hosts
   already enrolled keep their client and their token.
-- **`classis-server-cli` creates a Space, lists them, and rotates a key**, over
+- **`classis-server-cli` creates a Space, lists them, rotates a key, and
+  deletes a Space**, once no host is enrolled in it or after revoking them, over
   the operator's socket ([The operator's socket](#the-operators-socket)). No
   REST route does any of it. `create` and `rotate-key` print a new key, and
   `enrol-command` prints the current key of an existing Space (alone with
@@ -1037,8 +1063,10 @@ host, as `host`. A host downloads only the artifacts offered to its own Agents
 offered](#a-host-fetches-only-what-its-agents-are-offered)).
 
 A host that loses its `state.json` is lost for good: its client stays in the
-Server's records, with nothing left that can present its secret or its token. A
-client is never deleted.
+Server's records, with nothing left that can present its secret or its token,
+until an operator revokes it with
+[`agent revoke`](#agents-from-the-command-line), the one act that deletes a
+client.
 
 ## Security decisions in the log
 
@@ -1077,17 +1105,21 @@ likes stays out of the default `info`:
   plain-HTTP poll, a download, or a WebSocket upgrade before its session starts.
   Set `RUST_LOG=info,classis_server=debug` while you investigate.
 - **`info`** — every decision taken: a host enrolled (`enrolment.registered`), a
-  token issued (`token.issued`), a WebSocket session started or ended
-  (`session.started`, `session.ended` with the reason `token replaced`), an
-  operator act (`operator.act`), a package outcome (`package.outcome`), and
-  every request on the operator's socket (`admin.space_create`,
-  `admin.space_list`, `admin.space_rotate_key`, `admin.enrol_command`), each
-  with the peer's `uid`, the `space` it names and `outcome=done`. The key itself
-  is never logged, though three of the four give one out.
+  token issued (`token.issued`), a host revoked (`client.revoked`), a WebSocket
+  session started or ended (`session.started`, `session.ended` with the reason
+  `token replaced`, which a revoked host's session ends with too), an operator
+  act (`operator.act`), a package outcome (`package.outcome`), and every request
+  on the operator's socket (`admin.space_create`, `admin.space_list`,
+  `admin.space_rotate_key`, `admin.space_delete`, `admin.enrol_command`,
+  `admin.agent_list`, `admin.agent_update`, `admin.agent_revoke`), each with the
+  peer's `uid`, the `space` or `agent` it names and `outcome=done`. The key
+  itself is never logged, though `admin.space_create`, `admin.space_rotate_key`
+  and `admin.enrol_command` give one out.
 - **`warn`** — what an admitted host should never ask for: a report that claims
   an `instance_uid` recorded under another host (`identity.claimed`), or that
-  would make a host speak for more Agents than it may (`identity.limit`), or a
-  request on the operator's socket that is refused (the same `admin.*` events
+  would make a host speak for more Agents than it may (`identity.limit`), or that
+  was admitted before its host was revoked (`host.revoked`), or a request on the
+  operator's socket that is refused (the same `admin.*` events
   with `outcome=refused`).
 - **`error`** — a store that failed under a request: `admission.failed`,
   `enrolment.failed`, `token.failed`.
@@ -1300,7 +1332,8 @@ have a signature that verifies, so every Agent of the Space can take it.
 That releases nothing: the Agents show the new version as pending until a
 rollout act. Without a Package Repository, a Space Deployment holds no
 Package. A write to its Selector or its Packages, and its deletion, are
-refused `409`; its Configurations are yours, as on every Deployment, and so is
+refused `409`: it goes only with its Space (`space delete`). Its
+Configurations are yours, as on every Deployment, and so is
 its rollout. No Deployment that you create may take the prefix `space-`
 (`400`).
 
@@ -1925,7 +1958,9 @@ is speaking, so forgetting one Agent leaves the host's client and token as they
 are. A Client that is still running and still pointed at this Server reports
 again within its polling or heartbeat interval and the row comes back.
 Forgetting tidies the view; **to remove an agent for good, stop it on the host**
-(`supervisor service uninstall`) and then forget it here.
+(`supervisor service uninstall`) and then forget it here. To cut a host off
+whatever runs on it, revoke it with
+[`classis-server-cli agent revoke`](#agents-from-the-command-line).
 
 It is refused with `409` while the Agent is still reporting — connected, and
 heard from within the staleness budget. That is not caution for its own sake:
@@ -2147,11 +2182,25 @@ lab
 prod
 $ classis-server-cli space rotate-key lab
 cle1_lab_…
+$ classis-server-cli space delete prod
+prod: deleted
+$ classis-server-cli space delete lab --revoke-hosts
+0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091: revoked
+lab: deleted
 ```
 
 `create` prints the Space's new enrolment key and creates its
 [Space Deployment](#space-deployments), `list` one name per line,
 `rotate-key` the replacement; the old key enrols nothing from then on.
+`delete` deletes the Space, its key and its Space Deployment together, on
+PostgreSQL in one transaction, frees its name, and forgets every Agent left in
+the Space. It is refused while any host is enrolled in the Space, since a host
+whose Space is gone would still hold credentials that admit it.
+`--revoke-hosts` revokes each of them first, as
+[`agent revoke`](#agents-from-the-command-line) does, a host none of whose
+Agents ever reported included; it prints the `client_id` of each host it
+revoked, then the Space. Should it stop part way, the Space stands and the
+hosts revoked so far stay revoked: run it again to revoke the rest.
 `--socket <path>` names another socket and must name the one the Server's
 `admin_socket` names, since a relative path resolves against the working
 directory of whichever process reads it. In development, where
@@ -2175,29 +2224,46 @@ Agent the update its Space has for it:
 
 ```console
 $ classis-server-cli agent list --space lab
-AGENT                                 TYPE        HOST                                  SPACE  VERSION  HEALTH   UPDATE                       NOTE
-0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  0192f0c3-9e8d-7c6b-8a59-483726150f4e  lab    1.0.0    healthy  available: supervisor 1.2.0
+AGENT                                 TYPE        HOST     CLIENT                                SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    1.0.0    healthy  available: supervisor 1.2.0
 $ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
 $ classis-server-cli agent update --space lab
 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: already up to date
+$ classis-server-cli agent revoke 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: revoked
 ```
 
 - **`agent list [--space <name>] [--json]`** shows each Agent's type (the
-  `service.name` it reports), its Space, the version it reports, its health
+  `service.name` it reports), the name of its host (the `host.name` it reports;
+  `-` when it reports none), the `client_id` of its host (CLIENT: the identity
+  the Server gave the host when it enrolled, the one every Agent of that host
+  shares — two machines can report the same name, never the same
+  `client_id`), its Space, the version it reports, its health
   (`healthy`, `unhealthy` or `disconnected`), what `agent update` would release
   to it from its [Space Deployment](#space-deployments) — a Package version,
   `configuration <name>`, `removes configuration <name>`, or `stops tracking …`
   for what its assignment no longer pins while the Agent keeps running it; `-`
   when it is up to date — and the note `its Package is not in the repository`
   when the Package it was last given has left the Package Repository.
-  `--json` prints the same rows as JSON.
+  `--json` prints the same rows as JSON, where `hostname` is the host's name
+  (`null` when the Agent reports none) and `client_id` the host's identity.
 - **`agent update <agent-id>`** is the per-Agent rollout act through the
   Agent's Space Deployment: it releases to this Agent alone. It prints
   `updated`, or `already up to date` when a release would change nothing.
 - **`agent update --space <name>`** is `agent update` for each Agent of the
   Space, one after the other: an Agent that is refused does not stop the
   others, and the command then exits `1`.
+- **`agent revoke <agent-id>`** revokes the host the Agent runs on, for a
+  machine that is lost, compromised or enrolled twice. The Server deletes the
+  host's client: its access token and its client credentials admit nothing from
+  then on, and its open WebSocket sessions end with `1008`. Every Agent of that
+  host is forgotten with it — the credentials are the host's, so the Client's
+  own Agent and every Agent it runs go together: every row of `agent list`
+  with the same CLIENT — and the command prints one line for each. Nothing
+  happens on the machine: stop the Client there (`supervisor service
+  uninstall`), or it keeps asking for a new token, with a back-off, and being
+  refused. To bring the host back, enrol it again: it gets a new `client_id`.
 
 A refusal names the Agent and says why in the words of Spaces and Agents:
 `not in a Space Deployment`, `its Space has nothing to give` (its Space

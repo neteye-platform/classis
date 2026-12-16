@@ -25,7 +25,7 @@ the pages this one links to.
 | 1. Installation | you, on the host               | the host                              | The Client is installed as a service and told the Server's address and the server CA. It is registered, and starts nothing. |
 | 2. Enrolment    | you, on the host, once         | the host                              | `enrol` registers the host with its Space's key, gets its token, writes `state.json` and starts the service.                |
 | 3. Updates      | you release, the host installs | the REST API                          | A signed Package reaches the hosts of a channel. Each host verifies it, installs it, and rolls back what will not run.      |
-| 4. Removal      | you, on the host               | the host                              | `reset` deletes the host's state, `state.json` with it. The Server is not told.                                             |
+| 4. Removal      | you, on the host and Server    | the host, `classis-server-cli`        | `reset` deletes the host's state, `state.json` with it, and `agent revoke` deletes its client on the Server.                |
 
 ## 1. Install the Client
 
@@ -204,7 +204,7 @@ It is local: it never contacts the Server. It asks for a confirmation (`--force`
 skips it), keeps the service from starting at boot again, and deletes everything
 in the state directory, `state.json` with it, the Agents' identities included.
 `--keep-cache` spares `config/` and `packages/`. A host enrolled again is a new
-one, with a new `client_id`. This build has no command to remove the host from the
-Server's records or to disable its client there.
+one, with a new `client_id`. The old one stays in the Server's records until an
+operator revokes it there with `classis-server-cli agent revoke`.
 
 Details: [Living with the enrolment](setup.md#6-living-with-the-enrolment).

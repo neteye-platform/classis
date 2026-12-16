@@ -48,6 +48,10 @@ enum Tree {
         /// The base URL hosts reach the Server at, in place of the Server's `public_url`.
         #[arg(long, value_name = "BASE")]
         url: Option<String>,
+        /// The Client release to install, such as 0.5.0, in place of the Server's own: one the
+        /// Server's store holds signed, from the oldest it installs up to its own.
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
     },
 }
 
@@ -64,6 +68,15 @@ enum SpaceCommand {
     RotateKey {
         /// The Space's name.
         name: String,
+    },
+    /// Delete a Space, its enrolment key and its Space Deployment. Refused while a host is
+    /// enrolled in it, unless `--revoke-hosts` is given.
+    Delete {
+        /// The Space's name.
+        name: String,
+        /// Revoke every host enrolled in the Space first, and forget every Agent of it.
+        #[arg(long)]
+        revoke_hosts: bool,
     },
 }
 
@@ -90,6 +103,13 @@ enum AgentCommand {
         /// Update each Agent of this Space, one after the other.
         #[arg(long, value_name = "NAME")]
         space: Option<String>,
+    },
+    /// Revoke the host an Agent runs on: its credentials stop admitting it, and every Agent of
+    /// that host is forgotten. Nothing is stopped or uninstalled on the host.
+    Revoke {
+        /// The Agent's ID, as `agent list` prints it.
+        #[arg(value_name = "AGENT_ID")]
+        agent: String,
     },
 }
 
@@ -142,14 +162,41 @@ where
         Tree::Space(SpaceCommand::RotateKey { name }) => {
             server.key(&Request::SpaceRotateKey { name }, out, err)
         }
+        Tree::Space(SpaceCommand::Delete { name, revoke_hosts }) => {
+            let request = Request::SpaceDelete {
+                name: name.clone(),
+                revoke_hosts,
+            };
+            match server.ask(&request, err) {
+                Ok(Response::Deleted { revoked }) => Ok(revoked
+                    .iter()
+                    .try_for_each(|host| writeln!(out, "{host}: revoked"))
+                    .and_then(|()| writeln!(out, "{name}: deleted"))),
+                other => unexpected(other, err),
+            }
+        }
         Tree::EnrolCommand {
             space,
             os,
             with_key,
             url,
-        } => match server.ask(&Request::EnrolCommand { space, url }, err) {
-            Ok(Response::Enrol { endpoint, key }) => {
-                let command = render::install_command(&endpoint, &key, os.into());
+            version,
+        } => match server.ask(
+            &Request::EnrolCommand {
+                space,
+                os: Some(os.into()),
+                url,
+                version,
+            },
+            err,
+        ) {
+            Ok(Response::Enrol {
+                endpoint,
+                key,
+                version,
+            }) => {
+                let command =
+                    render::install_command(&endpoint, &key, os.into(), version.as_deref());
                 Ok(if with_key {
                     writeln!(out, "{key}").and_then(|()| writeln!(out, "{command}"))
                 } else {
@@ -183,6 +230,21 @@ where
             // `required_unless_present` leaves no other case.
             let space = space.unwrap_or_default();
             update_space(&server, space, out, err)
+        }
+        Tree::Agent(AgentCommand::Revoke { agent }) => {
+            let request = Request::AgentRevoke {
+                agent: agent.clone(),
+            };
+            match server.ask(&request, err) {
+                Ok(Response::Revoked { agents }) => Ok(agents
+                    .iter()
+                    .try_for_each(|revoked| writeln!(out, "{revoked}: revoked"))),
+                Ok(Response::Refused { message }) => {
+                    let _ = writeln!(err, "classis-server-cli: {agent}: {message}");
+                    Err(1)
+                }
+                other => unexpected(other, err),
+            }
         }
     };
     match shown {

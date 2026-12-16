@@ -15,18 +15,25 @@
   or the Server's access log. It does appear in that command's arguments, exactly as it does for an
   operator who types `classis enrol` by hand.
 
-  Usage: .\install.ps1 -Url <base-url> -Key <enrolment-key>
+  Usage: .\install.ps1 -Url <base-url> -Key <enrolment-key> [-Version <version>]
+
+  Without -Version the host installs the Client of the Server's own release; with it, the one of
+  that release, which the Server serves only from the oldest it installs up to its own.
 #>
 [CmdletBinding()]
 param(
     [string]$Url,
-    [string]$Key
+    [string]$Key,
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Base = ''
+# Whether -Version was given at all: an empty one is refused, as install.sh refuses it, not taken
+# for none.
+$VersionGiven = $PSBoundParameters.ContainsKey('Version')
 
 function Stop-Install {
     param([string]$Message)
@@ -92,6 +99,16 @@ function Assert-Key {
     }
 }
 
+# A version is one path segment of the download: a release's digits, letters, `.` and `-`, starting
+# with a digit, so it can be neither `..` nor a second segment.
+function Get-VersionSegment {
+    if (-not $VersionGiven) { return '' }
+    if (-not $Version) { Stop-Install '-Version needs a value' }
+    # `\z` and not `$`, which also matches before a final newline.
+    if ($Version -notmatch '^[0-9][A-Za-z0-9.-]*\z') { Stop-Install "$Version is not a version" }
+    "/$Version"
+}
+
 function Require-Tool {
     param([string]$Name)
     if (-not (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -147,6 +164,7 @@ function Expand-Client {
 Assert-Elevated
 Assert-Url
 Assert-Key
+$segment = Get-VersionSegment
 Require-Tool 'tar.exe'
 if ($Base -like 'https://*') { Set-Tls }
 # Re-registration is `classis service install` and `classis enrol`, not a second delivery of the
@@ -160,7 +178,7 @@ $tmp = Join-Path $env:TEMP ('classis-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     $archive = Join-Path $tmp 'client.tar.gz'
-    Get-Archive -Uri "$Base/v1/install/windows/$arch" -Destination $archive
+    Get-Archive -Uri "$Base/v1/install/windows/$arch$segment" -Destination $archive
     Expand-Client -Archive $archive -Destination $tmp
     $program = Join-Path $tmp 'supervisor.exe'
     # No endpoint is named: the Client connects to the Server `enrol` is given, as it does after

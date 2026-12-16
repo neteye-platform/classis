@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::render::Os;
+
 /// The most bytes a request may hold. A reader stops one byte past it.
 pub const MAX_MESSAGE_BYTES: u64 = 64 * 1024;
 
@@ -24,12 +26,26 @@ pub enum Request {
     SpaceRotateKey {
         name: String,
     },
+    /// Deletes a Space in which no host is enrolled, or, with `revoke_hosts`, revokes the hosts
+    /// enrolled in it first.
+    SpaceDelete {
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        revoke_hosts: bool,
+    },
     EnrolCommand {
         space: String,
+        /// The operating system of the host the command is for. Absent in a request from a CLI
+        /// that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        os: Option<Os>,
         /// The base URL hosts reach the Server at, in place of its `public_url`. Absent in a
         /// request from a CLI that predates it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        /// The Client release to install, in place of the Server's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// The Agents, of one Space or of all of them.
     AgentList {
@@ -38,6 +54,10 @@ pub enum Request {
     },
     /// Releases to one Agent what its Space has for it.
     AgentUpdate {
+        agent: String,
+    },
+    /// Revokes the host one Agent arrived over, and forgets every Agent of that host.
+    AgentRevoke {
         agent: String,
     },
 }
@@ -49,8 +69,10 @@ pub struct AgentRow {
     pub agent: String,
     /// The `service.name` it reports: the Client's own Agent, or an Agent the Client runs.
     pub agent_type: String,
-    /// The host it arrived over.
-    pub host: String,
+    /// The `client_id` of the host it arrived over.
+    pub client_id: String,
+    /// The `host.name` it reports; `None` when it reports none.
+    pub hostname: Option<String>,
     pub space: String,
     /// The version it reports.
     pub version: String,
@@ -77,10 +99,33 @@ pub enum UpdateOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "response", rename_all = "kebab-case")]
 pub enum Response {
-    Key { key: String },
-    Names { names: Vec<String> },
-    Enrol { endpoint: String, key: String },
-    Agents { agents: Vec<AgentRow> },
-    Update { outcome: UpdateOutcome },
-    Refused { message: String },
+    Key {
+        key: String,
+    },
+    Names {
+        names: Vec<String>,
+    },
+    Enrol {
+        endpoint: String,
+        key: String,
+        /// The Client release the command installs; absent for the Server's own, which the
+        /// scripts then fetch, whatever release the Server is at when they run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    Agents {
+        agents: Vec<AgentRow>,
+    },
+    Update {
+        outcome: UpdateOutcome,
+    },
+    Revoked {
+        agents: Vec<String>,
+    },
+    Deleted {
+        revoked: Vec<String>,
+    },
+    Refused {
+        message: String,
+    },
 }

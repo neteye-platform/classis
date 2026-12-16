@@ -98,6 +98,8 @@ jobs:
         run: bash scripts/test-check-build-hardening.sh
       - name: Check that checkouts keep no token and the release is gated, uncached and pinned
         run: bash scripts/check-build-hardening.sh
+      - name: Self-test the glibc baseline check
+        run: bash scripts/test-check-glibc-baseline.sh
 
   sensors:
     runs-on: ubuntu-latest

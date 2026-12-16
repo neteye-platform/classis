@@ -150,4 +150,75 @@ impl SpaceStore for FsSpaceStore {
         self.write(name, key)?;
         Ok(true)
     }
+
+    /// Its Deployment first, then the Space: two files, so not one step, as for a creation.
+    fn delete(&self, name: &str, deployment: Option<&str>) -> Result<bool, String> {
+        use crate::deployments::DeploymentBackend as _;
+        if !classis_core::enrolment_key::is_valid_space_name(name) {
+            return Ok(false);
+        }
+        let deployments = super::FsDeploymentBackend::open(&self.root)?;
+        let _writing = self.writing.lock().expect("spaces lock");
+        if Self::read(&self.path(name))?.is_none_or(|space| space.name != name) {
+            return Ok(false);
+        }
+        // The Deployment first: should the Space's own file then fail to go, the Space stands, and
+        // deleting it again finds it and completes.
+        if let Some(deployment) = deployment {
+            deployments.remove(deployment)?;
+        }
+        super::remove_file(&self.path(name))?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deployments::{Deployment, DeploymentBackend as _};
+    use crate::space_store::tests::space;
+
+    /// A Space Deployment that cannot be removed leaves the Space standing, so the deletion can be
+    /// asked again once the cause is gone, and then completes.
+    #[test]
+    fn a_failed_deletion_leaves_the_space_to_delete_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = FsSpaceStore::open(dir.path()).expect("open");
+        let deployment = Deployment {
+            name: crate::deployments::space_deployment_name("lab"),
+            selector: std::collections::BTreeMap::from([(
+                "fleet.space".to_string(),
+                "lab".to_string(),
+            )]),
+            packages: std::collections::BTreeMap::new(),
+            configurations: std::collections::BTreeSet::new(),
+            managed: true,
+        };
+        assert!(store
+            .create_with_deployment(&space("lab", 'a'), &deployment)
+            .expect("create"));
+        // A directory where the Deployment's file is: removing it as a file fails.
+        let file = dir
+            .path()
+            .join(super::super::DEPLOYMENTS)
+            .join(format!("{}.json", deployment.name));
+        std::fs::remove_file(&file).expect("remove the file");
+        std::fs::create_dir_all(file.join("in-the-way")).expect("a directory in its place");
+
+        let failed = store.delete("lab", Some(&deployment.name));
+
+        assert!(failed.is_err(), "{failed:?}");
+        assert!(
+            store.get("lab").expect("read").is_some(),
+            "the Space stands"
+        );
+        std::fs::remove_dir_all(&file).expect("the cause is gone");
+        assert!(store.delete("lab", Some(&deployment.name)).expect("delete"));
+        assert!(store.get("lab").expect("read").is_none());
+        let backend = super::super::FsDeploymentBackend::open(dir.path()).expect("open");
+        assert!(
+            backend.load().expect("load").is_empty(),
+            "no Deployment is left"
+        );
+    }
 }

@@ -1,0 +1,161 @@
+name: Linux OS
+
+# The release Linux Client on every Linux OS version of the support matrix, on amd64 and arm64:
+# scripts/test-linux-os.sh installs it with the `install.sh` one-liner `classis-server-cli
+# enrol-command` prints, in a container of that OS that boots systemd, and passes when the Agent
+# shows as healthy. The OS versions are the rows of that script (`--list`), not a list here.
+#
+# On a pull request and on `main`, the Client is built by scripts/build-linux-release.sh, the
+# glibc 2.28 build the release runs. A release calls this workflow with the name of its own
+# archives, and the test then installs the very archives it publishes.
+#
+# The job `result` is the one status check to require: its name does not change when a row of the
+# matrix is added. A row that fails names its step: "Prepare the <os> image" is the package mirror
+# or the registry, every later step is the Client.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      archive_stem:
+        description: The release archives' stem, `supervisor_<version>_linux_`; the artifact `<stem><arch>.tar.gz` holds `<stem><arch>.tar.gz`
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.archive_stem }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      os: ${{ steps.list.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The OS versions of the support matrix
+        id: list
+        run: |
+          set -euo pipefail
+          os=$(bash scripts/test-linux-os.sh --list | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "$os"
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
+  # The Client as the release builds it, and the tools of the test, for each architecture. The
+  # tools (a debug Server, `classis-server-cli`, `classisctl` and the test signer) are this
+  # checkout's and run on the runner; only the Client is under test.
+  build:
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The baked version is resolved from the repository's tags, as the release resolves it.
+          fetch-depth: 0
+          persist-credentials: false
+      # No cache, as in the release, which calls this workflow: what the test runs is built from
+      # the sources and the lockfile alone.
+      - name: Install podman
+        if: inputs.archive_stem == ''
+        run: command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Build the Client in the glibc 2.28 environment
+        if: inputs.archive_stem == ''
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-agent --bin supervisor
+      # The operator tool runs on operators' hosts too. The per-OS test does not install it, but this
+      # holds it to the same build and the same glibc check as the release, on both architectures.
+      - name: Build the operator tool in the glibc 2.28 environment
+        if: inputs.archive_stem == ''
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-tools --bin classisctl
+      - name: Build the test tools
+        run: |
+          set -euo pipefail
+          cargo build --locked -p classis-server --bin server -p classis-admin --bin classis-server-cli \
+            -p classis-tools --bin classisctl
+          cargo build --locked -p classis-core --features test-support --example test_package_signer
+          mkdir -p os-test/tools
+          cp target/debug/server target/debug/classis-server-cli target/debug/classisctl \
+            target/debug/examples/test_package_signer os-test/tools/
+      - name: Pack the Client
+        if: inputs.archive_stem == ''
+        run: |
+          ./os-test/tools/classisctl package pack --format tar.gz \
+            --out os-test/supervisor_linux_${{ matrix.arch }}.tar.gz \
+            target/${{ matrix.target }}/release/supervisor
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-os-test-${{ matrix.arch }}
+          path: os-test/
+          if-no-files-found: error
+          retention-days: 3
+
+  test:
+    name: ${{ matrix.os }} (${{ matrix.arch }})
+    needs: [matrix, build]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.matrix.outputs.os) }}
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-os-test-${{ matrix.arch }}
+          path: os-test
+      # A release: its own archive, as `build` uploaded it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.archive_stem != ''
+        with:
+          name: ${{ inputs.archive_stem }}${{ matrix.arch }}.tar.gz
+          path: release
+      - name: Install podman
+        run: command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Install, enrol and connect on ${{ matrix.os }}
+        env:
+          # The OS container boots systemd, which rootless podman cannot give it on the runner.
+          CONTAINER_ENGINE: sudo podman
+          ARCHIVE_STEM: ${{ inputs.archive_stem }}
+        run: |
+          set -euo pipefail
+          chmod +x os-test/tools/*
+          if [ -n "$ARCHIVE_STEM" ]; then
+            archive="release/${ARCHIVE_STEM}${{ matrix.arch }}.tar.gz"
+          else
+            archive="os-test/supervisor_linux_${{ matrix.arch }}.tar.gz"
+          fi
+          bash scripts/test-linux-os.sh "${{ matrix.os }}" "$archive" os-test/tools
+
+  # The one check to require: green only when every row of the matrix is.
+  result:
+    if: always()
+    needs: [matrix, build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every OS version passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "::error::a job of the Linux OS test did not pass"; exit 1; }
+          done

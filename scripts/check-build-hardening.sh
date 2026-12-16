@@ -9,8 +9,9 @@
 #      'persist-credentials: false'. The token is needed to fetch the code, not afterwards; left in
 #      .git/config it is readable to every later step and to every build script they run.
 #   2. Release cache: .github/workflows/release.yml restores no cache ('Swatinem/rust-cache',
-#      'actions/cache'). A cache is written by other runs, and what a release ships is built from
-#      the sources and the lockfile alone.
+#      'actions/cache'), and neither does a workflow of this repository it calls
+#      ('uses: ./.github/workflows/<file>'). A cache is written by other runs, and what a release
+#      ships and tests is built from the sources and the lockfile alone.
 #   3. Release tools: every 'cargo install' in release.yml names the version of each crate it
 #      installs ('--version' or 'crate@version'), and every 'tool:' of an install action names one
 #      ('tool@version').
@@ -80,10 +81,21 @@ done
 if [[ -f "$ROOT/$RELEASE" ]]; then
   release="$(uncommented "$ROOT/$RELEASE")"
 
-  # 2. Release cache.
+  # 2. Release cache, in the release and in every workflow of this repository it calls.
+  cache_re='(^|[ -])uses:[[:space:]]*["'\'']?(Swatinem/rust-cache|actions/cache)(/[A-Za-z]+)?@'
   while IFS= read -r hit; do
     add_error "$RELEASE:${hit%%:*}: a release restores a cache other runs wrote — build it from the sources and the lockfile alone"
-  done < <(grep -nE '(^|[ -])uses:[[:space:]]*["'\'']?(Swatinem/rust-cache|actions/cache)(/[A-Za-z]+)?@' <<< "$release")
+  done < <(grep -nE "$cache_re" <<< "$release")
+  while IFS= read -r called; do
+    if [[ ! -f "$ROOT/$called" ]]; then
+      add_error "$RELEASE: calls $called, which does not exist"
+      continue
+    fi
+    while IFS= read -r hit; do
+      add_error "$called:${hit%%:*}: $RELEASE calls this workflow, and it restores a cache other runs wrote — build it from the sources and the lockfile alone"
+    done < <(grep -nE "$cache_re" <<< "$(uncommented "$ROOT/$called")")
+  done < <(grep -oE 'uses:[[:space:]]*["'\'']?\./\.github/workflows/[A-Za-z0-9._-]+\.ya?ml' <<< "$release" \
+    | sed -E 's/^uses:[[:space:]]*["'\'']?\.\///' | sort -u)
 
   # 3. Release tools.
   while IFS= read -r hit; do

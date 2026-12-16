@@ -83,7 +83,9 @@ fn the_operator_tool_is_built_for_two_targets_and_its_version_asserted_where_it_
     let build = step(&workflow, "Build the operator tool");
     assert!(build.contains("if: matrix.operator_tool"), "{build}");
     assert!(
-        build.contains("-p classis-tools --bin classisctl --target ${{ matrix.target }}"),
+        build.contains(
+            "scripts/build-linux-release.sh ${{ matrix.target }} -p classis-tools --bin classisctl"
+        ),
         "{build}"
     );
 
@@ -412,7 +414,7 @@ fn the_publish_job_attests_and_verifies_every_asset_before_it_publishes() {
     let publish = job(&workflow, "publish");
     assert!(
         publish.contains(
-            "    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi]\n"
+            "    needs: [version, build, build-windows, sbom, image, packages, sign, sign-msi, linux-os]\n"
         ),
         "{publish}"
     );
@@ -1947,5 +1949,68 @@ fn the_packages_containerfile_copies_a_repository_onto_a_pinned_busybox_and_runs
     assert!(
         all(&instructions, "RUN").is_empty(),
         "the image runs nothing"
+    );
+}
+
+/// The Client and the operator tool, which run on the operator's hosts, are built in the glibc
+/// 2.28 environment, one package per build, so they run on RHEL 8 and every later Linux of the
+/// support matrix. Nothing is published before the per-OS test installed the archives `build`
+/// packed on every Linux OS version of the matrix.
+#[test]
+fn the_linux_binaries_are_built_for_glibc_2_28_and_installed_on_every_os_before_publishing() {
+    let workflow = workflow();
+    let build = job(&workflow, "build");
+    for (name, args) in [
+        ("Build the Client", "-p classis-agent --bin supervisor"),
+        (
+            "Build the operator tool",
+            "-p classis-tools --bin classisctl",
+        ),
+    ] {
+        let step = step(build, name);
+        assert!(
+            step.contains(&format!(
+                "run: bash scripts/build-linux-release.sh ${{{{ matrix.target }}}} {args}"
+            )),
+            "{step}"
+        );
+    }
+    // The packer, the Server and its CLI are the host builds, and none of them runs on an
+    // operator's host. Read from the steps' own lines, comments left out, so a comment that names
+    // `cargo build` changes nothing.
+    let mut host_builds: Vec<&str> = build
+        .split("\n      - ")
+        .filter(|step| {
+            step.lines()
+                .filter(|line| !line.trim_start().starts_with('#'))
+                .any(|line| line.contains("cargo build"))
+        })
+        .filter_map(|step| {
+            step.lines()
+                .find_map(|line| line.trim_start().strip_prefix("name: "))
+        })
+        .collect();
+    host_builds.sort_unstable();
+    assert_eq!(
+        host_builds,
+        ["Build the CLI", "Build the Server", "Build the packer"],
+        "{build}"
+    );
+
+    let linux_os = job(&workflow, "linux-os");
+    assert!(
+        linux_os.contains("    needs: [version, build]\n"),
+        "{linux_os}"
+    );
+    assert!(
+        linux_os.contains("    uses: ./.github/workflows/linux-os.yml\n"),
+        "{linux_os}"
+    );
+    // The stem of the archives `Pack` names `${ARTIFACT}_<version>_linux_<arch>.tar.gz`.
+    assert!(
+        linux_os.contains(
+            "      archive_stem: supervisor_${{ needs.version.outputs.version }}_linux_\n"
+        ),
+        "{linux_os}"
     );
 }

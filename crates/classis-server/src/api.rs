@@ -312,20 +312,86 @@ const CLIENT_AGENT_TYPE: &str = "supervisor";
 const CLIENT_PLATFORMS: [(&str, &str); 3] =
     [("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")];
 
+/// The oldest Client the install routes hand out, on every operating system. The install scripts
+/// call the Client's own `service install` and `enrol`, and before this release `enrol` refused a
+/// Windows service that runs as `LocalSystem`, which is the account `install.ps1` gives it.
+pub const OLDEST_INSTALLED_CLIENT: &str = "0.5.0";
+
+/// The version of this build's own Client, in the identity a Package is stored under: the build
+/// metadata drops out, and a `-dev` build names itself.
+#[must_use]
+pub fn own_client_version() -> Option<&'static str> {
+    classis_core::version::identity(classis_core::version::current())
+}
+
+/// Why the install routes do not hand out the Client `version`, judged by its number alone;
+/// `None` for one they do: this build's own, or a release from [`OLDEST_INSTALLED_CLIENT`] up to
+/// it. Whether the store holds it, signed, is [`client_offered`]'s to say.
+#[must_use]
+pub fn unfit_client_version(version: &str) -> Option<String> {
+    use std::cmp::Ordering;
+    let Some(own) = own_client_version() else {
+        return Some("this Server's build names no release".to_owned());
+    };
+    if version == own {
+        return None;
+    }
+    let release = classis_core::version::parse(version)
+        .filter(|parsed| parsed.prerelease.is_none() && parsed.build.is_none());
+    if release.is_none() || !classis_core::version::is_semver(version) {
+        return Some(format!("{version}: not a release, such as {own}"));
+    }
+    if classis_core::version::precedence(version, OLDEST_INSTALLED_CLIENT) == Some(Ordering::Less) {
+        return Some(format!(
+            "{version}: older than {OLDEST_INSTALLED_CLIENT}, the oldest Client this Server \
+             installs"
+        ));
+    }
+    if classis_core::version::precedence(version, own) == Some(Ordering::Greater) {
+        return Some(format!("{version}: newer than this Server ({own})"));
+    }
+    None
+}
+
+/// The architectures of `os` a host installs the Client on.
+pub fn client_architectures(os: &str) -> impl Iterator<Item = &'static str> + '_ {
+    CLIENT_PLATFORMS
+        .iter()
+        .filter(move |(platform_os, _)| *platform_os == os)
+        .map(|(_, arch)| *arch)
+}
+
+/// Whether `state`'s package store offers the Client `version` for `os`/`arch`: an entry whose
+/// signature verifies up to the Package Roots, the gate an offer is composed through.
+#[must_use]
+pub fn client_offered(state: &AppState, version: &str, os: &str, arch: &str) -> bool {
+    let (Ok(id), Ok(platform)) = (
+        PackageId::new(CLIENT_AGENT_TYPE, version),
+        Platform::new(os, arch),
+    ) else {
+        return false;
+    };
+    state
+        .packages()
+        .is_some_and(|store| store.offerable(&id, &platform).is_some())
+}
+
 /// The **install** routes of the Agent plane: what a host that holds no credential yet fetches to
 /// put the Client on itself — the two scripts, and the Client archive of the release this Server is
 /// built from. They stand beside `/v1/enrol` and `/v1/token`, outside bearer admission and for the
 /// same reason: the host that needs them has nothing to present yet.
 ///
-/// What they give out is fixed by this build and never named by the caller — two compiled-in files
-/// and one Package identity — so a host without a token learns nothing of the fleet and cannot list
-/// the package store through them. Like [`download_router`], they are not in the OpenAPI document:
+/// What they give out is bounded by this build — two compiled-in files, and the Client of this
+/// release or of an older one from [`OLDEST_INSTALLED_CLIENT`] up — so a host without a token
+/// learns nothing of the fleet but which of those releases the store holds, and cannot list the
+/// package store through them. Like [`download_router`], they are not in the OpenAPI document:
 /// that describes the Operator plane.
 pub fn install_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/v1/install.sh", get(install_sh))
         .route("/v1/install.ps1", get(install_ps1))
         .route("/v1/install/{os}/{arch}", get(install_archive))
+        .route("/v1/install/{os}/{arch}/{version}", get(install_archive_of))
         .with_state(state)
 }
 
@@ -350,23 +416,42 @@ fn script(text: &'static str) -> Response {
 /// artifact for, an artifact with no signature that verifies up to the Package Roots, or a Server
 /// with no package store armed.
 ///
-/// The identity is never the caller's to name: the Agent type is this project's Client and the
-/// version this build, so the route reads exactly one entry of one Package.
+/// The Agent type is never the caller's to name: it is this project's Client, so the route reads
+/// exactly one entry of one Package.
 async fn install_archive(
     State(state): State<Arc<AppState>>,
     Path((os, arch)): Path<(String, String)>,
 ) -> Response {
-    // One answer for every case that gives nothing out, so the route says nothing about
-    // what the store holds.
-    let nothing = || error(StatusCode::NOT_FOUND, "no Client archive for that platform");
-    // Which release this is, in the identity a Package is stored under: the build metadata
-    // drops out, and a `-dev` build names itself.
-    let Some(version) = classis_core::version::identity(classis_core::version::current()) else {
-        return nothing();
-    };
+    match own_client_version() {
+        Some(version) => serve_client(state, &os, &arch, version).await,
+        None => no_client(),
+    }
+}
+
+/// The Client archive of the release `version`, as [`install_archive`] serves this build's own:
+/// `404` as well for a version [`unfit_client_version`] refuses, so a host can install an older
+/// release, and never one older than [`OLDEST_INSTALLED_CLIENT`] nor one newer than this Server.
+async fn install_archive_of(
+    State(state): State<Arc<AppState>>,
+    Path((os, arch, version)): Path<(String, String, String)>,
+) -> Response {
+    if unfit_client_version(&version).is_some() {
+        return no_client();
+    }
+    serve_client(state, &os, &arch, &version).await
+}
+
+/// One answer for every case that gives nothing out, so the install routes say nothing about what
+/// the store holds beyond a signed Client they serve.
+fn no_client() -> Response {
+    error(StatusCode::NOT_FOUND, "no Client archive for that platform")
+}
+
+async fn serve_client(state: Arc<AppState>, os: &str, arch: &str, version: &str) -> Response {
+    let nothing = no_client;
     let (Ok(id), Ok(platform)) = (
         PackageId::new(CLIENT_AGENT_TYPE, version),
-        Platform::new(&os, &arch),
+        Platform::new(os, arch),
     ) else {
         return nothing();
     };

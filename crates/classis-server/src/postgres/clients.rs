@@ -9,7 +9,9 @@ use std::sync::Arc;
 use tokio_postgres::GenericClient;
 
 use super::{client, signed, sql, unsigned, Database};
-use crate::client_store::{ActiveToken, Admitted, ClientRecord, ClientStore, Hash, TokenReplaced};
+use crate::client_store::{
+    ActiveToken, Admitted, ClientRecord, ClientRemoved, ClientStore, Hash, TokenReplaced,
+};
 
 /// The clients in the table `clients`.
 pub struct PgClientStore {
@@ -152,6 +154,47 @@ impl ClientStore for PgClientStore {
                 }))
         })
     }
+
+    fn remove(&self, client_id: &str) -> Result<ClientRemoved, String> {
+        let client_id = client_id.to_string();
+        self.database.run(move |pool| async move {
+            let mut client = client(&pool).await?;
+            // The token is read before the delete commits, so a revocation that cannot name it,
+            // and so cannot end its sessions, deletes nothing.
+            let transaction = client.transaction().await.map_err(sql)?;
+            let Some(row) = transaction
+                .query_opt(
+                    "DELETE FROM clients WHERE client_id = $1 RETURNING token_hash",
+                    &[&client_id],
+                )
+                .await
+                .map_err(sql)?
+            else {
+                return Ok(ClientRemoved::NoSuchClient);
+            };
+            let token = row
+                .get::<_, Option<Vec<u8>>>(0)
+                .map(|hash| hash_of(hash, "token_hash", &client_id))
+                .transpose()?;
+            transaction.commit().await.map_err(sql)?;
+            Ok(ClientRemoved::Removed { token })
+        })
+    }
+
+    fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+        let space = space.to_string();
+        self.database.run(move |pool| async move {
+            let client = client(&pool).await?;
+            let rows = client
+                .query(
+                    "SELECT client_id FROM clients WHERE space = $1 ORDER BY client_id",
+                    &[&space],
+                )
+                .await
+                .map_err(sql)?;
+            Ok(rows.iter().map(|row| row.get(0)).collect())
+        })
+    }
 }
 
 /// Adds one client inside the caller's transaction, or answers `false` when its identifier is
@@ -198,7 +241,8 @@ mod tests {
 
     /// The port's contract on either store: a client is inserted once, found by the hash of the
     /// token it holds, and holds exactly one — overwriting it revokes the one before, which the
-    /// call hands back — and all of it is still there when the store is opened again.
+    /// call hands back — until it is removed with its token, and all of it is still there when
+    /// the store is opened again.
     fn contract(open: &dyn Fn() -> Box<dyn ClientStore>) {
         let store = open();
         assert!(store.load().expect("empty").is_empty());
@@ -312,8 +356,37 @@ mod tests {
             Some(None)
         );
 
+        // Removing a client deletes its token with it, which admits nothing from then on, and
+        // its secret; removing it again, or one that never was, is no error and writes nothing.
+        assert_eq!(
+            store.remove(B).expect("remove"),
+            ClientRemoved::Removed {
+                token: Some([0xb2; 32])
+            }
+        );
+        assert_eq!(store.find_by_token(&[0xb2; 32]).expect("gone"), None);
+        assert_eq!(store.secret_hash(B).expect("gone"), None);
+        assert_eq!(
+            store.replace_token(B, &token(0xb3, None)).expect("gone"),
+            TokenReplaced::NoSuchClient
+        );
+        assert_eq!(store.remove(B).expect("again"), ClientRemoved::NoSuchClient);
+        assert!(store.insert(&client(C, "lab", 3)).expect("insert"));
+        assert_eq!(store.enrolled_in("lab").expect("read"), [C]);
+        assert_eq!(
+            store.remove(C).expect("remove"),
+            ClientRemoved::Removed { token: None }
+        );
+        // Who is enrolled in a Space, by its name spelt exactly so.
+        assert!(
+            store.enrolled_in("lab").expect("read").is_empty(),
+            "none is left"
+        );
+        assert_eq!(store.enrolled_in("Prod_EU").expect("read"), [A]);
+        assert!(store.enrolled_in("prod_eu").expect("read").is_empty());
+
         let before = store.load().expect("load");
-        assert_eq!(before.len(), 2);
+        assert_eq!(before.len(), 1);
         drop(store);
         assert_eq!(
             open().load().expect("reload"),

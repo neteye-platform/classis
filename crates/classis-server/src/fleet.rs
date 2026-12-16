@@ -531,6 +531,11 @@ pub struct AppState {
     /// Which Agents each group holds, so placing one Agent touches its group
     /// alone. Locked strictly after `fleet`, and only while it is held.
     groups: Mutex<HashMap<String, HashSet<InstanceUid>>>,
+    /// The `client_id` of every host revoked since the Server started. A report admitted before
+    /// its host was revoked is refused when it reaches the fleet, so it cannot bring back what
+    /// the revocation forgot. In memory alone: no report admitted before a restart outlives it,
+    /// and a `client_id` is never issued again. Locked strictly after `fleet` when both are held.
+    revoked_hosts: Mutex<HashSet<String>>,
     push: watch::Sender<u64>,
     /// Hands every WebSocket connection its identity for the duplicate detection.
     next_conn: AtomicU64,
@@ -620,6 +625,7 @@ impl AppState {
             written: Mutex::new(written),
             configs,
             groups: Mutex::new(HashMap::new()),
+            revoked_hosts: Mutex::new(HashSet::new()),
             push: watch::channel(0).0,
             next_conn: AtomicU64::new(1),
             connection_offer: None,
@@ -1365,20 +1371,80 @@ impl AppState {
         if record.connected && !is_silent(record, self.stale_after(), self.clock.now_ms()) {
             return Err(ForgetError::StillReporting);
         }
+        self.drop_record(&mut fleet, uid);
+        drop(fleet);
+        self.push.send_modify(|rev| *rev += 1);
+        info!(agent = %uid, "agent forgotten");
+        Ok(())
+    }
+
+    /// The host the Agent `uid` arrived over: `None` for an Agent nobody knows, `Some(None)` for
+    /// one admitted over no host.
+    #[must_use]
+    pub fn host_of(&self, uid: &InstanceUid) -> Option<Option<String>> {
+        let fleet = self.fleet.lock().expect("fleet lock");
+        fleet.get(uid).map(|record| record.host.clone())
+    }
+
+    /// Forgets every Agent that arrived over the host `host`, reporting or not: the fleet's half
+    /// of revoking that host, whose credentials admit nothing any more, so none of its Agents can
+    /// report again to be offered anything. Returns their identities, in no order.
+    ///
+    /// The host is marked revoked before its Agents are forgotten, so a report admitted before
+    /// the revocation is either recorded first and forgotten here, or reaches the fleet after and
+    /// is refused.
+    pub fn forget_host(&self, host: &str) -> Vec<InstanceUid> {
+        self.revoked_hosts
+            .lock()
+            .expect("revoked hosts lock")
+            .insert(host.to_owned());
+        let uids = self.forget_where(|record| record.host.as_deref() == Some(host));
+        info!(host, agents = uids.len(), "the agents of a host forgotten");
+        uids
+    }
+
+    /// Forgets every Agent of the Space `space`, reporting or not: the fleet's half of deleting a
+    /// Space whose hosts were all revoked, including an Agent whose host's client was gone before.
+    /// Returns their identities, in no order.
+    pub fn forget_space(&self, space: &str) -> Vec<InstanceUid> {
+        let uids = self.forget_where(|record| record.space.as_deref() == Some(space));
+        info!(
+            space,
+            agents = uids.len(),
+            "the agents of a space forgotten"
+        );
+        uids
+    }
+
+    fn forget_where(&self, forgotten: impl Fn(&AgentRecord) -> bool) -> Vec<InstanceUid> {
+        let mut fleet = self.fleet.lock().expect("fleet lock");
+        let uids: Vec<InstanceUid> = fleet
+            .iter()
+            .filter(|(_, record)| forgotten(record))
+            .map(|(uid, _)| *uid)
+            .collect();
+        for uid in &uids {
+            self.drop_record(&mut fleet, uid);
+        }
+        drop(fleet);
+        if !uids.is_empty() {
+            self.push.send_modify(|rev| *rev += 1);
+        }
+        uids
+    }
+
+    /// Drops the record of `uid` from `fleet` and from the store, with what only it held.
+    fn drop_record(&self, fleet: &mut HashMap<InstanceUid, AgentRecord>, uid: &InstanceUid) {
         let removed = fleet.remove(uid);
         // Forgetting that left a stored record behind would be remembering under another name —
         // the record leaves the store with the row, its labels with it.
         self.unpersist(uid);
         if let Some(record) = removed {
             // A Client Agent forgotten takes its labels from the Agents that inherited them.
-            self.unplace(&mut fleet, uid, record.placement.group.clone());
+            self.unplace(fleet, uid, record.placement.group.clone());
             // A pinned revision only this Agent referenced is unreferenced now.
             self.collect_revisions(record.assigned_configurations().keys().cloned());
         }
-        drop(fleet);
-        self.push.send_modify(|rev| *rev += 1);
-        info!(agent = %uid, "agent forgotten");
-        Ok(())
     }
 
     /// The queued restart for this Agent as the Baseline's command-only message, taken exactly
@@ -1571,6 +1637,28 @@ impl AppState {
         let mut fleet = self.fleet.lock().expect("fleet lock");
         let mut reply_flags = 0u64;
         let mut identification = None;
+
+        // A report admitted before its host was revoked records nothing: the revocation forgot
+        // the host's Agents, and a record made now would outlive it.
+        if let Some(host) = host_id {
+            let revoked = self
+                .revoked_hosts
+                .lock()
+                .expect("revoked hosts lock")
+                .contains(host);
+            if revoked {
+                drop(fleet);
+                warn!(
+                    event = "host.revoked",
+                    host, "refusing a report: its host was revoked after it was admitted"
+                );
+                return Processed {
+                    reply: bad_request("this host was revoked"),
+                    uid: None,
+                    disconnected: false,
+                };
+            }
+        }
 
         // An instance_uid belongs to the host its record names: another host
         // does not speak for it. The report is refused outright: the reporter is adopted under no
@@ -2071,6 +2159,43 @@ impl AppState {
         Ok(created)
     }
 
+    /// Has `persist` delete the Space `space` together with its Space Deployment: `persist` is
+    /// given the Deployment's name, or `None` where this Server keeps no Space Deployment for it.
+    /// Refused while an Agent's assignment names the Space Deployment, as the deletion of any
+    /// Deployment is; the fleet lock is held across the check and the delete, so a rollout cannot
+    /// assign through it in between.
+    ///
+    /// # Errors
+    /// [`DeploymentError::Conflict`] while an assignment names the Space Deployment; what
+    /// `persist` answers is the inner result.
+    pub fn delete_space_deployment<E>(
+        &self,
+        space: &str,
+        persist: impl FnOnce(Option<&str>) -> Result<bool, E>,
+    ) -> Result<Result<bool, E>, DeploymentError> {
+        let name = deployments::space_deployment_name(space);
+        let Some(store) = self
+            .deployment_store()
+            .filter(|store| store.get(&name).is_some())
+        else {
+            return Ok(persist(None));
+        };
+        let fleet = self.fleet.lock().expect("fleet lock");
+        let pinning = self.agent_store.pinning(Pin::Deployment(&name));
+        if pinning > 0 {
+            return Err(DeploymentError::Conflict(format!(
+                "the Space Deployment {name:?} is still pinned by the stored assignment of \
+                 {pinning} Agent(s)"
+            )));
+        }
+        let deleted = store.delete_for_space(&name, |name| persist(Some(name)));
+        drop(fleet);
+        if matches!(deleted, Ok(true)) {
+            info!(space = %space, deployment = %name, "deleted the space with its space deployment");
+        }
+        Ok(deleted)
+    }
+
     /// Puts the newest Packages of the Package Repository into every Space Deployment, as at
     /// startup. It releases nothing: the Agents see the change as pending.
     ///
@@ -2165,7 +2290,8 @@ impl AppState {
         let store = self.deployment_store().ok_or(DeploymentError::NotFound)?;
         let fleet = self.fleet.lock().expect("fleet lock");
         if store.get(name).is_some_and(|deployment| deployment.managed) {
-            // The store's refusal, before the pins: a Space Deployment is never deleted at all.
+            // The store's refusal, before the pins: a Space Deployment goes only with its Space
+            // (`delete_space_deployment`).
             return store.delete(name);
         }
         let pinning = self.agent_store.pinning(Pin::Deployment(name));
@@ -3963,6 +4089,38 @@ mod tests {
             full.admit_upload(),
             Err(StoreFull::AtLimit { limit: 0 })
         ));
+    }
+
+    /// A report admitted before its host was revoked reaches the fleet after the revocation forgot
+    /// the host's Agents: it is refused with an error and brings none of them back, while another
+    /// host still reports.
+    /// Verifies: G-17
+    #[test]
+    fn a_report_admitted_before_its_host_was_revoked_records_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(dir.path().join("configs")).expect("state");
+        let report = |uid: &InstanceUid| AgentToServer {
+            instance_uid: uid.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let revoked = InstanceUid::default();
+        let other = InstanceUid::default();
+        state.process_for_host(report(&revoked), Transport::Http, None, on("h1"));
+        assert_eq!(state.forget_host("h1"), vec![revoked]);
+
+        let late = state.process_for_host(report(&revoked), Transport::Http, None, on("h1"));
+        assert_eq!(late.uid, None, "the report is adopted under no identity");
+        assert_eq!(
+            late.reply.error_response.expect("an error").r#type,
+            ServerErrorResponseType::BadRequest as i32
+        );
+        assert!(
+            state.host_of(&revoked).is_none(),
+            "the revoked host's Agent stays forgotten"
+        );
+
+        let own = state.process_for_host(report(&other), Transport::Http, None, on("h2"));
+        assert_eq!(own.uid, Some(other), "another host still reports");
     }
 
     /// A host does not speak for another host's Agent: the report is refused with an error, nothing

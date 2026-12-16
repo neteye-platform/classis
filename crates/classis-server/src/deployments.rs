@@ -484,6 +484,22 @@ impl DeploymentStore {
         Ok(persisted)
     }
 
+    /// Deletes the Space Deployment `name`, which [`delete`](Self::delete) refuses, and has
+    /// `persist` delete it with its Space: `persist` alone writes, and answers whether it deleted
+    /// them. The Deployment leaves the store only when `persist` deleted it.
+    pub fn delete_for_space<E>(
+        &self,
+        name: &str,
+        persist: impl FnOnce(&str) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        let mut deployments = self.deployments.write().expect("deployments lock");
+        let persisted = persist(name);
+        if matches!(persisted, Ok(true)) {
+            deployments.remove(name);
+        }
+        persisted
+    }
+
     /// Puts `packages` into every Space Deployment in place of what each holds, and answers the
     /// names of those it changed. It releases nothing: the Agents see the change as pending.
     ///
@@ -615,6 +631,31 @@ pub(crate) mod tests {
             .expect("no such deployment yet");
         assert_eq!(refused, Err("refused"));
         assert_eq!(store.get("space-other"), None);
+    }
+
+    /// A Space Deployment leaves the store only when `persist` deleted it: one `persist` found
+    /// nothing to delete for, or failed on, is still held.
+    #[test]
+    fn a_space_deployment_leaves_only_once_its_deletion_persisted() {
+        let store = DeploymentStore::open(Box::new(Memory::default())).expect("open");
+        let created = space_deployment(&store, "lab");
+
+        assert_eq!(
+            store.delete_for_space("space-lab", |_| Ok::<_, ()>(false)),
+            Ok(false)
+        );
+        assert_eq!(store.get("space-lab"), Some(created.clone()));
+        assert_eq!(
+            store.delete_for_space("space-lab", |_| Err("refused")),
+            Err("refused")
+        );
+        assert_eq!(store.get("space-lab"), Some(created));
+
+        assert_eq!(
+            store.delete_for_space("space-lab", |_| Ok::<_, ()>(true)),
+            Ok(true)
+        );
+        assert_eq!(store.get("space-lab"), None);
     }
 
     /// Every Space has a Space Deployment of a valid name, its longest and the characters a
