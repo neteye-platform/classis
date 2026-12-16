@@ -320,8 +320,8 @@ the OS all carry the same binary.
 | Ubuntu LTS                   | 24.04, 26.04 | 2.39, 2.43       |
 
 Each release builds the Linux Client and `classisctl` against glibc 2.28, the
-glibc of RHEL 8, so they load on that glibc and every later one. The host needs systemd, which
-is what `service install` registers the Client with.
+glibc of RHEL 8, so they load on that glibc and every later one. The host needs
+systemd, which is what `service install` registers the Client with.
 
 Every pull request and every release installs the Client on each of these
 versions with the `install.sh` one-liner, in a container of that version that
