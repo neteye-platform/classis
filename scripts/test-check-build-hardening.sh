@@ -157,6 +157,11 @@ release "$d" "- run: echo build" "  linux-os:" "    uses: ./.github/workflows/ch
 workflow "$d" "- uses: actions/checkout@v7" "  with:" "    persist-credentials: false" "- uses: Swatinem/rust-cache@v2"
 expect fail "a cache in a workflow the release calls" "$d" "checks.yml:10: .github/workflows/release.yml calls this workflow, and it restores a cache"
 
+d="$(repo release-calls-cached-quoted)"
+release "$d" "- run: echo build" "  linux-os:" "    uses: \"./.github/workflows/checks.yml\""
+workflow "$d" "- uses: actions/checkout@v7" "  with:" "    persist-credentials: false" "- uses: Swatinem/rust-cache@v2"
+expect fail "a cache in a workflow the release calls by a quoted path" "$d" "release.yml calls this workflow, and it restores a cache"
+
 d="$(repo release-calls-uncached)"
 release "$d" "- run: echo build" "  linux-os:" "    uses: ./.github/workflows/checks.yml"
 expect pass "a workflow the release calls, with no cache" "$d"

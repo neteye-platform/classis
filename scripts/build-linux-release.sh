@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Builds shipped Linux binaries in the glibc 2.28 environment of
-# packaging/container/build.Containerfile, so they run on every Linux OS version the Client
-# supports, RHEL 8 the oldest. The release workflow and the per-OS test of every pull request call
-# this same script, so what a pull request tests is built as what a release ships.
+# Builds the Linux Client and `classisctl`, which run on operators' hosts, in the glibc 2.28
+# environment of packaging/container/build.Containerfile, so they run on every Linux OS version
+# the Client supports, RHEL 8 the oldest. The release workflow and the per-OS test of every pull
+# request call this same script, so what a pull request tests is built as what a release ships.
 #
 # It builds the image for this host's architecture and runs
 #     cargo build --release --locked --target <target> <cargo args...>
@@ -86,12 +86,12 @@ echo "==> The build image ($image)"
 echo "==> cargo build --release --locked --target $TARGET $*"
 mkdir -p "$ROOT/target/glibc-2.28/cargo-home"
 # In a git worktree, `.git` is a file naming the repository's own directory by its absolute
-# path, outside this checkout; it is mounted at that same path, or classis-core's build script
-# finds no repository and refuses to bake a version.
+# path, outside this checkout; it is mounted read-only at that same path, or classis-core's build
+# script finds no repository and refuses to bake a version. The build script only reads it.
 mounts=(-v "$ROOT:/src")
 common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
 if [[ -n "$common" && "$common" != "$ROOT/.git" ]]; then
-  mounts+=(-v "$common:$common")
+  mounts+=(-v "$common:$common:ro")
 fi
 env=(-e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}")
 if [[ -n "${OPAMP_PRODUCT_VERSION:-}" ]]; then

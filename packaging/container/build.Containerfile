@@ -1,9 +1,9 @@
-# The environment every shipped Linux binary is built in: AlmaLinux 8, a rebuild of RHEL 8, whose
-# glibc 2.28 is the oldest of the Linux OS versions the Client supports. A binary links against
-# the glibc symbol versions of the system it is built on and loads on that glibc and every later
-# one, so a build here runs on RHEL 8 and on every newer Linux of the support matrix. The C that
-# `aws-lc-sys`, `libz-sys` and `libgit2-sys` compile is compiled here too, by this system's gcc
-# against its headers.
+# The environment the Linux Client and `classisctl` are built in: AlmaLinux 8, a rebuild of
+# RHEL 8, whose glibc 2.28 is the oldest of the Linux OS versions the Client supports. A binary
+# links against the glibc symbol versions of the system it is built on and loads on that glibc and
+# every later one, so a build here runs on RHEL 8 and on every newer Linux of the support matrix.
+# The C that `aws-lc-sys`, `libz-sys` and `libgit2-sys` compile is compiled here too, by this
+# system's gcc against its headers.
 #
 # scripts/build-linux-release.sh builds this image and runs `cargo build` in it, for the release
 # and for the per-OS test of every pull request alike. It is built natively on each architecture

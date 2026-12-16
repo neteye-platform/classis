@@ -34,6 +34,7 @@ concurrency:
 jobs:
   matrix:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       os: ${{ steps.list.outputs.os }}
     steps:
@@ -75,6 +76,11 @@ jobs:
       - name: Build the Client in the glibc 2.28 environment
         if: inputs.archive_stem == ''
         run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-agent --bin supervisor
+      # The operator tool runs on operators' hosts too. The per-OS test does not install it, but this
+      # holds it to the same build and the same glibc check as the release, on both architectures.
+      - name: Build the operator tool in the glibc 2.28 environment
+        if: inputs.archive_stem == ''
+        run: bash scripts/build-linux-release.sh ${{ matrix.target }} -p classis-tools --bin classisctl
       - name: Build the test tools
         run: |
           set -euo pipefail
@@ -143,6 +149,7 @@ jobs:
     if: always()
     needs: [matrix, build, test]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Every OS version passed
         env:

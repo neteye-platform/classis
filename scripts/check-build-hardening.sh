@@ -94,8 +94,8 @@ if [[ -f "$ROOT/$RELEASE" ]]; then
     while IFS= read -r hit; do
       add_error "$called:${hit%%:*}: $RELEASE calls this workflow, and it restores a cache other runs wrote — build it from the sources and the lockfile alone"
     done < <(grep -nE "$cache_re" <<< "$(uncommented "$ROOT/$called")")
-  done < <(grep -oE 'uses:[[:space:]]*\./\.github/workflows/[A-Za-z0-9._-]+\.ya?ml' <<< "$release" \
-    | sed -E 's/^uses:[[:space:]]*\.\///' | sort -u)
+  done < <(grep -oE 'uses:[[:space:]]*["'\'']?\./\.github/workflows/[A-Za-z0-9._-]+\.ya?ml' <<< "$release" \
+    | sed -E 's/^uses:[[:space:]]*["'\'']?\.\///' | sort -u)
 
   # 3. Release tools.
   while IFS= read -r hit; do

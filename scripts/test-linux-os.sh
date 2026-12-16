@@ -72,6 +72,8 @@ if (($# != 3)); then
   exit 2
 fi
 
+[[ -f "$2" ]] || { echo "no Client archive at $2" >&2; exit 2; }
+[[ -d "$3" ]] || { echo "no tools directory at $3" >&2; exit 2; }
 OS="$1"
 ARCHIVE="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 TOOLS="$(cd "$3" && pwd)"
@@ -92,7 +94,6 @@ for row in "${OS_IMAGES[@]}"; do
   fi
 done
 [[ -n "$IMAGE" ]] || { echo "unknown OS $OS; one of: $("$0" --list | tr '\n' ' ')" >&2; exit 2; }
-[[ -f "$ARCHIVE" ]] || { echo "no Client archive at $ARCHIVE" >&2; exit 2; }
 for tool in server classis-server-cli classisctl test_package_signer; do
   [[ -x "$TOOLS/$tool" ]] || { echo "no $tool in $TOOLS" >&2; exit 2; }
 done
