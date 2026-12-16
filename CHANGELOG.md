@@ -11,6 +11,14 @@ its tag exists.
 
 ## [Unreleased]
 
+### Removed
+
+- **The bundled UI and API documentation endpoints.** The Operator
+  plane no longer serves `/`, `/ui.css`, `/ui-carbon.css`, `/ui-quiet.css`,
+  `/shiki.js`, `/api/v1/docs`, `/api/v1/docs/redoc.js` or `/api/v1/openapi.json`.
+  These paths return `404`. Use `classis-server-cli` to manage Spaces and list
+  or update Agents. The fleet REST endpoints and `[rest.auth]` are unchanged.
+
 ### Fixed
 
 - **The Linux Client and `classisctl` run on RHEL 8 and every later Linux

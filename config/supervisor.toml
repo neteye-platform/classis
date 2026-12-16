@@ -11,7 +11,7 @@
 # the name localhost included, the Client refuses to start. The default is the first of those.
 endpoint = "ws://127.0.0.1:4320/v1/opamp"
 
-# The Agent's service.instance.name — the operator's name for *this* Client, shown in the fleet UI
+# The Agent's service.instance.name — the operator's name for *this* Client, shown in the fleet view
 # and matchable by a Selector. Its service.name is the constant type `supervisor`, the same on every
 # host, which is what a package or Configuration aimed at every Client matches. The default below is
 # a display name, not an identifier — give this one a name of yours: it is what tells Clients apart.

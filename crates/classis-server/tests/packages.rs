@@ -1398,8 +1398,7 @@ async fn a_set_waits_until_rolled_out_and_is_immutable_while_assigned() {
         .expect("the released package");
     assert!(offer.packages.contains_key(support::AGENT_TYPE));
 
-    // While assigned, the bytes are frozen: writing or deleting an entry answers 409 —
-    // the Server's rule, which is exactly what the UI renders as a greyed-out control.
+    // While assigned, the bytes are frozen: writing or deleting an entry answers 409.
     let frozen = upload_entry(&server, support::AGENT_TYPE, "2.0.0", HOST, b"other-bytes").await;
     assert_eq!(frozen.status(), 409, "assigned entries are immutable");
     let frozen_delete = reqwest::Client::new()
@@ -2468,6 +2467,10 @@ async fn a_rollout_of_a_deployment_with_an_unsigned_package_is_refused_naming_it
     let body = refused.text().await.expect("body");
     assert!(
         body.contains("3.0.0") && body.contains("linux/amd64"),
+        "{body}"
+    );
+    assert!(
+        body.contains("/signature") && !body.contains("Packages tab"),
         "{body}"
     );
 }

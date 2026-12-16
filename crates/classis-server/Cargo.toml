@@ -1,6 +1,6 @@
 [package]
 name = "classis-server"
-description = "Classis Server: dual-transport OpAMP endpoint, REST API, and bundled UI"
+description = "Classis Server: dual-transport OpAMP endpoint, and REST API"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

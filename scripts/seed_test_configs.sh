@@ -29,7 +29,7 @@
 #       stored, not assigned, and held by no Deployment: once the Agents have connected, put each
 #       into a Deployment and roll that out
 #       (PUT /api/v1/deployments/<name>/configurations/<configuration>, then
-#       POST /api/v1/deployments/<name>/rollout, or the Deployments tab).
+#       POST /api/v1/deployments/<name>/rollout).
 # Both modes replace an existing Configuration of the same name; the first also re-aims an
 # existing Deployment of the same name.
 #
