@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use classis_admin::agents::Agents;
 use classis_admin::protocol::{AgentRow, UpdateOutcome};
+use classis_admin::render::Os;
 use classis_admin::spaces::{Refusal, Spaces};
 
 use crate::enrolment::Enrolment;
@@ -49,8 +50,14 @@ impl AdminSpaces {
     }
 }
 
+/// A Space's refusal in the words of `classis-server-cli`, which names the flag that lifts it.
 fn refusal(error: SpaceError) -> Refusal {
-    Refusal(error.to_string())
+    match error {
+        SpaceError::Enrolled => Refusal(format!(
+            "{error} — delete it with --revoke-hosts to revoke them too"
+        )),
+        error => Refusal(error.to_string()),
+    }
 }
 
 impl Spaces for AdminSpaces {
@@ -80,6 +87,11 @@ impl Spaces for AdminSpaces {
             .map_err(refusal)
     }
 
+    fn delete(&self, name: &str, revoke_hosts: bool) -> Result<Vec<String>, Refusal> {
+        crate::spaces::delete_space(&self.state, &self.enrolment, name, revoke_hosts)
+            .map_err(refusal)
+    }
+
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
         if let Some(url) = url {
             crate::config::check_url_for_hosts("--url", url, &self.base_path).map_err(Refusal)?;
@@ -94,11 +106,44 @@ impl Spaces for AdminSpaces {
         };
         Ok(url)
     }
+
+    /// The Server's own release is not looked up: `--with-key` reads a key for a host enrolled by
+    /// hand, before any Client is uploaded, and a host that fetches a Client not uploaded yet is
+    /// answered `404` there. A version the operator names is checked here, before any host
+    /// fetches it.
+    fn client_version(
+        &self,
+        os: Option<Os>,
+        version: Option<&str>,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(version) = version else {
+            return Ok(None);
+        };
+        if let Some(why) = crate::api::unfit_client_version(version) {
+            return Err(Refusal(why));
+        }
+        let systems: &[&str] = match os {
+            Some(Os::Linux) => &["linux"],
+            Some(Os::Windows) => &["windows"],
+            None => &["linux", "windows"],
+        };
+        for os in systems {
+            for arch in crate::api::client_architectures(os) {
+                if !crate::api::client_offered(&self.state, version, os, arch) {
+                    return Err(Refusal(format!(
+                        "{version}: no signed supervisor {version} for {os}/{arch} in the package \
+                         store"
+                    )));
+                }
+            }
+        }
+        Ok(Some(version.to_owned()))
+    }
 }
 
-/// The operator's view of the Server's Agents: every Agent and its Space, and the per-Agent
-/// update through its Space Deployment. Every refusal names Spaces and Agents, and no Deployment
-/// but a Space Deployment.
+/// The operator's view of the Server's Agents: every Agent and its Space, the per-Agent
+/// update through its Space Deployment, and the revocation of the host an Agent runs on. Every
+/// refusal names Spaces and Agents, and no Deployment but a Space Deployment.
 pub struct AdminAgents {
     enrolment: Arc<Enrolment>,
     state: Arc<AppState>,
@@ -145,9 +190,10 @@ impl Agents for AdminAgents {
                 } else {
                     Vec::new()
                 },
+                hostname: host_name(&agent),
                 agent: agent.instance_uid,
                 agent_type: agent.service_name,
-                host: agent.host,
+                client_id: agent.host,
                 space: agent.space,
                 version: agent.service_version,
                 // An Agent over plain HTTP stays connected after its last report; one gone
@@ -167,6 +213,35 @@ impl Agents for AdminAgents {
             Err(AgentUpdateError::UpToDate) => Ok(UpdateOutcome::UpToDate),
             Err(e) => Err(Refusal(update_refusal(e))),
         }
+    }
+
+    /// The client is deleted before the Agents are forgotten, so that none of them is admitted
+    /// again in between. A host whose client is gone already, from a revocation that could not
+    /// forget its Agents, is no refusal: what is left of it is forgotten.
+    fn revoke(&self, agent: &str) -> Result<Vec<String>, Refusal> {
+        let uid = opamp::uid::InstanceUid::parse(agent)
+            .ok_or_else(|| Refusal("not an Agent ID".to_owned()))?;
+        let host = match self.state.host_of(&uid) {
+            None => return Err(Refusal("no such Agent".to_owned())),
+            Some(None) => {
+                return Err(Refusal(
+                    "the Agent arrived over no enrolled host: there is nothing to revoke"
+                        .to_owned(),
+                ))
+            }
+            Some(Some(host)) => host,
+        };
+        self.enrolment
+            .revoke(&host)
+            .map_err(|e| Refusal(format!("the host cannot be revoked: {e}")))?;
+        let mut forgotten: Vec<String> = self
+            .state
+            .forget_host(&host)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        forgotten.sort();
+        Ok(forgotten)
     }
 }
 
@@ -206,6 +281,16 @@ fn pending(view: &crate::fleet::AgentView) -> Vec<String> {
         items.push("release through its Space".to_owned());
     }
     items
+}
+
+/// The `host.name` the Agent of `view` reports, read from the identifying attributes first as a
+/// Selector reads it; `None` when it reports none, or an empty one.
+fn host_name(view: &crate::fleet::AgentView) -> Option<String> {
+    view.identifying_attributes
+        .get("host.name")
+        .or_else(|| view.non_identifying_attributes.get("host.name"))
+        .filter(|name| !name.is_empty())
+        .cloned()
 }
 
 /// An update's refusal in the words of `classis-server-cli`, which knows Spaces and Agents.

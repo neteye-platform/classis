@@ -91,6 +91,11 @@ terms below are the ones it uses without defining.
   authenticate to the Server's Agent plane. It is distinct from the Space
   enrolment key and client secret. _Avoid:_ Space enrolment key, client secret
   (for the token).
+- **Revocation** — the operator's deletion of a Host's client: its client
+  credentials and access token admit nothing from then on, its WebSocket
+  sessions end, and every Agent of the Host is forgotten. It acts on the Host,
+  never on one Agent, and nothing on the machine. _Avoid:_ forget (for a
+  revocation), token replacement (which keeps the Host's identity).
 - **State file** (`state.json`) — the file in the Client's state directory that
   `enrol` creates and token replacement updates: the Server's base URL, the
   Space, the `client_id`, the client secret and the access token. A Host without

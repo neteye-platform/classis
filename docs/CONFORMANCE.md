@@ -276,12 +276,14 @@ none of it is a capability bit.
   artifact only to such a host and answers every other request `404`, as for an
   artifact it does not hold.
 - **Revocation is a replaced token, as the Baseline's _Revoking Access_
-  describes.** A client has exactly one active token: issuing a new one
-  overwrites the hash of the old, which is thereby revoked, and the Server
-  closes every WebSocket session admitted with the old one with `1008`. An
-  expired token is refused at the next admission, but an open session outlives
-  its token's expiry. There is no list of revoked credentials, no CRL and no
-  OCSP.
+  describes, or a deleted client.** A client has exactly one active token:
+  issuing a new one overwrites the hash of the old, which is thereby revoked,
+  and the Server closes every WebSocket session admitted with the old one with
+  `1008`. An operator's `agent revoke` deletes the host's client, so neither
+  its token nor its client credentials admit it again, and closes its sessions
+  the same way. An expired token is refused at the next admission, but an open
+  session outlives its token's expiry. There is no list of revoked credentials,
+  no CRL and no OCSP.
 
 ## Interoperability
 

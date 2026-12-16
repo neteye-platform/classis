@@ -11,7 +11,8 @@
 //! a key whose space part differs only in case finds nothing. The port is not cached: every call
 //! asks the backend, so a rotation is seen by the next lookup whoever made it.
 //!
-//! Spaces are never deleted: that is out of scope.
+//! A Space is deleted only at the operator's word, and only while no host is enrolled in it
+//! ([`Spaces::delete`](crate::spaces::Spaces::delete)).
 
 use classis_core::enrolment_key::{validate_space_name, EnrolmentKey};
 use zeroize::Zeroizing;
@@ -102,6 +103,15 @@ pub trait SpaceStore: Send + Sync {
     /// Returns an error when `key` is not a well-formed key of `name`, or cannot be written; the
     /// old key then stands.
     fn replace_key(&self, name: &str, key: &str) -> Result<bool, String>;
+
+    /// Deletes the Space called exactly `name`, its key with it, and the Deployment called
+    /// `deployment`, its Space Deployment, where one is given: on a database in one transaction,
+    /// so that neither is kept without the other. `Ok(false)`, and nothing deleted, when there is
+    /// no such Space.
+    ///
+    /// # Errors
+    /// Returns an error when either cannot be deleted.
+    fn delete(&self, name: &str, deployment: Option<&str>) -> Result<bool, String>;
 }
 
 #[cfg(test)]

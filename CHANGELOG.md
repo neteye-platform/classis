@@ -11,6 +11,36 @@ its tag exists.
 
 ## [Unreleased]
 
+## [0.7.0]
+
+### Added
+
+- **`classis-server-cli agent revoke <agent-id>`** — revokes the host the Agent
+  runs on: the Server deletes the host's client, so its access token and its
+  client credentials admit nothing, ends its WebSocket sessions, and forgets
+  every Agent of that host. Nothing happens on the machine; stop the Client
+  there, or it keeps asking for a token and being refused.
+- **`classis-server-cli space delete <name> [--revoke-hosts]`** — deletes a
+  Space, its enrolment key and its Space Deployment together, and frees its
+  name. It is refused while a host is enrolled in the Space; `--revoke-hosts`
+  revokes each of them first and forgets every Agent of the Space.
+- **`classis-server-cli enrol-command --version <release>`** — the printed
+  command installs that release of the Client in place of the Server's own, so
+  a host can start one release behind and test the update. The Server installs
+  its own release and any from `0.5.0` up to it that its store holds signed;
+  the command refuses any other. The release reaches the scripts as
+  `--version` of `install.sh` and `-Version` of `install.ps1`, which fetch it
+  from `/v1/install/{os}/{arch}/{version}`; without it nothing changes.
+
+### Changed
+
+- **`classis-server-cli agent list` shows the host's name** — the HOST column
+  is the `host.name` the Agent reports, `-` when it reports none, and the host's
+  `client_id`, which HOST used to show, moves to the new CLIENT column: the
+  Agents that share a CLIENT run on the same host. In `--json`, the field
+  `host` is renamed `client_id` and the new field `hostname` holds the name,
+  `null` when there is none: a script that read `host` reads `client_id` now.
+
 ### Removed
 
 - **The bundled UI and API documentation endpoints.** The Operator

@@ -359,7 +359,9 @@ cle1_lab_…
 ```
 
 The key is all it prints. `space list` prints the Space names, and
-`space rotate-key lab` replaces a key and prints the new one; `enrol-command`
+`space rotate-key lab` replaces a key and prints the new one, `space delete`
+deletes a Space no host is enrolled in (`--revoke-hosts` revokes them first);
+`enrol-command`
 prints the current key of an existing Space, so it can be read again by whoever
 the socket admits. No REST route does any of this. Whoever runs
 the CLI must be able to open the socket, so root or the Server's own account
@@ -448,10 +450,10 @@ Reset this host? Everything in /var/lib/classis/state is deleted: its enrolment,
 ```
 
 A host enrolled again is a new one: a new `client_id`, and new `instance_uid`s for
-its Agents. The Server keeps what it recorded for the old one. This build has no
-command to remove an enrolled host from the Server or to disable its client
-there; a host without its `state.json` is gone, and what the Server stored for
-it is garbage.
+its Agents. The Server keeps what it recorded for the old one until an operator
+revokes it with `classis-server-cli agent revoke <agent-id>`
+([Agents from the command line](server.md#agents-from-the-command-line)), which
+deletes its client and forgets its Agents.
 
 **Repeated failures are backed off.** Past `max_failures` refused
 authentications within `window_secs` — a `401`, or a Bearer `400

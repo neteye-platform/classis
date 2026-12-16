@@ -1,5 +1,5 @@
-//! `classis-server-cli agent list` and `agent update` end to end, over a Unix socket in a temporary
-//! directory, against an in-memory `Agents`.
+//! `classis-server-cli agent list`, `agent update` and `agent revoke` end to end, over a Unix
+//! socket in a temporary directory, against an in-memory `Agents`.
 
 #![cfg(unix)]
 
@@ -27,10 +27,13 @@ fn fleet() -> Arc<FakeAgents> {
     let mut sick = row("0192c", "Prod_EU");
     sick.healthy = false;
     sick.agent_type = "otelcol".to_owned();
+    sick.hostname = None;
     *agents.rows.lock().unwrap() = vec![waiting, gone, sick];
     Arc::new(agents)
 }
 
+/// The HOST column is the host name each Agent reports, and `-` for one that reports none; the
+/// CLIENT column is the `client_id` of its host.
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_list_prints_a_table_of_the_agents() {
     let (_dir, socket) = serve(fleet());
@@ -42,10 +45,10 @@ async fn agent_list_prints_a_table_of_the_agents() {
     assert_eq!(
         outcome.out,
         "\
-AGENT  TYPE        HOST        SPACE    VERSION  HEALTH        UPDATE                       NOTE
-0192a  supervisor  host-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
-0192b  supervisor  host-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
-0192c  otelcol     host-0192c  Prod_EU  1.0.0    unhealthy     -
+AGENT  TYPE        HOST        CLIENT        SPACE    VERSION  HEALTH        UPDATE                       NOTE
+0192a  supervisor  host-0192a  client-0192a  lab      1.0.0    healthy       available: supervisor 1.2.0
+0192b  supervisor  host-0192b  client-0192b  lab      1.0.0    disconnected  -                            its Package is not in the repository
+0192c  otelcol     -           client-0192c  Prod_EU  1.0.0    unhealthy     -
 "
     );
 }
@@ -63,7 +66,8 @@ async fn agent_list_of_a_space_prints_its_agents_alone_and_json_on_request() {
         serde_json::json!([{
             "agent": "0192c",
             "agent_type": "otelcol",
-            "host": "host-0192c",
+            "client_id": "client-0192c",
+            "hostname": null,
             "space": "Prod_EU",
             "version": "1.0.0",
             "connected": true,
@@ -150,6 +154,40 @@ async fn agent_update_of_a_space_updates_each_of_its_agents() {
         empty.err,
         "classis-server-cli: no Agent is in the Space nobody\n"
     );
+}
+
+/// `agent revoke` prints every Agent the revocation of its host forgot, one line each — the
+/// Agent named and the others of its host, not those of another host — and a refusal names the
+/// Agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_revoke_prints_every_agent_of_the_host_it_forgot() {
+    let agents = fleet();
+    let mut collector = row("0192d", "lab");
+    collector.client_id = "client-0192a".to_owned();
+    agents.rows.lock().unwrap().push(collector);
+    let (_dir, socket) = serve(agents.clone());
+
+    let revoked = run_cli(&socket, &["agent", "revoke", "0192a"]).await;
+
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    assert_eq!(revoked.err, "");
+    assert_eq!(revoked.out, "0192a: revoked\n0192d: revoked\n");
+    let left: Vec<String> = agents
+        .rows
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|row| row.agent.clone())
+        .collect();
+    assert_eq!(left, ["0192b", "0192c"]);
+
+    let again = run_cli(&socket, &["agent", "revoke", "0192a"]).await;
+    assert_eq!(again.code, 1);
+    assert_eq!(again.out, "");
+    assert_eq!(again.err, "classis-server-cli: 0192a: no such Agent\n");
+
+    let bare = run_cli(&socket, &["agent", "revoke"]).await;
+    assert_eq!(bare.code, 2, "an Agent ID is required");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -29,6 +29,8 @@ pub enum SpaceError {
     Exists,
     /// No Space has that name, spelt exactly so.
     NotFound,
+    /// Hosts are still enrolled in the Space, so it is not deleted.
+    Enrolled,
     /// The store failed; the Space is as it was.
     Store(String),
 }
@@ -39,6 +41,7 @@ impl std::fmt::Display for SpaceError {
             SpaceError::InvalidName(why) => f.write_str(why),
             SpaceError::Exists => f.write_str("a space of that name exists, ignoring case"),
             SpaceError::NotFound => f.write_str("no such space"),
+            SpaceError::Enrolled => f.write_str("hosts are still enrolled in the space"),
             SpaceError::Store(why) => f.write_str(why),
         }
     }
@@ -98,6 +101,57 @@ pub fn create_space(
             crate::deployments::DeploymentError::Conflict(_) => SpaceError::Exists,
             other => SpaceError::Store(other.to_string()),
         })?
+}
+
+/// Deletes the Space `name` of `enrolment`, its key and, where `state` keeps one, its Space
+/// Deployment with it, all written together, and forgets every Agent of the Space, which nothing
+/// can admit any more. While a host is enrolled in it the deletion is refused, unless
+/// `revoke_hosts`: each of those hosts is then revoked first, and the `client_id`s of those this
+/// revoked are returned, in order.
+///
+/// A host is revoked before its Agents are forgotten, so none of them is admitted again in
+/// between. A failure part way leaves the Space standing and the hosts revoked so far revoked;
+/// deleting it again revokes the rest.
+///
+/// # Errors
+/// As [`Spaces::delete`], and [`SpaceError::Store`] when a host cannot be revoked or an
+/// assignment still names the Space Deployment.
+pub fn delete_space(
+    state: &crate::fleet::AppState,
+    enrolment: &crate::enrolment::Enrolment,
+    name: &str,
+    revoke_hosts: bool,
+) -> Result<Vec<String>, SpaceError> {
+    enrolment.spaces().delete(
+        name,
+        || {
+            let hosts = enrolment.enrolled_in(name)?;
+            if !hosts.is_empty() && !revoke_hosts {
+                return Err(SpaceError::Enrolled);
+            }
+            let mut revoked = Vec::new();
+            for host in hosts {
+                // `false`: an `agent revoke` revoked it in between.
+                if enrolment
+                    .revoke(&host)
+                    .map_err(|e| SpaceError::Store(format!("{host} cannot be revoked: {e}")))?
+                {
+                    revoked.push(host.clone());
+                }
+                state.forget_host(&host);
+            }
+            // An Agent whose host's client was gone already has no host to revoke, and nothing
+            // can admit it: it leaves with its Space, with or without `revoke_hosts`.
+            state.forget_space(name);
+            Ok(revoked)
+        },
+        |store| {
+            state
+                .delete_space_deployment(name, |deployment| store.delete(name, deployment))
+                .map_err(|e| SpaceError::Store(e.to_string()))?
+                .map_err(SpaceError::Store)
+        },
+    )
 }
 
 impl Spaces {
@@ -191,6 +245,37 @@ impl Spaces {
             .unwrap_or_else(PoisonError::into_inner);
         if self.store.replace_key(name, &key)? {
             Ok(key)
+        } else {
+            Err(SpaceError::NotFound)
+        }
+    }
+
+    /// Deletes the Space `name` through `delete`, which is handed the store to delete it from,
+    /// once `clear` has left no host enrolled in it, and returns what `clear` returned. Neither a
+    /// rotation nor a registration lands in between: a registration stores its client only while
+    /// the key that enrols it is current ([`while_current`](Self::while_current)), which this holds
+    /// out, so the hosts `clear` found are all there are, and once the Space is gone nothing enrols
+    /// into it.
+    ///
+    /// # Errors
+    /// [`SpaceError::NotFound`] for a name no Space has, spelt exactly so, and what `clear` or
+    /// `delete` fail with; the Space then stands.
+    pub fn delete<T>(
+        &self,
+        name: &str,
+        clear: impl FnOnce() -> Result<T, SpaceError>,
+        delete: impl FnOnce(&dyn SpaceStore) -> Result<bool, SpaceError>,
+    ) -> Result<T, SpaceError> {
+        let _deleting = self
+            .rotation
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.store.get(name)?.is_none() {
+            return Err(SpaceError::NotFound);
+        }
+        let cleared = clear()?;
+        if delete(self.store.as_ref())? {
+            Ok(cleared)
         } else {
             Err(SpaceError::NotFound)
         }
@@ -518,6 +603,9 @@ pub(crate) mod tests {
                 "the store panics"
             );
             self.inner.replace_key(name, key)
+        }
+        fn delete(&self, name: &str, deployment: Option<&str>) -> Result<bool, String> {
+            self.inner.delete(name, deployment)
         }
     }
 

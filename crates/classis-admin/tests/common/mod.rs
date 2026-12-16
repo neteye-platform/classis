@@ -10,10 +10,14 @@ use std::sync::{Arc, Mutex};
 
 use classis_admin::agents::Agents;
 use classis_admin::protocol::{AgentRow, UpdateOutcome};
+use classis_admin::render::Os;
 use classis_admin::spaces::{Refusal, Spaces};
 use classis_admin::{cli, server};
 
 pub const ENDPOINT: &str = "https://neteye.example/neteye/classis/";
+
+/// The one release the in-memory `Spaces` refuses to install.
+pub const REFUSED_VERSION: &str = "0.0.1";
 
 #[derive(Default)]
 pub struct Fake(pub Mutex<HashMap<String, String>>);
@@ -53,6 +57,20 @@ impl Agents for FakeAgents {
             .unwrap_or(Ok(UpdateOutcome::Updated))
             .map_err(Refusal)
     }
+
+    /// Every Agent of the host of `agent`, which is its `client_id`, leaves the rows.
+    fn revoke(&self, agent: &str) -> Result<Vec<String>, Refusal> {
+        let mut rows = self.rows.lock().unwrap();
+        let host = rows
+            .iter()
+            .find(|row| row.agent == agent)
+            .map(|row| row.client_id.clone())
+            .ok_or_else(|| Refusal("no such Agent".to_owned()))?;
+        let (revoked, kept): (Vec<AgentRow>, Vec<AgentRow>) =
+            rows.drain(..).partition(|row| row.client_id == host);
+        *rows = kept;
+        Ok(revoked.into_iter().map(|row| row.agent).collect())
+    }
 }
 
 /// An Agent row of `space`, its ID `agent`.
@@ -60,7 +78,8 @@ pub fn row(agent: &str, space: &str) -> AgentRow {
     AgentRow {
         agent: agent.to_owned(),
         agent_type: "supervisor".to_owned(),
-        host: format!("host-{agent}"),
+        client_id: format!("client-{agent}"),
+        hostname: Some(format!("host-{agent}")),
         space: space.to_owned(),
         version: "1.0.0".to_owned(),
         connected: true,
@@ -107,8 +126,33 @@ impl Spaces for Fake {
             .ok_or_else(|| missing(name))
     }
 
+    /// Every Space has two hosts, `<name>-h1` and `<name>-h2`, which `revoke_hosts` revokes.
+    fn delete(&self, name: &str, revoke_hosts: bool) -> Result<Vec<String>, Refusal> {
+        self.0
+            .lock()
+            .unwrap()
+            .remove(name)
+            .ok_or_else(|| missing(name))?;
+        Ok(if revoke_hosts {
+            vec![format!("{name}-h1"), format!("{name}-h2")]
+        } else {
+            Vec::new()
+        })
+    }
+
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
         Ok(url.unwrap_or(ENDPOINT).to_owned())
+    }
+
+    fn client_version(
+        &self,
+        _os: Option<Os>,
+        version: Option<&str>,
+    ) -> Result<Option<String>, Refusal> {
+        match version {
+            Some(REFUSED_VERSION) => Err(Refusal(format!("{REFUSED_VERSION}: older than 0.5.0"))),
+            version => Ok(version.map(str::to_owned)),
+        }
     }
 }
 

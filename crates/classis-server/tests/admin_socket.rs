@@ -13,7 +13,6 @@ use classis_server::admin::{bind, AdminAgents, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::{AppState, PackageOffering};
-use classis_server::packages::PackageStore;
 use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
@@ -75,7 +74,7 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
         )
         .expect("the enrolment"),
     );
-    let store = PackageStore::open(data.join("packages")).expect("the package store");
+    let store = support::open_store(&data.join("packages"));
     let state = Arc::new(
         AppState::new(data.join("fleet-configs"))
             .expect("the fleet")
@@ -147,6 +146,28 @@ impl Rig {
             .expect("the space exists")
             .to_string()
     }
+
+    /// Enrols the host `client_id` into the Space `space`, as `/v1/enrol` does with its key.
+    fn enrol_host(&self, client_id: &str, space: &str) {
+        use oauth_registration::server::{Metadata, NewClient, RegistrationStore as _};
+        let grant = self
+            .enrolment
+            .authorise(&self.key_of(space))
+            .expect("the spaces")
+            .expect("the key is current");
+        self.enrolment
+            .register(
+                &grant,
+                NewClient {
+                    client_id: client_id.to_owned(),
+                    client_secret_hash: [7; 32],
+                    client_id_issued_at: 1_790_000_000,
+                    metadata: Metadata::REGISTERED,
+                },
+            )
+            .expect("stored")
+            .expect("registered");
+    }
 }
 
 fn mode(path: &Path) -> u32 {
@@ -201,6 +222,148 @@ async fn space_create_creates_the_space_deployment_with_the_space() {
     let con = rig.cli(&["space", "create", "con"]).await;
     assert_eq!(con.code, 0, "{}", con.err);
     assert!(deployments.get("space-con").is_some_and(|d| d.managed));
+}
+
+/// `space delete` deletes the Space, its key and its Space Deployment, on disk too, and its old
+/// key enrols nothing; a Space in which a host is enrolled is refused, and kept whole, until that
+/// host is revoked; an unknown Space is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_deletes_the_space_and_its_space_deployment_once_no_host_is_enrolled() {
+    use oauth_registration::server::RegistrationStore as _;
+    let rig = rig();
+    for space in ["Prod_EU", "lab"] {
+        assert_eq!(rig.cli(&["space", "create", space]).await.code, 0);
+    }
+    let host = "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091";
+    rig.enrol_host(host, "lab");
+    let uid = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &uid, host, "lab");
+    let deployments = rig.state.deployment_store().expect("deliveries");
+    let data = rig._dir.path().join("data");
+
+    let refused = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(refused.code, 1);
+    assert_eq!(
+        refused.err,
+        "classis-server-cli: hosts are still enrolled in the space — delete it with \
+         --revoke-hosts to revoke them too\n"
+    );
+    assert!(deployments.get("space-lab").is_some());
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "Prod_EU\nlab\n");
+
+    let old_key = rig.key_of("Prod_EU");
+    let deleted = rig.cli(&["space", "delete", "Prod_EU"]).await;
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(deleted.out, "Prod_EU: deleted\n");
+    assert!(deployments.get("space-prod-eu").is_none());
+    assert!(!data.join("deployments/space-prod-eu.json").exists());
+    assert!(!data.join("spaces/prod_eu.json").exists());
+    assert!(
+        rig.enrolment
+            .authorise(&old_key)
+            .expect("the spaces")
+            .is_none(),
+        "the key of a deleted Space enrols nothing"
+    );
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "lab\n");
+    // The name is free again, Space Deployment and all.
+    assert_eq!(rig.cli(&["space", "create", "prod_eu"]).await.code, 0);
+    assert!(deployments.get("space-prod-eu").is_some());
+
+    let revoked = rig.cli(&["agent", "revoke", &uid.to_string()]).await;
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    let now = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(now.code, 0, "{}", now.err);
+    assert!(deployments.get("space-lab").is_none());
+
+    let ghost = rig.cli(&["space", "delete", "ghost"]).await;
+    assert_eq!(ghost.code, 1);
+    assert_eq!(ghost.err, "classis-server-cli: no such space\n");
+}
+
+/// `space delete --revoke-hosts` revokes every host enrolled in the Space, one whose Agents never
+/// reported included, forgets every Agent of it, the pinned ones and one whose client was gone
+/// already among them, and deletes it. A host of another Space goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_revoke_hosts_revokes_every_host_of_the_space_and_forgets_its_agents() {
+    let rig = rig();
+    for space in ["lab", "prod"] {
+        assert_eq!(rig.cli(&["space", "create", space]).await.code, 0);
+    }
+    let (reporting, silent, elsewhere) = (
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091",
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8092",
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8093",
+    );
+    rig.enrol_host(reporting, "lab");
+    rig.enrol_host(silent, "lab");
+    rig.enrol_host(elsewhere, "prod");
+    let (pinned, orphan, bystander) = (
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+    );
+    report_client_agent(&rig.state, &pinned, reporting, "lab");
+    report_client_agent(&rig.state, &orphan, "h-gone", "lab");
+    report_client_agent(&rig.state, &bystander, elsewhere, "prod");
+    rig.state
+        .save_configuration(
+            "base",
+            classis_server::configs::Revision {
+                body: "receivers: {}\n".to_string(),
+                role: String::new(),
+                service_name: support::AGENT_TYPE.to_string(),
+            },
+        )
+        .expect("save");
+    rig.state
+        .put_deployment_configuration("space-lab", "base")
+        .expect("its Configurations are the operator's");
+    let updated = rig.cli(&["agent", "update", "--space", "lab"]).await;
+    assert_eq!(updated.code, 0, "{}", updated.err);
+
+    let refused = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(refused.code, 1);
+    assert_eq!(rig.enrolment.enrolled_in("lab").expect("read").len(), 2);
+
+    let deleted = rig.cli(&["space", "delete", "lab", "--revoke-hosts"]).await;
+
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(
+        deleted.out,
+        format!("{reporting}: revoked\n{silent}: revoked\nlab: deleted\n")
+    );
+    assert_eq!(rig.state.host_of(&pinned), None);
+    assert_eq!(rig.state.host_of(&orphan), None);
+    assert_eq!(
+        rig.state.host_of(&bystander),
+        Some(Some(elsewhere.to_owned()))
+    );
+    assert!(rig.enrolment.enrolled_in("lab").expect("read").is_empty());
+    assert_eq!(
+        rig.enrolment.enrolled_in("prod").expect("read"),
+        [elsewhere]
+    );
+    let deployments = rig.state.deployment_store().expect("deliveries");
+    assert!(deployments.get("space-lab").is_none());
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "prod\n");
+}
+
+/// `space delete` of a Space no host is enrolled in forgets what is left of its Agents, such as a
+/// report that landed after its host was revoked, so a Space created again with that name finds
+/// none of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_forgets_the_agents_left_in_the_space() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let left = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &left, "h-gone", "lab");
+
+    let deleted = rig.cli(&["space", "delete", "lab"]).await;
+
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(deleted.out, "lab: deleted\n");
+    assert_eq!(rig.state.host_of(&left), None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -261,6 +424,85 @@ async fn enrol_command_refuses_while_the_public_endpoint_is_not_configured() {
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.out, "");
     assert_eq!(outcome.err, NO_ENDPOINT);
+}
+
+/// `enrol-command --version` prints the command that installs that release once the store holds
+/// it signed for every build of the host's operating system, and refuses one the Server does not
+/// install; without it, the command installs the Server's own release.
+#[tokio::test(flavor = "multi_thread")]
+async fn enrol_command_installs_the_release_it_is_given() {
+    use sha2::Digest as _;
+    let rig = rig_at_endpoint(Some(PUBLIC_URL));
+    assert_eq!(rig.cli(&["space", "create", "acme"]).await.code, 0);
+    let store = rig.state.packages().expect("a package store");
+    let id = classis_server::packages::PackageId::new("supervisor", "0.5.0").expect("an identity");
+    store.create(&id).expect("the set");
+    for arch in ["amd64", "arm64"] {
+        let platform = classis_server::packages::Platform::new("linux", arch).expect("a platform");
+        let bytes = format!("the client for {arch}").into_bytes();
+        let signature =
+            support::signature_hex("supervisor", "0.5.0", &sha2::Sha256::digest(&bytes));
+        store.put_entry(&id, &platform, bytes).expect("the entry");
+        store
+            .put_signature(&id, &platform, hex::decode(signature).expect("hex"))
+            .expect("the signature");
+    }
+    let own = classis_server::api::own_client_version().expect("this build's release");
+    let enrol = |os: &'static str, version: Option<&'static str>| {
+        let mut args = vec!["enrol-command", "--space", "acme", "--os", os];
+        args.extend(
+            version
+                .map(|version| ["--version", version])
+                .into_iter()
+                .flatten(),
+        );
+        let rig = &rig;
+        async move { rig.cli(&args).await }
+    };
+
+    let default = enrol("linux", None).await;
+    assert_eq!(default.code, 0, "{}", default.err);
+    assert!(
+        !default.out.contains("--version"),
+        "the host installs the Server's own: {}",
+        default.out
+    );
+    let older = enrol("linux", Some("0.5.0")).await;
+    assert_eq!(older.code, 0, "{}", older.err);
+    assert!(older.out.ends_with(" --version '0.5.0'\n"), "{}", older.out);
+
+    for (os, version, why) in [
+        (
+            "windows",
+            "0.5.0",
+            "0.5.0: no signed supervisor 0.5.0 for windows/amd64 in the package store".to_owned(),
+        ),
+        (
+            "linux",
+            "0.5.1",
+            "0.5.1: no signed supervisor 0.5.1 for linux/amd64 in the package store".to_owned(),
+        ),
+        (
+            "linux",
+            "0.4.0",
+            "0.4.0: older than 0.5.0, the oldest Client this Server installs".to_owned(),
+        ),
+        (
+            "linux",
+            "9.9.9",
+            format!("9.9.9: newer than this Server ({own})"),
+        ),
+        (
+            "linux",
+            "v0.5.0",
+            format!("v0.5.0: not a release, such as {own}"),
+        ),
+    ] {
+        let refused = enrol(os, Some(version)).await;
+        assert_eq!(refused.code, 1, "{version}");
+        assert_eq!(refused.out, "", "{version}");
+        assert_eq!(refused.err, format!("classis-server-cli: {why}\n"));
+    }
 }
 
 /// The configured `public_url`, prefix and all, reaches the printed command of the Server's own
@@ -462,16 +704,15 @@ async fn bind_refuses_what_is_not_a_socket_and_removes_nothing() {
 }
 
 /// A Client Agent of the Space `space`, arriving over the host `host`, as its first report gives
-/// it: the Client's own Agent reports `supervisor.kind.*`, and its version.
+/// it: the Client's own Agent reports `supervisor.kind.*`, its version, and `host.name`, which is
+/// `host` in upper case so that it is told apart from the `client_id`.
 fn report_client_agent(state: &AppState, uid: &opamp::uid::InstanceUid, host: &str, space: &str) {
     let mut report = support::full_report(uid, host, 1);
     let description = report.agent_description.as_mut().expect("described");
-    description
-        .non_identifying_attributes
-        .push(opamp::attributes::string_attr(
-            "supervisor.kind.collector",
-            "true",
-        ));
+    description.non_identifying_attributes.extend([
+        opamp::attributes::string_attr("supervisor.kind.collector", "true"),
+        opamp::attributes::string_attr("host.name", &host.to_uppercase()),
+    ]);
     description
         .identifying_attributes
         .push(opamp::attributes::string_attr("service.version", "1.0.0"));
@@ -483,9 +724,10 @@ fn report_client_agent(state: &AppState, uid: &opamp::uid::InstanceUid, host: &s
     );
 }
 
-/// `agent list` prints every Agent of the Server's fleet with its type and its Space — an Agent
-/// the Client runs is in the Space of its host; `--space` keeps one Space's, and names a Space
-/// that does not exist.
+/// `agent list` prints every Agent of the Server's fleet with its type, its Space, the
+/// `client_id` of its host and the host name it reports — an Agent the Client runs is in the Space
+/// of its host, and one that reports no host name has none; `--space` keeps one Space's, and names
+/// a Space that does not exist.
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_list_prints_every_agent_and_its_space() {
     let rig = rig();
@@ -522,7 +764,10 @@ async fn agent_list_prints_every_agent_and_its_space() {
             .clone()
     };
     assert_eq!(of(&lab)["space"], "lab");
-    assert_eq!(of(&lab)["host"], "h-lab");
+    assert_eq!(of(&lab)["client_id"], "h-lab");
+    assert_eq!(of(&lab)["hostname"], "H-LAB");
+    assert_eq!(of(&collector)["client_id"], "h-lab");
+    assert_eq!(of(&collector)["hostname"], serde_json::Value::Null);
     assert_eq!(of(&lab)["version"], "1.0.0");
     assert_eq!(of(&lab)["connected"], true);
     assert_eq!(of(&lab)["agent_type"], support::AGENT_TYPE);
@@ -532,6 +777,11 @@ async fn agent_list_prints_every_agent_and_its_space() {
     let one = rig.cli(&["agent", "list", "--space", "prod"]).await;
     assert_eq!(one.code, 0, "{}", one.err);
     assert!(one.out.contains(&prod.to_string()), "{}", one.out);
+    assert!(
+        one.out.contains("  H-PROD  h-prod  "),
+        "the host name, then its client_id: {}",
+        one.out
+    );
     assert!(!one.out.contains(&lab.to_string()), "{}", one.out);
 
     let ghost = rig.cli(&["agent", "list", "--space", "ghost"]).await;
@@ -704,4 +954,25 @@ async fn agent_list_shows_what_an_update_stops_tracking() {
     );
     let updated = rig.cli(&["agent", "update", &agent]).await;
     assert_eq!(updated.out, format!("{agent}: updated\n"));
+}
+
+/// `agent revoke` of an Agent whose host has no client any more — a report that landed after an
+/// earlier revocation — forgets what is left of that host and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_revoke_forgets_what_is_left_of_a_host_whose_client_is_gone() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let (left, other) = (
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+    );
+    report_client_agent(&rig.state, &left, "h-gone", "lab");
+    report_client_agent(&rig.state, &other, "h-other", "lab");
+
+    let revoked = rig.cli(&["agent", "revoke", &left.to_string()]).await;
+
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    assert_eq!(revoked.out, format!("{left}: revoked\n"));
+    assert_eq!(rig.state.host_of(&left), None);
+    assert_eq!(rig.state.host_of(&other), Some(Some("h-other".to_owned())));
 }

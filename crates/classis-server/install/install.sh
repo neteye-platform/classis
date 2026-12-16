@@ -16,7 +16,10 @@
 # or the Server's access log. It does appear in that command's arguments, exactly as it does for
 # the operator who types `classis enrol` by hand.
 #
-# Usage: sh install.sh --url <base-url> --key <enrolment-key>
+# Usage: sh install.sh --url <base-url> --key <enrolment-key> [--version <version>]
+#
+# Without `--version` the host installs the Client of the Server's own release; with it, the one of
+# that release, which the Server serves only from the oldest it installs up to its own.
 #
 # Every function is defined before anything runs and `main` is called last: this file arrives
 # through a pipe, and a shell reading a pipe parses and runs one command at a time, so a truncated
@@ -26,6 +29,7 @@ umask 077
 
 url=''
 key=''
+version=''
 base=''
 scheme=''
 arch=''
@@ -38,7 +42,7 @@ die() {
 }
 
 usage() {
-	printf 'usage: install.sh --url <base-url> --key <enrolment-key>\n' >&2
+	printf 'usage: install.sh --url <base-url> --key <enrolment-key> [--version <version>]\n' >&2
 }
 
 # Whether $1 holds only characters in the set $2 — so no whitespace, no control character, and
@@ -61,6 +65,12 @@ parse_args() {
 		--key)
 			[ "$#" -ge 2 ] || die '--key needs a value'
 			key=$2
+			shift 2
+			;;
+		--version)
+			[ "$#" -ge 2 ] || die '--version needs a value'
+			[ -n "$2" ] || die '--version needs a value'
+			version=$2
 			shift 2
 			;;
 		-h | --help)
@@ -108,6 +118,20 @@ check_args() {
 	case "$key" in
 	-*) die 'the enrolment key must not start with a dash' ;;
 	esac
+	# A version is one path segment of the download: a release's digits, letters, `.` and `-`,
+	# starting with a digit, so it can be neither `..` nor a second segment. `only` cannot see a
+	# trailing line break, which its command substitution strips, so that is refused first.
+	if [ -n "$version" ]; then
+		case "$version" in
+		*'
+'*) die 'the version holds a line break' ;;
+		esac
+		only "$version" 'A-Za-z0-9.-' || die "$version is not a version"
+		case "$version" in
+		[0-9]*) ;;
+		*) die "$version is not a version" ;;
+		esac
+	fi
 	base=$url
 	while [ "${base%/}" != "$base" ]; do
 		base=${base%/}
@@ -140,9 +164,9 @@ fetch() {
 }
 
 download() {
-	code=$(fetch "$base/v1/install/linux/$arch" "$archive") ||
-		die "cannot download $base/v1/install/linux/$arch"
-	[ "$code" = 200 ] || die "$base/v1/install/linux/$arch answered $code"
+	from="$base/v1/install/linux/$arch${version:+/$version}"
+	code=$(fetch "$from" "$archive") || die "cannot download $from"
+	[ "$code" = 200 ] || die "$from answered $code"
 }
 
 # Only the one member the release workflow packs, and never a path the archive chose: an archive

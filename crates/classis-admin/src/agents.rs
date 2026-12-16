@@ -14,4 +14,8 @@ pub trait Agents: Send + Sync + 'static {
 
     /// Releases to the Agent `agent` what its Space has for it.
     fn update(&self, agent: &str) -> Result<UpdateOutcome, Refusal>;
+
+    /// Revokes the host the Agent `agent` arrived over — its credentials admit it no more — and
+    /// forgets every Agent of that host. Returns those Agents, in `instance_uid` order.
+    fn revoke(&self, agent: &str) -> Result<Vec<String>, Refusal>;
 }

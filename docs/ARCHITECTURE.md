@@ -213,10 +213,12 @@ module has no role.
   core module `throttle` is the per-address back-off: `transport::back_off`
   counts the refused authentications of the Agent plane's routes in one table,
   and the Operator plane keeps its own. `api::install_router` merges the two
-  compiled-in install scripts and this build's Client archive onto the plane
-  outside `admit` — a host with no token yet fetches them — inside `back_off`;
-  what they hand out is fixed by the build, two scripts and one signed package,
-  so they leak nothing of the fleet and every refusal is one identical `404`.
+  compiled-in install scripts and a Client archive onto the plane outside
+  `admit` — a host with no token yet fetches them — inside `back_off`; what
+  they hand out is bounded by the build, two scripts and the signed package of
+  this release or of an older one from `api::OLDEST_INSTALLED_CLIENT` up, so
+  they leak nothing of the fleet beyond which of those releases the store
+  holds, and every refusal is one identical `404`.
   `agent_rate` holds the token
   buckets that bound how often a host, or a peer address where no host is named,
   is heard; `transport` takes a token for each message before the handler does
@@ -387,6 +389,10 @@ are read from the directory.
 
 **A host joins and stays.** A Space in `spaces` has one enrolment key,
 `cle1_<space>_<secret>`, kept whole in the store so it can be read again.
+`space delete` removes a Space only while no client names it, under the
+rotation lock so that no registration lands in between, and its Space
+Deployment with it; `--revoke-hosts` first revokes, under that same lock, every
+client that names it, and forgets every Agent of the Space.
 `service install` registers the Client's service and starts nothing. `enrolment`
 on the host posts to `/v1/enrol` with the key as the bearer credential
 (RFC 7591); `Enrolment` on the Server judges the key against the Space's
@@ -402,7 +408,13 @@ and every download carries the token, and `transport::admit` finds its client by
 the hash. Only a refusal with `error="invalid_token"` makes the Client post to
 `/v1/token` again with its client secret; it never renews ahead of time.
 `supervisor reset` deletes the host's state directory and does not contact the
-Server, which keeps the client's record.
+Server, which keeps the client's record. Only `agent revoke` deletes it:
+`Enrolment::revoke` removes the client, so neither its token nor its secret
+admits it, and ends its sessions as a replaced token does; then
+`AppState::forget_host` remembers the host as revoked and forgets every Agent
+that arrived over it, so a report admitted before the revocation, over plain
+HTTP or as a WebSocket frame already read, is refused under the fleet lock
+instead of bringing an Agent back.
 
 **A Supervisor starts its program.** Without a process account the runner starts
 the Managed Process, its version probe and a package's preflight as the Client.
@@ -484,11 +496,13 @@ that alters one edits its line here ([`AGENTS.md`
   only hashes of client secrets and tokens. It keeps each Space's enrolment key
   whole, so that the enrol command can be printed again later; a stored Space
   is therefore a secret, held in owner-only files or behind the database's
-  own access control. The CLI can rotate the key but cannot remove it.
+  own access control. The CLI rotates the key, and removes it only with its
+  Space, once no host is enrolled there or it has revoked them.
 - A host with no token yet installs the Client from the Server itself: two
-  compiled-in install scripts and this build's signed `supervisor` archive, on
-  the Agent plane outside bearer admission and rate-limited by peer address,
-  what they serve fixed by the build.
+  compiled-in install scripts and a signed `supervisor` archive, this build's
+  or, with `enrol-command --version`, an older release from `0.5.0` up, on the
+  Agent plane outside bearer admission and rate-limited by peer address, what
+  they serve bounded by the build.
 - There are no client certificates: `[tls]`, `[rest.tls]`, `[client_ca]` and
   `[enrolment]` are refused at startup.
 - The Client speaks TLS 1.3 alone and plaintext only to the loopback; a
@@ -557,9 +571,12 @@ that alters one edits its line here ([`AGENTS.md`
   program for Spaces and Agents, answered over the Server's always-on local
   admin socket, `admin_socket`, default `/run/classis/admin.sock`. Its
   `enrol-command` prints a host's install-and-enrol one-liner against `--url`
-  or `public_url`, refusing while both are unset; `agent update` is the
+  or `public_url`, refusing while both are unset, for the Server's own Client
+  release or the one `--version` names; `agent update` is the
   per-Agent rollout through the Agent's Space Deployment, and names no
-  Deployment to the operator.
+  Deployment to the operator; `agent revoke` revokes the host an Agent arrived
+  over, since a credential proves a host and never one Agent, and forgets every
+  Agent of that host.
 
 ### Release and repository
 
