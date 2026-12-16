@@ -111,7 +111,8 @@ is one deliberate line, `listen = "0.0.0.0:4320"`.
 | `/v1/opamp`                                    | The OpAMP endpoint. `GET` upgrades to WebSocket, `POST` is the plain-HTTP exchange — the same path serves both. Needs `Authorization: Bearer <access token>`.                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/v1/packages/{agent_type}/{version}/file` | An artifact's bytes: the one `/api/v1` route that belongs to the Agents, because the `download_url` in a package offer is a path the Client resolves against _its own_ endpoint. It sits outside the Operator plane's `[rest.auth]` and, like `/v1/opamp`, needs the host's access token. A host is served only the artifact offered to one of its own Agents, and every other request is answered `404` ([A host fetches only what its Agents are offered](#a-host-fetches-only-what-its-agents-are-offered)). |
 | `/v1/install.sh`, `/v1/install.ps1`            | The two install scripts, served to a host that holds no credential yet — a host fetches one and pipes it to `sh`/PowerShell to install the Client and enrol it ([How a host joins the fleet](#how-a-host-joins-the-fleet)). `GET`; no token. Their bytes are compiled into the Server and identical for every host.                                                                                                                                                                                             |
-| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts. `GET`; no token. The platform is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version, or written into the Package Repository, is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                                              |
+| `/v1/install/{os}/{arch}`                      | The Client archive of the release this Server is built from, fetched by those scripts run without `--version`. `GET`; no token. The version is fixed by this build, never named by the caller; only the signed `supervisor` package the operator has uploaded for this version, or written into the Package Repository, is served, and every other request — an unknown platform, no such artifact, an unsigned entry, no store — is one identical `404`.                                                       |
+| `/v1/install/{os}/{arch}/{version}`            | The Client archive of the release `{version}`, fetched by those scripts run with `--version`. As the route above, for this Server's own release or a release from `0.5.0` up to it; any other version — older, newer, a pre-release, not a version — is the same `404`.                                                                                                                                                                                                                                         |
 
 The Agent plane asks no peer for a client certificate. `/v1/enrol`, `/v1/token`
 and the install routes stand outside bearer admission — a host that has not
@@ -874,8 +875,9 @@ single command that installs the Client on a host and enrols it, so an operator
 pastes one line instead of fetching a package by hand. It prints the host's
 `curl` (Linux) or PowerShell one-liner that fetches `/v1/install.sh` or
 `/v1/install.ps1` from the Server's public endpoint and runs it with
-`--url <base>` and `--key <enrolment-key>`; the key is passed as an argument to
-`enrol`, never part of a URL, so it reaches no access log. `--with-key` prints
+`--url <base>` and `--key <enrolment-key>`, and `--version <release>` when one
+was asked for; the key is passed as an argument to `enrol`, never part of a
+URL, so it reaches no access log. `--with-key` prints
 the key alone on the line before the command, which also makes
 `enrol-command --space <name> --os linux --url <base> --with-key` the way to
 read the current key of a Space. `--url <base>` gives the base URL hosts reach
@@ -884,6 +886,26 @@ through more than one proxy, such as a master and its satellites. It is held
 to the same rules as `public_url`, and a URL that breaks one is refused, naming
 `--url`.
 
+`--version <release>` installs that release of the Client in place of the
+Server's own, so a host can start one release behind and test the update: with
+the Server at `0.6.0`, the Package Repository of the `classis-packages` image
+also holds `0.5.0`. The command refuses, before any host fetches it, a release
+older than `0.5.0`, the first whose `enrol` accepts the Windows service the
+install script lays, a release newer than the Server, and a release the store
+does not hold signed for every build of `--os`. Without `--version` the command
+names no release, and the host installs the Server's own, whichever release
+the Server is at when the command runs:
+
+```console
+$ classis-server-cli enrol-command --space lab --os linux --version 0.5.0
+curl … | sudo sh -s -- --url '…' --key 'cle1_lab_…' --version '0.5.0'
+$ classis-server-cli agent list --space lab
+AGENT                                 TYPE        HOST     CLIENT                                SPACE  VERSION  HEALTH   UPDATE                       NOTE
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d  supervisor  edge-01  0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091  lab    0.5.0    healthy  available: supervisor 0.6.0
+$ classis-server-cli agent update 0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d
+0192f0c4-a1b2-7e3f-8c5d-6e7f8a9b0c1d: updated
+```
+
 Two things stand behind it:
 
 - **`public_url` or `--url` must be given.** `enrol-command` prints its command
@@ -891,10 +913,12 @@ Two things stand behind it:
   otherwise; with both absent it refuses, because the Server never guesses the
   address its proxy answers for. The `space` commands answer regardless.
 - **The Server's own Client package must be uploaded first.** The scripts fetch
-  `/v1/install/{os}/{arch}`, which serves only the signed `supervisor` package of
-  the release this Server is built from. Upload that release's Client archive and
-  its verified `.sig` to `supervisor@<server-version>` before the first host
-  bootstraps, or the archive route answers `404` and no host installs.
+  `/v1/install/{os}/{arch}/{version}`, which serves only a signed `supervisor`
+  package. Upload the release's Client archive and its verified `.sig` to
+  `supervisor@<server-version>` before the first host bootstraps, or the archive
+  route answers `404` and no host installs. `enrol-command` checks the store
+  only for a release given with `--version`, so that `--with-key` reads a key
+  before any Client is uploaded.
 
 TLS is settled before the script runs: the host fetched it over TLS, verifying
 the Server against the trust the host already holds (a preprovisioned CA or the

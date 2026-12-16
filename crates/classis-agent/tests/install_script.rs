@@ -597,6 +597,49 @@ mod the_shell_script_run {
             vec!["--url", BASE, "--key", "not a key"],
             vec!["--url", BASE, "--key", "-cle1_lab_x"],
             vec!["--url", BASE, "--key", "cle1_lab_secret; rm -rf /"],
+            vec!["--url", BASE, "--key", secret.as_str(), "--version"],
+            vec!["--url", BASE, "--key", secret.as_str(), "--version", ""],
+            vec!["--url", BASE, "--key", secret.as_str(), "--version", ".."],
+            vec![
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "v0.5.0",
+            ],
+            vec![
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "0.5.0/x",
+            ],
+            vec![
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "0.5.0 x",
+            ],
+            vec![
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "0.5.0+b",
+            ],
+            vec![
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "0.5.0\n",
+            ],
         ];
         for args in bad {
             let run = run(dir.path(), &source(&unit), &args, &fixture, "aarch64", "0");
@@ -667,6 +710,43 @@ mod the_shell_script_run {
         assert!(!run.status.success(), "{}", run.out);
         assert_eq!(run.urls().len(), 1, "{:?}", run.urls());
         assert!(run.client().is_empty(), "{:?}", run.client());
+    }
+
+    /// `--version` names the release to fetch, as one more path segment of the same download; the
+    /// Client is then installed and enrolled exactly as without it.
+    #[test]
+    fn it_fetches_the_release_it_is_given() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fixture = archive(dir.path(), "one.tar.gz", &["supervisor"]);
+        let unit = dir.path().join("no-such-unit.service");
+        let secret = key();
+        let run = run(
+            dir.path(),
+            &source(&unit),
+            &[
+                "--url",
+                BASE,
+                "--key",
+                secret.as_str(),
+                "--version",
+                "0.5.0",
+            ],
+            &fixture,
+            "x86_64",
+            "0",
+        );
+        assert!(run.status.success(), "{}", run.err);
+        assert_eq!(
+            run.urls().join(" "),
+            format!("{BASE}/v1/install/linux/amd64/0.5.0")
+        );
+        assert_eq!(
+            run.client(),
+            [
+                "service install --run-as classis".to_string(),
+                format!("enrol {BASE} {secret}"),
+            ]
+        );
     }
 
     /// The build is chosen from the machine, and a machine outside the release matrix gets a

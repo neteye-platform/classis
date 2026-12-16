@@ -22,6 +22,13 @@ its tag exists.
   Space, its enrolment key and its Space Deployment together, and frees its
   name. It is refused while a host is enrolled in the Space; `--revoke-hosts`
   revokes each of them first and forgets every Agent of the Space.
+- **`classis-server-cli enrol-command --version <release>`** — the printed
+  command installs that release of the Client in place of the Server's own, so
+  a host can start one release behind and test the update. The Server installs
+  its own release and any from `0.5.0` up to it that its store holds signed;
+  the command refuses any other. The release reaches the scripts as
+  `--version` of `install.sh` and `-Version` of `install.ps1`, which fetch it
+  from `/v1/install/{os}/{arch}/{version}`; without it nothing changes.
 
 ### Changed
 

@@ -135,10 +135,58 @@ async fn a_given_url_reaches_the_command() {
     );
 }
 
-/// A CLI that predates `--url` sends no `url`, and a Server reads that as none given; a CLI that
-/// gives none sends none, so an older Server reads its request too.
+/// `--version` names the Client release the command installs; one the Server refuses is a
+/// refusal, and no command is printed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_version_reaches_the_command() {
+    for (os, argument) in [
+        ("linux", "--version '0.5.0'"),
+        ("windows", "-Version '0.5.0'"),
+    ] {
+        let outcome = with_acme(&[
+            "enrol-command",
+            "--space",
+            "acme",
+            "--os",
+            os,
+            "--version",
+            "0.5.0",
+        ])
+        .await;
+
+        assert_eq!(outcome.code, 0, "{}", outcome.err);
+        assert!(
+            outcome.out.trim_end().ends_with(argument),
+            "{}",
+            outcome.out
+        );
+    }
+    let refused = with_acme(&[
+        "enrol-command",
+        "--space",
+        "acme",
+        "--os",
+        "linux",
+        "--version",
+        common::REFUSED_VERSION,
+    ])
+    .await;
+    assert_eq!(refused.code, 1);
+    assert_eq!(refused.out, "");
+    assert_eq!(
+        refused.err,
+        format!(
+            "classis-server-cli: {}: older than 0.5.0\n",
+            common::REFUSED_VERSION
+        )
+    );
+}
+
+/// A CLI that predates `--url`, `--os` on the wire and `--version` sends none of them, and a Server
+/// reads that as none given; a CLI that gives no `--url` or `--version` sends neither, and an answer
+/// that names no version reads as one for the Server's own release.
 #[test]
-fn the_url_is_optional_on_the_wire() {
+fn the_url_the_os_and_the_version_are_optional_on_the_wire() {
     use classis_admin::protocol::Request;
 
     let old: Request =
@@ -147,13 +195,27 @@ fn the_url_is_optional_on_the_wire() {
         old,
         Request::EnrolCommand {
             space: "acme".into(),
-            url: None
+            os: None,
+            url: None,
+            version: None,
         }
     );
     let none = serde_json::to_string(&Request::EnrolCommand {
         space: "acme".into(),
+        os: None,
         url: None,
+        version: None,
     })
     .unwrap();
     assert_eq!(none, r#"{"request":"enrol-command","space":"acme"}"#);
+    let answer: classis_admin::protocol::Response =
+        serde_json::from_str(r#"{"response":"enrol","endpoint":"https://e","key":"k"}"#).unwrap();
+    assert_eq!(
+        answer,
+        classis_admin::protocol::Response::Enrol {
+            endpoint: "https://e".into(),
+            key: "k".into(),
+            version: None,
+        }
+    );
 }

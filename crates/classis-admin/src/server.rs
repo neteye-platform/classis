@@ -171,13 +171,20 @@ async fn carry_out(request: Request, ports: Ports) -> Response {
         Request::SpaceDelete { name, revoke_hosts } => spaces
             .delete(&name, revoke_hosts)
             .map(|revoked| Response::Deleted { revoked }),
-        Request::EnrolCommand { space, url } => {
-            spaces.endpoint(url.as_deref()).and_then(|endpoint| {
-                spaces
-                    .key(&space)
-                    .map(|key| Response::Enrol { endpoint, key })
+        Request::EnrolCommand {
+            space,
+            os,
+            url,
+            version,
+        } => spaces.endpoint(url.as_deref()).and_then(|endpoint| {
+            let key = spaces.key(&space)?;
+            let version = spaces.client_version(os, version.as_deref())?;
+            Ok(Response::Enrol {
+                endpoint,
+                key,
+                version,
             })
-        }
+        }),
         Request::AgentList { space } => agents
             .list(space.as_deref())
             .map(|agents| Response::Agents { agents }),

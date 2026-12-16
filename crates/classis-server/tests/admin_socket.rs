@@ -13,7 +13,6 @@ use classis_server::admin::{bind, AdminAgents, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::{AppState, PackageOffering};
-use classis_server::packages::PackageStore;
 use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
@@ -75,7 +74,7 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
         )
         .expect("the enrolment"),
     );
-    let store = PackageStore::open(data.join("packages")).expect("the package store");
+    let store = support::open_store(&data.join("packages"));
     let state = Arc::new(
         AppState::new(data.join("fleet-configs"))
             .expect("the fleet")
@@ -425,6 +424,85 @@ async fn enrol_command_refuses_while_the_public_endpoint_is_not_configured() {
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.out, "");
     assert_eq!(outcome.err, NO_ENDPOINT);
+}
+
+/// `enrol-command --version` prints the command that installs that release once the store holds
+/// it signed for every build of the host's operating system, and refuses one the Server does not
+/// install; without it, the command installs the Server's own release.
+#[tokio::test(flavor = "multi_thread")]
+async fn enrol_command_installs_the_release_it_is_given() {
+    use sha2::Digest as _;
+    let rig = rig_at_endpoint(Some(PUBLIC_URL));
+    assert_eq!(rig.cli(&["space", "create", "acme"]).await.code, 0);
+    let store = rig.state.packages().expect("a package store");
+    let id = classis_server::packages::PackageId::new("supervisor", "0.5.0").expect("an identity");
+    store.create(&id).expect("the set");
+    for arch in ["amd64", "arm64"] {
+        let platform = classis_server::packages::Platform::new("linux", arch).expect("a platform");
+        let bytes = format!("the client for {arch}").into_bytes();
+        let signature =
+            support::signature_hex("supervisor", "0.5.0", &sha2::Sha256::digest(&bytes));
+        store.put_entry(&id, &platform, bytes).expect("the entry");
+        store
+            .put_signature(&id, &platform, hex::decode(signature).expect("hex"))
+            .expect("the signature");
+    }
+    let own = classis_server::api::own_client_version().expect("this build's release");
+    let enrol = |os: &'static str, version: Option<&'static str>| {
+        let mut args = vec!["enrol-command", "--space", "acme", "--os", os];
+        args.extend(
+            version
+                .map(|version| ["--version", version])
+                .into_iter()
+                .flatten(),
+        );
+        let rig = &rig;
+        async move { rig.cli(&args).await }
+    };
+
+    let default = enrol("linux", None).await;
+    assert_eq!(default.code, 0, "{}", default.err);
+    assert!(
+        !default.out.contains("--version"),
+        "the host installs the Server's own: {}",
+        default.out
+    );
+    let older = enrol("linux", Some("0.5.0")).await;
+    assert_eq!(older.code, 0, "{}", older.err);
+    assert!(older.out.ends_with(" --version '0.5.0'\n"), "{}", older.out);
+
+    for (os, version, why) in [
+        (
+            "windows",
+            "0.5.0",
+            "0.5.0: no signed supervisor 0.5.0 for windows/amd64 in the package store".to_owned(),
+        ),
+        (
+            "linux",
+            "0.5.1",
+            "0.5.1: no signed supervisor 0.5.1 for linux/amd64 in the package store".to_owned(),
+        ),
+        (
+            "linux",
+            "0.4.0",
+            "0.4.0: older than 0.5.0, the oldest Client this Server installs".to_owned(),
+        ),
+        (
+            "linux",
+            "9.9.9",
+            format!("9.9.9: newer than this Server ({own})"),
+        ),
+        (
+            "linux",
+            "v0.5.0",
+            format!("v0.5.0: not a release, such as {own}"),
+        ),
+    ] {
+        let refused = enrol(os, Some(version)).await;
+        assert_eq!(refused.code, 1, "{version}");
+        assert_eq!(refused.out, "", "{version}");
+        assert_eq!(refused.err, format!("classis-server-cli: {why}\n"));
+    }
 }
 
 /// The configured `public_url`, prefix and all, reaches the printed command of the Server's own

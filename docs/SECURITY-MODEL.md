@@ -154,10 +154,13 @@ the press.
 
 **Installing the Client is a pre-enrolment surface, bounded by what the build
 fixes.** A host that holds no credential fetches the two install scripts and
-this build's Client archive on the Agent plane; what they serve is fixed by the
-Server's own build — two compiled-in scripts and one signed `supervisor`
-package — and never named by the caller, so the route leaks nothing of the
-fleet and every refusal is one identical `404`. On first install the trust is
+a Client archive on the Agent plane; what they serve is bounded by the Server's
+own build — two compiled-in scripts, and the signed `supervisor` package of
+its own release or of a release from `0.5.0` up to it, which the caller may
+name — so the routes leak nothing of the fleet beyond which of those releases
+the store holds, and every refusal is one identical `404`. An older release is
+no wider a surface: it is as signed as the current one, and the same archive
+is public on the project's releases. On first install the trust is
 the transport: the host fetched the script over TLS, verifying the Server
 against the trust it already holds (a preprovisioned CA or the system roots),
 at TLS 1.3 or, on Windows Server 2019, which offers none, at TLS 1.2, and

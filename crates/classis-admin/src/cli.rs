@@ -48,6 +48,10 @@ enum Tree {
         /// The base URL hosts reach the Server at, in place of the Server's `public_url`.
         #[arg(long, value_name = "BASE")]
         url: Option<String>,
+        /// The Client release to install, such as 0.5.0, in place of the Server's own: one the
+        /// Server's store holds signed, from the oldest it installs up to its own.
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
     },
 }
 
@@ -176,9 +180,23 @@ where
             os,
             with_key,
             url,
-        } => match server.ask(&Request::EnrolCommand { space, url }, err) {
-            Ok(Response::Enrol { endpoint, key }) => {
-                let command = render::install_command(&endpoint, &key, os.into());
+            version,
+        } => match server.ask(
+            &Request::EnrolCommand {
+                space,
+                os: Some(os.into()),
+                url,
+                version,
+            },
+            err,
+        ) {
+            Ok(Response::Enrol {
+                endpoint,
+                key,
+                version,
+            }) => {
+                let command =
+                    render::install_command(&endpoint, &key, os.into(), version.as_deref());
                 Ok(if with_key {
                     writeln!(out, "{key}").and_then(|()| writeln!(out, "{command}"))
                 } else {

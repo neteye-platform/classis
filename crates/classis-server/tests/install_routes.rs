@@ -206,12 +206,58 @@ async fn an_unsigned_client_archive_is_not_served() {
 }
 
 /// Another version's artifact, however well signed, is not this Server's Client — and the route
-/// cannot be pointed at it, since it takes no identity from the caller.
+/// without a version cannot be pointed at it, since it takes no identity from the caller.
 #[tokio::test]
 async fn no_other_identity_is_served() {
     let served = served().await;
     store_client(&served, "9.9.9", true).await;
     assert_eq!(status(&served, "/v1/install/linux/amd64").await, 404);
+}
+
+/// The route with a version serves the signed Client of an older release, from the oldest the
+/// Server installs, as it serves this build's own. A release older than that, one newer than this
+/// Server, or anything that is not a release is the same `404` however well signed, as is an
+/// unsigned entry.
+#[tokio::test]
+async fn an_older_release_is_served_by_its_version() {
+    let served = served().await;
+    let own = release();
+    for version in [own.as_str(), "0.5.0", "0.4.0", "9.9.9"] {
+        store_client(&served, version, true).await;
+    }
+    store_client(&served, "0.5.1", false).await;
+    for (version, answer) in [
+        (own.as_str(), 200),
+        ("0.5.0", 200),
+        ("0.4.0", 404),
+        ("9.9.9", 404),
+        ("0.5.1", 404),
+        ("0.5.2", 404),
+        ("v0.5.0", 404),
+        ("0.5.0+build", 404),
+        ("0.5.0-rc.1", 404),
+        ("..", 404),
+    ] {
+        assert_eq!(
+            status(&served, &format!("/v1/install/linux/amd64/{version}")).await,
+            answer,
+            "{version}"
+        );
+    }
+    let body = get(format!(
+        "http://{}/v1/install/linux/amd64/0.5.0",
+        served.addr
+    ))
+    .await
+    .bytes()
+    .await
+    .expect("body");
+    assert_eq!(&body[..], ARCHIVE);
+    assert_eq!(
+        status(&served, "/v1/install/windows/amd64/0.5.0").await,
+        404,
+        "a platform the release holds no artifact for"
+    );
 }
 
 /// Only the Linux and Windows targets of the release: any other token, macOS included, is the same
@@ -483,8 +529,12 @@ mod the_one_liner {
         recorder(&bin, "ln");
 
         let base = format!("http://{}", served.addr);
-        let command =
-            classis_admin::render::install_command(&base, &key, classis_admin::render::Os::Linux);
+        let command = classis_admin::render::install_command(
+            &base,
+            &key,
+            classis_admin::render::Os::Linux,
+            None,
+        );
         let log = dir.path().join("log");
         let child = tokio::process::Command::new("sh")
             .arg("-c")

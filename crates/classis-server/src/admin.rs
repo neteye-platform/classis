@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use classis_admin::agents::Agents;
 use classis_admin::protocol::{AgentRow, UpdateOutcome};
+use classis_admin::render::Os;
 use classis_admin::spaces::{Refusal, Spaces};
 
 use crate::enrolment::Enrolment;
@@ -98,6 +99,39 @@ impl Spaces for AdminSpaces {
             ));
         };
         Ok(url)
+    }
+
+    /// The Server's own release is not looked up: `--with-key` reads a key for a host enrolled by
+    /// hand, before any Client is uploaded, and a host that fetches a Client not uploaded yet is
+    /// answered `404` there. A version the operator names is checked here, before any host
+    /// fetches it.
+    fn client_version(
+        &self,
+        os: Option<Os>,
+        version: Option<&str>,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(version) = version else {
+            return Ok(None);
+        };
+        if let Some(why) = crate::api::unfit_client_version(version) {
+            return Err(Refusal(why));
+        }
+        let systems: &[&str] = match os {
+            Some(Os::Linux) => &["linux"],
+            Some(Os::Windows) => &["windows"],
+            None => &["linux", "windows"],
+        };
+        for os in systems {
+            for arch in crate::api::client_architectures(os) {
+                if !crate::api::client_offered(&self.state, version, os, arch) {
+                    return Err(Refusal(format!(
+                        "{version}: no signed supervisor {version} for {os}/{arch} in the package \
+                         store"
+                    )));
+                }
+            }
+        }
+        Ok(Some(version.to_owned()))
     }
 }
 

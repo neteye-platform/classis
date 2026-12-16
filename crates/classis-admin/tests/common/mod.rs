@@ -10,10 +10,14 @@ use std::sync::{Arc, Mutex};
 
 use classis_admin::agents::Agents;
 use classis_admin::protocol::{AgentRow, UpdateOutcome};
+use classis_admin::render::Os;
 use classis_admin::spaces::{Refusal, Spaces};
 use classis_admin::{cli, server};
 
 pub const ENDPOINT: &str = "https://neteye.example/neteye/classis/";
+
+/// The one release the in-memory `Spaces` refuses to install.
+pub const REFUSED_VERSION: &str = "0.0.1";
 
 #[derive(Default)]
 pub struct Fake(pub Mutex<HashMap<String, String>>);
@@ -138,6 +142,17 @@ impl Spaces for Fake {
 
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
         Ok(url.unwrap_or(ENDPOINT).to_owned())
+    }
+
+    fn client_version(
+        &self,
+        _os: Option<Os>,
+        version: Option<&str>,
+    ) -> Result<Option<String>, Refusal> {
+        match version {
+            Some(REFUSED_VERSION) => Err(Refusal(format!("{REFUSED_VERSION}: older than 0.5.0"))),
+            version => Ok(version.map(str::to_owned)),
+        }
     }
 }
 

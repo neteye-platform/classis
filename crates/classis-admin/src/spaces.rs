@@ -1,5 +1,6 @@
 //! The port the socket server answers through.
 
+use crate::render::Os;
 use std::fmt;
 
 /// Why the Server will not do what was asked, in words for the operator.
@@ -39,4 +40,14 @@ pub trait Spaces: Send + Sync + 'static {
     /// Server's own `public_url` otherwise. Refused when the given URL is unfit, or when neither
     /// is there.
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal>;
+
+    /// The Client release a host of `os` installs when the operator named `version`: `None` when
+    /// they named none, and the host then installs the Server's own. Refused when the Server does
+    /// not install the given version, or its store holds no signed Client of it for every build of
+    /// `os` (of every operating system when `os` is `None`).
+    fn client_version(
+        &self,
+        os: Option<Os>,
+        version: Option<&str>,
+    ) -> Result<Option<String>, Refusal>;
 }
