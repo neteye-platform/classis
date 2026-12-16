@@ -65,6 +65,15 @@ enum SpaceCommand {
         /// The Space's name.
         name: String,
     },
+    /// Delete a Space, its enrolment key and its Space Deployment. Refused while a host is
+    /// enrolled in it, unless `--revoke-hosts` is given.
+    Delete {
+        /// The Space's name.
+        name: String,
+        /// Revoke every host enrolled in the Space first, and forget every Agent of it.
+        #[arg(long)]
+        revoke_hosts: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -148,6 +157,19 @@ where
         },
         Tree::Space(SpaceCommand::RotateKey { name }) => {
             server.key(&Request::SpaceRotateKey { name }, out, err)
+        }
+        Tree::Space(SpaceCommand::Delete { name, revoke_hosts }) => {
+            let request = Request::SpaceDelete {
+                name: name.clone(),
+                revoke_hosts,
+            };
+            match server.ask(&request, err) {
+                Ok(Response::Deleted { revoked }) => Ok(revoked
+                    .iter()
+                    .try_for_each(|host| writeln!(out, "{host}: revoked"))
+                    .and_then(|()| writeln!(out, "{name}: deleted"))),
+                other => unexpected(other, err),
+            }
         }
         Tree::EnrolCommand {
             space,

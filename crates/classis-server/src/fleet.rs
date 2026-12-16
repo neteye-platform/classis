@@ -1384,10 +1384,29 @@ impl AppState {
     /// of revoking that host, whose credentials admit nothing any more, so none of its Agents can
     /// report again to be offered anything. Returns their identities, in no order.
     pub fn forget_host(&self, host: &str) -> Vec<InstanceUid> {
+        let uids = self.forget_where(|record| record.host.as_deref() == Some(host));
+        info!(host, agents = uids.len(), "the agents of a host forgotten");
+        uids
+    }
+
+    /// Forgets every Agent of the Space `space`, reporting or not: the fleet's half of deleting a
+    /// Space whose hosts were all revoked, including an Agent whose host's client was gone before.
+    /// Returns their identities, in no order.
+    pub fn forget_space(&self, space: &str) -> Vec<InstanceUid> {
+        let uids = self.forget_where(|record| record.space.as_deref() == Some(space));
+        info!(
+            space,
+            agents = uids.len(),
+            "the agents of a space forgotten"
+        );
+        uids
+    }
+
+    fn forget_where(&self, forgotten: impl Fn(&AgentRecord) -> bool) -> Vec<InstanceUid> {
         let mut fleet = self.fleet.lock().expect("fleet lock");
         let uids: Vec<InstanceUid> = fleet
             .iter()
-            .filter(|(_, record)| record.host.as_deref() == Some(host))
+            .filter(|(_, record)| forgotten(record))
             .map(|(uid, _)| *uid)
             .collect();
         for uid in &uids {
@@ -1397,7 +1416,6 @@ impl AppState {
         if !uids.is_empty() {
             self.push.send_modify(|rev| *rev += 1);
         }
-        info!(host, agents = uids.len(), "the agents of a host forgotten");
         uids
     }
 
@@ -2105,6 +2123,43 @@ impl AppState {
         Ok(created)
     }
 
+    /// Has `persist` delete the Space `space` together with its Space Deployment: `persist` is
+    /// given the Deployment's name, or `None` where this Server keeps no Space Deployment for it.
+    /// Refused while an Agent's assignment names the Space Deployment, as the deletion of any
+    /// Deployment is; the fleet lock is held across the check and the delete, so a rollout cannot
+    /// assign through it in between.
+    ///
+    /// # Errors
+    /// [`DeploymentError::Conflict`] while an assignment names the Space Deployment; what
+    /// `persist` answers is the inner result.
+    pub fn delete_space_deployment<T, E>(
+        &self,
+        space: &str,
+        persist: impl FnOnce(Option<&str>) -> Result<T, E>,
+    ) -> Result<Result<T, E>, DeploymentError> {
+        let name = deployments::space_deployment_name(space);
+        let Some(store) = self
+            .deployment_store()
+            .filter(|store| store.get(&name).is_some())
+        else {
+            return Ok(persist(None));
+        };
+        let fleet = self.fleet.lock().expect("fleet lock");
+        let pinning = self.agent_store.pinning(Pin::Deployment(&name));
+        if pinning > 0 {
+            return Err(DeploymentError::Conflict(format!(
+                "the Space Deployment {name:?} is pinned by the assignment of {pinning} Agent(s) \
+                 — delete the Space with --revoke-hosts, which forgets them"
+            )));
+        }
+        let deleted = store.delete_for_space(&name, |name| persist(Some(name)));
+        drop(fleet);
+        if deleted.is_ok() {
+            info!(space = %space, deployment = %name, "deleted the space with its space deployment");
+        }
+        Ok(deleted)
+    }
+
     /// Puts the newest Packages of the Package Repository into every Space Deployment, as at
     /// startup. It releases nothing: the Agents see the change as pending.
     ///
@@ -2199,7 +2254,8 @@ impl AppState {
         let store = self.deployment_store().ok_or(DeploymentError::NotFound)?;
         let fleet = self.fleet.lock().expect("fleet lock");
         if store.get(name).is_some_and(|deployment| deployment.managed) {
-            // The store's refusal, before the pins: a Space Deployment is never deleted at all.
+            // The store's refusal, before the pins: a Space Deployment goes only with its Space
+            // (`delete_space_deployment`).
             return store.delete(name);
         }
         let pinning = self.agent_store.pinning(Pin::Deployment(name));

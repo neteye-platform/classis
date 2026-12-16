@@ -80,6 +80,11 @@ impl Spaces for AdminSpaces {
             .map_err(refusal)
     }
 
+    fn delete(&self, name: &str, revoke_hosts: bool) -> Result<Vec<String>, Refusal> {
+        crate::spaces::delete_space(&self.state, &self.enrolment, name, revoke_hosts)
+            .map_err(refusal)
+    }
+
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
         if let Some(url) = url {
             crate::config::check_url_for_hosts("--url", url, &self.base_path).map_err(Refusal)?;

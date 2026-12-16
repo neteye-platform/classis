@@ -226,4 +226,16 @@ impl ClientStore for FsClientStore {
         }
         Ok(ClientRemoved::Removed { token })
     }
+
+    fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+        let index = self.index.lock().expect("clients lock");
+        let mut enrolled: Vec<String> = index
+            .clients
+            .values()
+            .filter(|client| client.space == space)
+            .map(|client| client.client_id.clone())
+            .collect();
+        enrolled.sort();
+        Ok(enrolled)
+    }
 }

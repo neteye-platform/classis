@@ -122,6 +122,20 @@ impl Spaces for Fake {
             .ok_or_else(|| missing(name))
     }
 
+    /// Every Space has two hosts, `<name>-h1` and `<name>-h2`, which `revoke_hosts` revokes.
+    fn delete(&self, name: &str, revoke_hosts: bool) -> Result<Vec<String>, Refusal> {
+        self.0
+            .lock()
+            .unwrap()
+            .remove(name)
+            .ok_or_else(|| missing(name))?;
+        Ok(if revoke_hosts {
+            vec![format!("{name}-h1"), format!("{name}-h2")]
+        } else {
+            Vec::new()
+        })
+    }
+
     fn endpoint(&self, url: Option<&str>) -> Result<String, Refusal> {
         Ok(url.unwrap_or(ENDPOINT).to_owned())
     }

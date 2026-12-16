@@ -18,6 +18,10 @@ its tag exists.
   client credentials admit nothing, ends its WebSocket sessions, and forgets
   every Agent of that host. Nothing happens on the machine; stop the Client
   there, or it keeps asking for a token and being refused.
+- **`classis-server-cli space delete <name> [--revoke-hosts]`** — deletes a
+  Space, its enrolment key and its Space Deployment together, and frees its
+  name. It is refused while a host is enrolled in the Space; `--revoke-hosts`
+  revokes each of them first and forgets every Agent of the Space.
 
 ### Changed
 

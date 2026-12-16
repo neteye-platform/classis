@@ -30,6 +30,11 @@ pub trait Spaces: Send + Sync + 'static {
     /// The current key of the Space `name`.
     fn key(&self, name: &str) -> Result<String, Refusal>;
 
+    /// Deletes the Space `name`, its key and its Space Deployment, and returns the `client_id` of
+    /// each host it revoked first, in order. Refused while a host is enrolled in it, unless
+    /// `revoke_hosts`: every host enrolled in it is then revoked, and every Agent of it forgotten.
+    fn delete(&self, name: &str, revoke_hosts: bool) -> Result<Vec<String>, Refusal>;
+
     /// The public endpoint hosts reach the Server at: `url` when the operator gave one, the
     /// Server's own `public_url` otherwise. Refused when the given URL is unfit, or when neither
     /// is there.

@@ -484,6 +484,22 @@ impl DeploymentStore {
         Ok(persisted)
     }
 
+    /// Deletes the Space Deployment `name`, which [`delete`](Self::delete) refuses, and has
+    /// `persist` delete it with its Space: `persist` alone writes, and the Deployment leaves the
+    /// store only when it succeeds.
+    pub fn delete_for_space<T, E>(
+        &self,
+        name: &str,
+        persist: impl FnOnce(&str) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut deployments = self.deployments.write().expect("deployments lock");
+        let persisted = persist(name);
+        if persisted.is_ok() {
+            deployments.remove(name);
+        }
+        persisted
+    }
+
     /// Puts `packages` into every Space Deployment in place of what each holds, and answers the
     /// names of those it changed. It releases nothing: the Agents see the change as pending.
     ///

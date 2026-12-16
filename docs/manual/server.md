@@ -935,7 +935,8 @@ enrolled at once.
 - **Reading the key, enrolling a host and restarting the Server never change
   it.** Only a rotation does. The old key then enrols nothing, and the hosts
   already enrolled keep their client and their token.
-- **`classis-server-cli` creates a Space, lists them, and rotates a key**, over
+- **`classis-server-cli` creates a Space, lists them, rotates a key, and
+  deletes a Space**, once no host is enrolled in it or after revoking them, over
   the operator's socket ([The operator's socket](#the-operators-socket)). No
   REST route does any of it. `create` and `rotate-key` print a new key, and
   `enrol-command` prints the current key of an existing Space (alone with
@@ -1300,7 +1301,8 @@ have a signature that verifies, so every Agent of the Space can take it.
 That releases nothing: the Agents show the new version as pending until a
 rollout act. Without a Package Repository, a Space Deployment holds no
 Package. A write to its Selector or its Packages, and its deletion, are
-refused `409`; its Configurations are yours, as on every Deployment, and so is
+refused `409`: it goes only with its Space (`space delete`). Its
+Configurations are yours, as on every Deployment, and so is
 its rollout. No Deployment that you create may take the prefix `space-`
 (`400`).
 
@@ -2155,11 +2157,25 @@ lab
 prod
 $ classis-server-cli space rotate-key lab
 cle1_lab_…
+$ classis-server-cli space delete prod
+prod: deleted
+$ classis-server-cli space delete lab --revoke-hosts
+0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091: revoked
+lab: deleted
 ```
 
 `create` prints the Space's new enrolment key and creates its
 [Space Deployment](#space-deployments), `list` one name per line,
 `rotate-key` the replacement; the old key enrols nothing from then on.
+`delete` deletes the Space, its key and its Space Deployment together, on
+PostgreSQL in one transaction, frees its name, and forgets every Agent left in
+the Space. It is refused while any host is enrolled in the Space, since a host
+whose Space is gone would still hold credentials that admit it.
+`--revoke-hosts` revokes each of them first, as
+[`agent revoke`](#agents-from-the-command-line) does, a host none of whose
+Agents ever reported included; it prints the `client_id` of each host it
+revoked, then the Space. Should it stop part way, the Space stands and the
+hosts revoked so far stay revoked: run it again to revoke the rest.
 `--socket <path>` names another socket and must name the one the Server's
 `admin_socket` names, since a relative path resolves against the working
 directory of whichever process reads it. In development, where

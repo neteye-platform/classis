@@ -152,6 +152,7 @@ fn describe(request: &Request) -> (&'static str, Option<String>, Option<String>)
         Request::SpaceCreate { name } => ("admin.space_create", Some(name.clone()), None),
         Request::SpaceList => ("admin.space_list", None, None),
         Request::SpaceRotateKey { name } => ("admin.space_rotate_key", Some(name.clone()), None),
+        Request::SpaceDelete { name, .. } => ("admin.space_delete", Some(name.clone()), None),
         Request::EnrolCommand { space, .. } => ("admin.enrol_command", Some(space.clone()), None),
         Request::AgentList { space } => ("admin.agent_list", space.clone(), None),
         Request::AgentUpdate { agent } => ("admin.agent_update", None, Some(agent.clone())),
@@ -167,6 +168,9 @@ async fn carry_out(request: Request, ports: Ports) -> Response {
         Request::SpaceRotateKey { name } => {
             spaces.rotate_key(&name).map(|key| Response::Key { key })
         }
+        Request::SpaceDelete { name, revoke_hosts } => spaces
+            .delete(&name, revoke_hosts)
+            .map(|revoked| Response::Deleted { revoked }),
         Request::EnrolCommand { space, url } => {
             spaces.endpoint(url.as_deref()).and_then(|endpoint| {
                 spaces

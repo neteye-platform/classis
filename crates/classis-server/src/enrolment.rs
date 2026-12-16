@@ -142,6 +142,14 @@ impl Enrolment {
         }
     }
 
+    /// The `client_id` of every host enrolled in the Space `space`, in order.
+    ///
+    /// # Errors
+    /// Returns an error when the clients cannot be read.
+    pub fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+        self.clients.enrolled_in(space)
+    }
+
     fn now_secs(&self) -> u64 {
         self.clock.now_ms() / 1000
     }
@@ -529,6 +537,9 @@ mod tests {
         fn remove(&self, client_id: &str) -> Result<ClientRemoved, String> {
             self.inner.remove(client_id)
         }
+        fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+            self.inner.enrolled_in(space)
+        }
     }
 
     fn new_client() -> NewClient {
@@ -627,6 +638,46 @@ mod tests {
             .expect("authorise")
             .expect("the key is current");
         enrolment.spaces().rotate("lab").expect("rotate");
+
+        assert!(enrolment
+            .register(&grant, new_client())
+            .expect("register")
+            .is_none());
+        assert_eq!(
+            crate::fs::FsClientStore::open(dir.path())
+                .expect("the clients")
+                .load()
+                .expect("load"),
+            []
+        );
+    }
+
+    /// A registration that judged its key current and finds its Space deleted when it comes to
+    /// store its client is refused, and stores nothing: the Space's name could otherwise enrol
+    /// into a Space that no longer is.
+    #[test]
+    fn a_registration_whose_space_was_deleted_meanwhile_stores_no_client() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        crate::fs::open_data_dir(dir.path(), true).expect("the data directory");
+        let clients = crate::fs::FsClientStore::open(dir.path()).expect("the clients");
+        let enrolment = enrolment_over(dir.path(), Box::new(clients));
+        let key = enrolment.spaces().create("lab").expect("a space");
+        let grant = enrolment
+            .authorise(&key)
+            .expect("authorise")
+            .expect("the key is current");
+        enrolment
+            .spaces()
+            .delete(
+                "lab",
+                || Ok(()),
+                |store| {
+                    store
+                        .delete("lab", None)
+                        .map_err(crate::spaces::SpaceError::Store)
+                },
+            )
+            .expect("delete");
 
         assert!(enrolment
             .register(&grant, new_client())

@@ -145,6 +145,13 @@ pub trait ClientStore: Send + Sync {
     /// # Errors
     /// Returns an error when the record cannot be deleted; the client then stands.
     fn remove(&self, client_id: &str) -> Result<ClientRemoved, String>;
+
+    /// The `client_id` of every client registered with the key of the Space `space`, spelt exactly
+    /// so, in order.
+    ///
+    /// # Errors
+    /// Returns an error when the store cannot be read.
+    fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String>;
 }
 
 #[cfg(test)]

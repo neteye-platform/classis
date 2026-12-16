@@ -24,6 +24,13 @@ pub enum Request {
     SpaceRotateKey {
         name: String,
     },
+    /// Deletes a Space in which no host is enrolled, or, with `revoke_hosts`, revokes the hosts
+    /// enrolled in it first.
+    SpaceDelete {
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        revoke_hosts: bool,
+    },
     EnrolCommand {
         space: String,
         /// The base URL hosts reach the Server at, in place of its `public_url`. Absent in a
@@ -89,5 +96,6 @@ pub enum Response {
     Agents { agents: Vec<AgentRow> },
     Update { outcome: UpdateOutcome },
     Revoked { agents: Vec<String> },
+    Deleted { revoked: Vec<String> },
     Refused { message: String },
 }

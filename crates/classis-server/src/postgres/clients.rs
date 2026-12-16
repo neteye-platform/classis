@@ -180,6 +180,21 @@ impl ClientStore for PgClientStore {
             Ok(ClientRemoved::Removed { token })
         })
     }
+
+    fn enrolled_in(&self, space: &str) -> Result<Vec<String>, String> {
+        let space = space.to_string();
+        self.database.run(move |pool| async move {
+            let client = client(&pool).await?;
+            let rows = client
+                .query(
+                    "SELECT client_id FROM clients WHERE space = $1 ORDER BY client_id",
+                    &[&space],
+                )
+                .await
+                .map_err(sql)?;
+            Ok(rows.iter().map(|row| row.get(0)).collect())
+        })
+    }
 }
 
 /// Adds one client inside the caller's transaction, or answers `false` when its identifier is
@@ -357,10 +372,18 @@ mod tests {
         );
         assert_eq!(store.remove(B).expect("again"), ClientRemoved::NoSuchClient);
         assert!(store.insert(&client(C, "lab", 3)).expect("insert"));
+        assert_eq!(store.enrolled_in("lab").expect("read"), [C]);
         assert_eq!(
             store.remove(C).expect("remove"),
             ClientRemoved::Removed { token: None }
         );
+        // Who is enrolled in a Space, by its name spelt exactly so.
+        assert!(
+            store.enrolled_in("lab").expect("read").is_empty(),
+            "none is left"
+        );
+        assert_eq!(store.enrolled_in("Prod_EU").expect("read"), [A]);
+        assert!(store.enrolled_in("prod_eu").expect("read").is_empty());
 
         let before = store.load().expect("load");
         assert_eq!(before.len(), 1);

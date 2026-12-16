@@ -147,6 +147,28 @@ impl Rig {
             .expect("the space exists")
             .to_string()
     }
+
+    /// Enrols the host `client_id` into the Space `space`, as `/v1/enrol` does with its key.
+    fn enrol_host(&self, client_id: &str, space: &str) {
+        use oauth_registration::server::{Metadata, NewClient, RegistrationStore as _};
+        let grant = self
+            .enrolment
+            .authorise(&self.key_of(space))
+            .expect("the spaces")
+            .expect("the key is current");
+        self.enrolment
+            .register(
+                &grant,
+                NewClient {
+                    client_id: client_id.to_owned(),
+                    client_secret_hash: [7; 32],
+                    client_id_issued_at: 1_790_000_000,
+                    metadata: Metadata::REGISTERED,
+                },
+            )
+            .expect("stored")
+            .expect("registered");
+    }
 }
 
 fn mode(path: &Path) -> u32 {
@@ -201,6 +223,148 @@ async fn space_create_creates_the_space_deployment_with_the_space() {
     let con = rig.cli(&["space", "create", "con"]).await;
     assert_eq!(con.code, 0, "{}", con.err);
     assert!(deployments.get("space-con").is_some_and(|d| d.managed));
+}
+
+/// `space delete` deletes the Space, its key and its Space Deployment, on disk too, and its old
+/// key enrols nothing; a Space in which a host is enrolled is refused, and kept whole, until that
+/// host is revoked; an unknown Space is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_deletes_the_space_and_its_space_deployment_once_no_host_is_enrolled() {
+    use oauth_registration::server::RegistrationStore as _;
+    let rig = rig();
+    for space in ["Prod_EU", "lab"] {
+        assert_eq!(rig.cli(&["space", "create", space]).await.code, 0);
+    }
+    let host = "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091";
+    rig.enrol_host(host, "lab");
+    let uid = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &uid, host, "lab");
+    let deployments = rig.state.deployment_store().expect("deliveries");
+    let data = rig._dir.path().join("data");
+
+    let refused = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(refused.code, 1);
+    assert_eq!(
+        refused.err,
+        "classis-server-cli: hosts are still enrolled in the space — delete it with \
+         --revoke-hosts to revoke them too\n"
+    );
+    assert!(deployments.get("space-lab").is_some());
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "Prod_EU\nlab\n");
+
+    let old_key = rig.key_of("Prod_EU");
+    let deleted = rig.cli(&["space", "delete", "Prod_EU"]).await;
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(deleted.out, "Prod_EU: deleted\n");
+    assert!(deployments.get("space-prod-eu").is_none());
+    assert!(!data.join("deployments/space-prod-eu.json").exists());
+    assert!(!data.join("spaces/prod_eu.json").exists());
+    assert!(
+        rig.enrolment
+            .authorise(&old_key)
+            .expect("the spaces")
+            .is_none(),
+        "the key of a deleted Space enrols nothing"
+    );
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "lab\n");
+    // The name is free again, Space Deployment and all.
+    assert_eq!(rig.cli(&["space", "create", "prod_eu"]).await.code, 0);
+    assert!(deployments.get("space-prod-eu").is_some());
+
+    let revoked = rig.cli(&["agent", "revoke", &uid.to_string()]).await;
+    assert_eq!(revoked.code, 0, "{}", revoked.err);
+    let now = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(now.code, 0, "{}", now.err);
+    assert!(deployments.get("space-lab").is_none());
+
+    let ghost = rig.cli(&["space", "delete", "ghost"]).await;
+    assert_eq!(ghost.code, 1);
+    assert_eq!(ghost.err, "classis-server-cli: no such space\n");
+}
+
+/// `space delete --revoke-hosts` revokes every host enrolled in the Space, one whose Agents never
+/// reported included, forgets every Agent of it, the pinned ones and one whose client was gone
+/// already among them, and deletes it. A host of another Space goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_revoke_hosts_revokes_every_host_of_the_space_and_forgets_its_agents() {
+    let rig = rig();
+    for space in ["lab", "prod"] {
+        assert_eq!(rig.cli(&["space", "create", space]).await.code, 0);
+    }
+    let (reporting, silent, elsewhere) = (
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8091",
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8092",
+        "0192f0c4-7b1e-7d2a-9c3b-4a5d6e7f8093",
+    );
+    rig.enrol_host(reporting, "lab");
+    rig.enrol_host(silent, "lab");
+    rig.enrol_host(elsewhere, "prod");
+    let (pinned, orphan, bystander) = (
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+        opamp::uid::InstanceUid::default(),
+    );
+    report_client_agent(&rig.state, &pinned, reporting, "lab");
+    report_client_agent(&rig.state, &orphan, "h-gone", "lab");
+    report_client_agent(&rig.state, &bystander, elsewhere, "prod");
+    rig.state
+        .save_configuration(
+            "base",
+            classis_server::configs::Revision {
+                body: "receivers: {}\n".to_string(),
+                role: String::new(),
+                service_name: support::AGENT_TYPE.to_string(),
+            },
+        )
+        .expect("save");
+    rig.state
+        .put_deployment_configuration("space-lab", "base")
+        .expect("its Configurations are the operator's");
+    let updated = rig.cli(&["agent", "update", "--space", "lab"]).await;
+    assert_eq!(updated.code, 0, "{}", updated.err);
+
+    let refused = rig.cli(&["space", "delete", "lab"]).await;
+    assert_eq!(refused.code, 1);
+    assert_eq!(rig.enrolment.enrolled_in("lab").expect("read").len(), 2);
+
+    let deleted = rig.cli(&["space", "delete", "lab", "--revoke-hosts"]).await;
+
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(
+        deleted.out,
+        format!("{reporting}: revoked\n{silent}: revoked\nlab: deleted\n")
+    );
+    assert_eq!(rig.state.host_of(&pinned), None);
+    assert_eq!(rig.state.host_of(&orphan), None);
+    assert_eq!(
+        rig.state.host_of(&bystander),
+        Some(Some(elsewhere.to_owned()))
+    );
+    assert!(rig.enrolment.enrolled_in("lab").expect("read").is_empty());
+    assert_eq!(
+        rig.enrolment.enrolled_in("prod").expect("read"),
+        [elsewhere]
+    );
+    let deployments = rig.state.deployment_store().expect("deliveries");
+    assert!(deployments.get("space-lab").is_none());
+    assert_eq!(rig.cli(&["space", "list"]).await.out, "prod\n");
+}
+
+/// `space delete` of a Space no host is enrolled in forgets what is left of its Agents, such as a
+/// report that landed after its host was revoked, so a Space created again with that name finds
+/// none of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn space_delete_forgets_the_agents_left_in_the_space() {
+    let rig = rig();
+    assert_eq!(rig.cli(&["space", "create", "lab"]).await.code, 0);
+    let left = opamp::uid::InstanceUid::default();
+    report_client_agent(&rig.state, &left, "h-gone", "lab");
+
+    let deleted = rig.cli(&["space", "delete", "lab"]).await;
+
+    assert_eq!(deleted.code, 0, "{}", deleted.err);
+    assert_eq!(deleted.out, "lab: deleted\n");
+    assert_eq!(rig.state.host_of(&left), None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

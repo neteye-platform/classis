@@ -359,7 +359,9 @@ cle1_lab_…
 ```
 
 The key is all it prints. `space list` prints the Space names, and
-`space rotate-key lab` replaces a key and prints the new one; `enrol-command`
+`space rotate-key lab` replaces a key and prints the new one, `space delete`
+deletes a Space no host is enrolled in (`--revoke-hosts` revokes them first);
+`enrol-command`
 prints the current key of an existing Space, so it can be read again by whoever
 the socket admits. No REST route does any of this. Whoever runs
 the CLI must be able to open the socket, so root or the Server's own account

@@ -387,6 +387,10 @@ are read from the directory.
 
 **A host joins and stays.** A Space in `spaces` has one enrolment key,
 `cle1_<space>_<secret>`, kept whole in the store so it can be read again.
+`space delete` removes a Space only while no client names it, under the
+rotation lock so that no registration lands in between, and its Space
+Deployment with it; `--revoke-hosts` first revokes, under that same lock, every
+client that names it, and forgets every Agent of the Space.
 `service install` registers the Client's service and starts nothing. `enrolment`
 on the host posts to `/v1/enrol` with the key as the bearer credential
 (RFC 7591); `Enrolment` on the Server judges the key against the Space's
@@ -487,7 +491,8 @@ that alters one edits its line here ([`AGENTS.md`
   only hashes of client secrets and tokens. It keeps each Space's enrolment key
   whole, so that the enrol command can be printed again later; a stored Space
   is therefore a secret, held in owner-only files or behind the database's
-  own access control. The CLI can rotate the key but cannot remove it.
+  own access control. The CLI rotates the key, and removes it only with its
+  Space, once no host is enrolled there or it has revoked them.
 - A host with no token yet installs the Client from the Server itself: two
   compiled-in install scripts and this build's signed `supervisor` archive, on
   the Agent plane outside bearer admission and rate-limited by peer address,
