@@ -13,7 +13,6 @@ use classis_server::admin::{bind, AdminAgents, AdminSpaces};
 use classis_server::clock::SystemClock;
 use classis_server::enrolment::Enrolment;
 use classis_server::fleet::{AppState, PackageOffering};
-use classis_server::throttle::{Limits, Throttle};
 use classis_server::Records;
 
 const NO_ENDPOINT: &str =
@@ -59,20 +58,8 @@ fn rig_under(public_url: Option<&str>, base_path: &str) -> Rig {
     let records = Records::Files(data.clone());
     let clock = Arc::new(SystemClock);
     let enrolment = Arc::new(
-        Enrolment::on(
-            &records,
-            oauth_token::server::Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(
-                Limits {
-                    max_failures: 10,
-                    window_secs: 60,
-                    backoff_secs: 300,
-                },
-                clock,
-            )),
-        )
-        .expect("the enrolment"),
+        Enrolment::on(&records, oauth_token::server::Lifetime::Never, clock)
+            .expect("the enrolment"),
     );
     let store = support::open_store(&data.join("packages"));
     let state = Arc::new(

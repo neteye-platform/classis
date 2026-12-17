@@ -181,10 +181,11 @@ module has no role.
   `server migrate`, and nothing in the running Server calls it.
 - **Server listeners** — both planes speak plain HTTP behind a reverse proxy
   that terminates TLS: `config` refuses `[tls]`, `[rest.tls]`, `[client_ca]` and
-  `[enrolment]` by name, and the peer a request is counted for is the right-most
-  `X-Forwarded-For` entry (the one the proxy writes), else the connection's
-  address. `listen` serves both planes on one handle with one drain and a
-  connection cap each.
+  `[enrolment]` by name, and the peer a request is counted for — by the Operator
+  plane's back-off, and by the rate of a request that names no host — is the
+  right-most `X-Forwarded-For` entry (the one the proxy writes), else the
+  connection's address. `listen` serves both planes on one handle with one drain
+  and a connection cap each.
 - **Server operator socket** — `admin` binds, on every Unix start, the socket
   `admin_socket` names, `/run/classis/admin.sock` by default, owner-only and
   beside the two planes: it creates missing parents owner-only, does not check
@@ -210,15 +211,15 @@ module has no role.
   and the `ClientStore`, so a Space's key and a client's secret are judged where
   the records are. It also tracks the WebSocket sessions admitted with each
   token and ends them, with close code 1008, when the token is replaced. The
-  core module `throttle` is the per-address back-off: `transport::back_off`
-  counts the refused authentications of the Agent plane's routes in one table,
-  and the Operator plane keeps its own. `api::install_router` merges the two
-  compiled-in install scripts and a Client archive onto the plane outside
-  `admit` — a host with no token yet fetches them — inside `back_off`; what
-  they hand out is bounded by the build, two scripts and the signed package of
-  this release or of an older one from `api::OLDEST_INSTALLED_CLIENT` up, so
-  they leak nothing of the fleet beyond which of those releases the store
-  holds, and every refusal is one identical `404`.
+  Agent plane backs off no address: `transport::log_refusals` around its routes
+  only logs the refused enrolments and token requests. The core module
+  `throttle` is the Operator plane's per-address back-off. `api::install_router`
+  merges the two compiled-in install scripts and a Client archive onto the
+  plane outside `admit` — a host with no token yet fetches them; what they hand
+  out is bounded by the build, two scripts and the signed package of this
+  release or of an older one from `api::OLDEST_INSTALLED_CLIENT` up, so they
+  leak nothing of the fleet beyond which of those releases the store holds, and
+  every refusal is one identical `404`.
   `agent_rate` holds the token
   buckets that bound how often a host, or a peer address where no host is named,
   is heard; `transport` takes a token for each message before the handler does
@@ -486,6 +487,10 @@ that alters one edits its line here ([`AGENTS.md`
 - The Server serves the Agent plane and the Operator plane in plain HTTP behind
   a TLS-terminating reverse proxy, and counts the peer by `X-Forwarded-For`.
   Connections, bodies and messages are bounded, and Agents are rate-limited.
+  Failed sign-ins back an address off on the Operator plane alone, whose Basic
+  password can be one a person chose: every credential of the Agent plane is
+  256 random bits, which no back-off protects further, and a back-off by
+  address would lock out every host behind the same proxy or NAT.
 - The Agent plane is served at the root, or under `base_path` when the proxy
   publishes it under a path, and every offered `download_url` starts with it;
   the Operator plane is never moved.

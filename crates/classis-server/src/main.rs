@@ -360,7 +360,6 @@ async fn main() {
         info!(database = %database.name(), "keeping the records in PostgreSQL");
     }
     let clock: Arc<dyn classis_server::fleet::Clock> = Arc::new(classis_server::clock::SystemClock);
-    let limits = config.admission_throttle.limits();
 
     let connection_offer = config
         .connection_offer
@@ -455,16 +454,11 @@ async fn main() {
         }
         classis_server::Records::Files(_) => None,
     };
-    // Enrolment and bearer admission of the Agent plane, counting its refusals in a
-    // table of its own, apart from the Operator plane's.
+    // Enrolment and bearer admission of the Agent plane.
     let enrolment = match classis_server::enrolment::Enrolment::on(
         &records,
         config.token_lifetime(),
         clock.clone(),
-        Arc::new(classis_server::throttle::Throttle::new(
-            limits,
-            clock.clone(),
-        )),
     ) {
         Ok(enrolment) => Arc::new(enrolment),
         Err(e) => {
@@ -531,7 +525,7 @@ async fn main() {
     {
         Ok(auth) => auth.map(|auth| {
             auth.with_throttle(Arc::new(classis_server::throttle::Throttle::new(
-                limits,
+                config.admission_throttle.limits(),
                 clock.clone(),
             )))
         }),

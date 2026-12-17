@@ -2482,9 +2482,8 @@ package download, and the Server admits it on that alone
 `error="invalid_token"` — the token was replaced, expired or never was one —
 makes the Client ask for a new token and reconnect. Any other `401` is logged as
 `admission failed` and retried with the usual backoff, so fixing it on either
-side needs no restart. A `429` means the Server is throttling this host's
-address after repeated refused attempts; fix the cause, and the back-off ends by
-itself.
+side needs no restart. The Server puts no address in back-off for refused
+attempts: a `429` on a connection comes from a proxy in front of it.
 
 **Reconnecting.** A dropped connection is retried with capped exponential
 backoff, and the Client honours the Server's `UNAVAILABLE` retry hints.
