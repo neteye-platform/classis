@@ -1,0 +1,14 @@
+misconfigurations:
+  - id: DS-0026
+    paths:
+      - packaging/container/Containerfile
+    statement: >-
+      Distroless Server image with no shell or HTTP client to run a probe; the
+      orchestrator probes /livez and /readyz.
+  - id: DS-0026
+    paths:
+      - packaging/container/build.Containerfile
+      - packaging/container/packages.Containerfile
+    statement: >-
+      Build environment and package carrier images: they run no service to
+      probe.
