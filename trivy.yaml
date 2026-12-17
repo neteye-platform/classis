@@ -3,3 +3,5 @@ scan:
   skip-files:
     # A fuzz seed, not a secret: a throwaway key no deployment holds (.semgrepignore says the same).
     - fuzz/seeds/pem/ec-key
+
+ignorefile: .trivyignore.yaml
