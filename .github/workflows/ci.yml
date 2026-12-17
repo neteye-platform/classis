@@ -39,7 +39,7 @@ jobs:
       # The test binary is built by the step above, so this adds the install and the wait alone.
       - name: Install and enrol through the enrol command
         timeout-minutes: 10
-        run: cargo test -p classis-agent --test install_e2e --locked -- --ignored --nocapture
+        run: cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact on_windows_the_enrol_command_installs_a_service_that_reports_healthy_over_tls --nocapture
 
   # The install script chooses TLS 1.3 from Windows build 20348 and TLS 1.2 below it. `client-windows`
   # runs that test on windows-latest, Windows Server 2025; this runs it on Windows Server 2022, the

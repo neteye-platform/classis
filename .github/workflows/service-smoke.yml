@@ -3,7 +3,9 @@ name: Service smoke
 # The one thing every other test stands in for: the machine's *real* service manager.
 # `crates/classis-agent/tests/service_smoke.rs` installs the Client as a system service, starts
 # it, kills its process, and asserts the manager brings it back — the restart a self-update depends
-# on and that no in-process stand-in can prove.
+# on and that no in-process stand-in can prove. `crates/classis-agent/tests/install_e2e.rs` installs
+# an older release through the enrol command an operator pastes, and has the fleet update it to this
+# build's Client under the same manager.
 #
 # Deliberately not on `push` or `pull_request`. It registers a system service, needs elevation, and
 # waits on timers; a merge must not hang on it, and a flake must not read as a broken change.
@@ -21,9 +23,9 @@ jobs:
   smoke:
     name: service smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Generous: the test waits out the restart delay several times over, and a hang should fail as
-    # a timeout rather than burn a runner hour.
-    timeout-minutes: 30
+    # Generous: the tests wait out the restart delay several times over and the update test builds a
+    # second Client, and a hang should fail as a timeout rather than burn a runner hour.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +46,9 @@ jobs:
         # upgrade makes one, and runs under the Client's account once the process account is
         # dropped. The run step needs `sudo -E` there, which the Windows runner does not (its shell
         # is already elevated).
-        os: [windows-latest, ubuntu-latest]
+        # Windows Server 2022 beside windows-latest (2025): the other Windows release a host runs
+        # the Client on with a hosted runner.
+        os: [windows-latest, windows-2022, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,7 +56,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Built as its own step so a compile failure is not reported as a smoke-test failure.
       - name: Build
-        run: cargo test -p classis-agent --test service_smoke --locked --no-run
+        run: cargo test -p classis-agent --test service_smoke --test install_e2e --locked --no-run
       - name: Install, start, kill, restart, stop, uninstall
         if: runner.os == 'Windows'
         run: cargo test -p classis-agent --test service_smoke --locked -- --ignored --nocapture --test-threads=1
@@ -73,3 +77,11 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" cargo test -p classis-agent --lib --locked -- --exact \
             supervisor::channel::tests::a_purge_follows_the_clients_links_above_the_root_and_not_the_services
+      # An older release installed by the enrol command with `-Version`/`--version`, updated by the
+      # fleet to this build's Client: the service manager has to start the new version.
+      - name: Install an older release and update it
+        if: runner.os == 'Windows'
+        run: cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture
+      - name: Install an older release and update it
+        if: runner.os == 'Linux'
+        run: sudo -E env "PATH=$PATH" cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture
