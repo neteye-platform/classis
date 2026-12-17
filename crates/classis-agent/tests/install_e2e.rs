@@ -92,10 +92,14 @@ fn this_host() -> Platform {
 
 /// Runs a PowerShell script file with `env` set, the way the operator's elevated console would run
 /// what they paste.
+///
+/// `PSModulePath` is dropped: run from PowerShell 7, as the CI steps are, it names PowerShell 7's
+/// modules, which Windows PowerShell then loads in place of its own and loses the `Cert:` drive.
 #[cfg(windows)]
 fn powershell_file(script: &Path, env: &[(&str, &Path)]) -> Output {
     let mut command = Command::new("powershell.exe");
     command
+        .env_remove("PSModulePath")
         .args([
             "-NoProfile",
             "-NonInteractive",

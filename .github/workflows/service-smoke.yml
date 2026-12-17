@@ -82,7 +82,11 @@ jobs:
       # failed smoke step too, so one failure does not hide the other's result.
       - name: Install an older release and update it
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture
+        run: >-
+          cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact --nocapture
+          an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet
       - name: Install an older release and update it
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: sudo -E env "PATH=$PATH" cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture
+        run: >-
+          sudo -E env "PATH=$PATH" cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact --nocapture
+          an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet
