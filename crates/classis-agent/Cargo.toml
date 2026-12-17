@@ -172,3 +172,6 @@ rustls.workspace = true
 # which it admits by the bearer token the Server issued it: no test serves the Agent plane
 # without admission.
 classis-server = { path = "../classis-server" }
+# The install tests paste the enrol command `classis-server-cli` prints, built by the same
+# function. Already in the tree through `classis-server`.
+classis-admin.workspace = true

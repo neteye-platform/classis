@@ -270,3 +270,177 @@ pub fn server_verifier() -> classis_server::config::RootsVerifier {
         .expect("test roots"),
     )
 }
+
+/// The version a Client binary reports for itself (baked in at build time). A package of it must
+/// be offered under exactly this version, because the staged binary's self-check compares the two.
+#[allow(dead_code)] // each integration-test binary uses a different subset of this support
+pub fn version_of(binary: &std::path::Path) -> String {
+    let output = std::process::Command::new(binary)
+        .arg("--version")
+        .output()
+        .expect("run --version");
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace()
+        .last()
+        .expect("a version in the output")
+        .to_string()
+}
+
+/// A `file://` URL for a local path, spelled the way git wants it on every platform.
+///
+/// `file://` rather than a plain path, for two reasons that only bite in CI: git ignores `--depth`
+/// on a local path, and it refuses the local-clone optimisation against a *shallow* source — which
+/// is what `actions/checkout` leaves behind at its default depth of one. Windows then needs the
+/// spelling fixed twice over: canonicalisation there yields an extended-length path (`\\?\C:\…`)
+/// and native separators, and neither belongs in a URL. Getting this wrong is what `exit code: 128`
+/// on the Windows runner looked like, so the shape is pinned by a test that runs everywhere.
+#[allow(dead_code)] // each integration-test binary uses a different subset of this support
+pub fn file_url(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    let text = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    // `file://` plus a path that already starts with `/` gives the three slashes a URL needs; a
+    // Windows path starts with its drive letter and has to be given the third.
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
+    }
+}
+
+/// A Client binary built as `version` with the override the build script documents
+/// (`OPAMP_PRODUCT_VERSION`), and its version as an operator would type it — another release of the
+/// Client than the one under test, which an update needs on one side or the other.
+///
+/// It is built from a **tagless clone** of this repository rather than from the checkout itself,
+/// and that is the whole reason a clone appears in a test: `build.rs` refuses a build whose
+/// `OPAMP_PRODUCT_VERSION` disagrees with a release tag on HEAD (the drift rule), so this
+/// helper broke on precisely the commits a release is cut from. The clone carries no tags, so the
+/// override is the only version statement there is and the build is an ordinary `-dev` one.
+///
+/// What that costs: the artifact is built from the **committed** state. Uncommitted changes to the
+/// Client are in the binary under test but not in the one built here, which for what these tests
+/// assert — a program that self-checks at the offered version, comes up, and reports `Installed` —
+/// is a difference that does not show. Cheap after the first run: the clone is refreshed to HEAD
+/// and both it and its target directory are kept under `CARGO_TARGET_TMPDIR`, without debug info.
+#[allow(dead_code)] // each integration-test binary uses a different subset of this support
+pub fn client_built_as(version: &str) -> (std::path::PathBuf, String) {
+    use std::path::Path;
+    use std::process::Command;
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("client-{version}"));
+    let checkout = root.join("checkout");
+    let target = root.join("target");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the workspace root resolves");
+    let url = file_url(&workspace);
+
+    let git = |args: &[&str], what: &str| {
+        let out = Command::new("git")
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run git to {what}: {e}"));
+        // stderr, not just the code: this runs on two platforms in CI, where `exit code:
+        // 128` on its own says nothing about which of them git objected to.
+        assert!(
+            out.status.success(),
+            "cannot {what}: {}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    };
+    // A clone that did not finish leaves a directory git will not clone into again ("already
+    // exists and is not an empty directory") while `Cargo.toml` is still missing, so the two
+    // branches below cannot be chosen by the presence of a file the reuse path needs. Ask
+    // instead whether there is a repository to fetch into, and clear anything else out of the
+    // way -- `target/` survives between CI runs, which is what makes a half-written clone here
+    // outlive the run that abandoned it.
+    let reusable = checkout.join(".git").exists() && checkout.join("Cargo.toml").exists();
+    if !reusable && checkout.exists() {
+        std::fs::remove_dir_all(&checkout).expect("clear an unusable checkout");
+    }
+    if reusable {
+        // Kept between runs, so it has to follow HEAD rather than stay where it was cloned.
+        let dir = checkout.to_string_lossy().to_string();
+        git(
+            &[
+                "-C",
+                &dir,
+                "fetch",
+                "--no-tags",
+                "--depth",
+                "1",
+                &url,
+                "HEAD",
+            ],
+            "fetch the sources to build another Client from",
+        );
+        git(
+            &["-C", &dir, "reset", "--hard", "FETCH_HEAD"],
+            "move the other Client's sources to HEAD",
+        );
+    } else {
+        std::fs::create_dir_all(&root).expect("create the build directory");
+        git(
+            &[
+                "clone",
+                "--no-tags",
+                "--depth",
+                "1",
+                &url,
+                &checkout.to_string_lossy(),
+            ],
+            "clone the sources to build another Client from",
+        );
+    }
+
+    // `--no-tags` is the intent; this is the guarantee. The whole point of the clone is a HEAD
+    // no release tag points at, and a tag that arrived anyway — by a git that copies refs
+    // on a local optimisation, or by a source whose refs moved — would put the drift rule back
+    // in the way with a message nobody would connect to this helper.
+    let dir = checkout.to_string_lossy().to_string();
+    let listed = Command::new("git")
+        .args(["-C", &dir, "tag", "-l"])
+        .output()
+        .expect("list the clone's tags");
+    for tag in String::from_utf8_lossy(&listed.stdout).lines() {
+        let tag = tag.trim();
+        if !tag.is_empty() {
+            git(&["-C", &dir, "tag", "-d", tag], "drop a tag from the clone");
+        }
+    }
+
+    let release = !cfg!(debug_assertions);
+    let mut build = Command::new(env!("CARGO"));
+    build
+        .current_dir(&checkout)
+        .args(["build", "-p", "classis-agent", "--bin", "supervisor"])
+        .env("OPAMP_PRODUCT_VERSION", version)
+        .env("CARGO_TARGET_DIR", &target)
+        // Nothing here is debugged; the binary only has to run and to say what it is.
+        .env("CARGO_PROFILE_DEV_DEBUG", "0");
+    if release {
+        build.arg("--release");
+    }
+    let status = build.status().expect("run cargo");
+    assert!(
+        status.success(),
+        "building the Client {version} failed: {status}"
+    );
+
+    let binary = target
+        .join(if release { "release" } else { "debug" })
+        .join(classis_agent::service::layout::BINARY_FILENAME);
+    let full = version_of(&binary);
+    let identity = classis_core::version::identity(&full)
+        .unwrap_or_else(|| panic!("{full:?} is not a version"))
+        .to_string();
+    assert!(
+        identity.starts_with(version),
+        "the override did not reach the build: {full:?}"
+    );
+    (binary, identity)
+}
