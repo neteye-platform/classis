@@ -22,7 +22,7 @@
 #
 # The base is `busybox` for its `cp`, and for nothing else. The tag is named for the reader and the
 # digest is what is pulled; a new digest arrives by a reviewed commit.
-FROM busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+FROM busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 
 # The release passes its version and commit; a local build says what it is.
 ARG VERSION=dev

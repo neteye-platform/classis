@@ -41,14 +41,14 @@ set -euo pipefail
 # RHEL and SLES ship images that boot systemd (ubi-init, bci-init); Debian and Ubuntu do not, and
 # get systemd installed, as every real host of theirs already has it.
 OS_IMAGES=(
-  "rhel8       rhel    registry.access.redhat.com/ubi8/ubi-init:latest@sha256:c7ddbecd8a0af1f3defb0355439d4918527e967452d93e8f896840fbc1facdcd"
-  "rhel9       rhel    registry.access.redhat.com/ubi9/ubi-init:latest@sha256:59a4e5743ba696e9ddd7a3fbc7bc87b2eb55350266d4a03b8516efe6ceedf95b"
+  "rhel8       rhel    registry.access.redhat.com/ubi8/ubi-init:latest@sha256:0dbb1042947775eacd17b3179bfc80f56305435f875680b975d02d80b8c62be9"
+  "rhel9       rhel    registry.access.redhat.com/ubi9/ubi-init:latest@sha256:f2fb043d31bc948a9f11f2730ea2fcf399cbf124c283972d7b393fefb204644e"
   "rhel10      rhel    registry.access.redhat.com/ubi10/ubi-init:latest@sha256:db1ae210ea0bc0a5f54064c294df84056b1a54abbe5afd9bc6fd85a9fb08cee7"
   "debian12    debian  docker.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75"
   "debian13    debian  docker.io/library/debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
-  "sles15.7    sles    registry.suse.com/bci/bci-init:15.7@sha256:caf974f0f7544a6ee43647d01fd700f32560660c68f98c1c5d3d40cdb2f89d04"
-  "sles16      sles    registry.suse.com/bci/bci-init:16.0@sha256:3b3954093fec896485b0a36d1343d763de2e98518d44df24ca0ce6d7c48fac60"
-  "ubuntu24.04 debian  docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+  "sles15.7    sles    registry.suse.com/bci/bci-init:15.7@sha256:ab9030527a6ad66a8de2aee64190374bd7c392582cffad07c19c1e0f00c06289"
+  "sles16      sles    registry.suse.com/bci/bci-init:16.0@sha256:4ff72f3885b9073a9216ce3b2a0d0254a45de721bb6813c1c36376ba3a533575"
+  "ubuntu24.04 debian  docker.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18"
   "ubuntu26.04 debian  docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 )
 PROXY_IMAGE="docker.io/library/nginx:1.29@sha256:1881968aff6f7cdcc4b888c00a11f4ce241ad7ec957e0cb4a9e19e93a3ff87ea"
