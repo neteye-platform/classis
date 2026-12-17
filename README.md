@@ -448,8 +448,9 @@ and Windows. The test is
 `crates/classis-agent/tests/service_smoke.rs`; it is `#[ignore]`d, so an ordinary
 `cargo test` never installs anything. The same workflow runs
 `crates/classis-agent/tests/install_e2e.rs` on Linux, Windows Server 2025 and
-2022: the enrol command an operator pastes installs the oldest release the
-Server serves, and the fleet updates it to the Server's own Client. The first
+2022: the enrol command an operator pastes installs a Client numbered as the
+oldest release the Server serves, and the fleet updates it to the Server's own
+Client. The first
 install of that file, on Windows over TLS with a test CA in the machine's
 trust, runs on every pull request in the `client-windows` job.
 

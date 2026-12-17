@@ -78,10 +78,11 @@ jobs:
           sudo -E env "PATH=$PATH" cargo test -p classis-agent --lib --locked -- --exact \
             supervisor::channel::tests::a_purge_follows_the_clients_links_above_the_root_and_not_the_services
       # An older release installed by the enrol command with `-Version`/`--version`, updated by the
-      # fleet to this build's Client: the service manager has to start the new version.
+      # fleet to this build's Client: the service manager has to start the new version. Run after a
+      # failed smoke step too, so one failure does not hide the other's result.
       - name: Install an older release and update it
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture
       - name: Install an older release and update it
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: sudo -E env "PATH=$PATH" cargo test -p classis-agent --test install_e2e --locked -- --ignored --exact an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet --nocapture

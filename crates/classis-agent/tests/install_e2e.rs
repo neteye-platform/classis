@@ -17,24 +17,27 @@
 //!   store, because the install relaxes no check: the script's fetch under the TLS version its
 //!   `Set-Tls` picks, `enrol` and the service all verify against the machine's trust.
 //! - **Windows and Linux, an older release and the update** — `-Version`/`--version` installs a
-//!   Client older than the Server's, and the fleet then updates it to the Server's own through a
-//!   rollout, under the real service manager: the Client stages the new version, exits, and the SCM
+//!   Client numbered as an older release than the Server's (this commit's code, built under that
+//!   number: what is tested is the route by version and the update, not compatibility with the
+//!   real old release), and the fleet then updates it to the Server's own through a rollout, under the real service manager: the Client stages the new version, exits, and the SCM
 //!   or systemd has to start it again for it to report `Installed`. Run weekly by the
 //!   `service-smoke` workflow, since it builds a second Client first. Over loopback plaintext, which
 //!   both scripts allow for `127.0.0.1`: TLS is the first test's.
 //!
 //! **Ignored by default**: they register the `classis` service and write its directories, and the
 //! first adds a CA to the machine's trust, so they need an Administrator or root and change the
-//! machine. Run them only on a host you are willing to have the service installed on, one at a
-//! time, from an elevated shell (`sudo -E` on Linux):
+//! machine. Run them only on a host you are willing to have the service installed on, from an
+//! elevated shell (`sudo -E` on Linux), in a debug build — the update needs the debug-only test
+//! Package Root:
 //!
 //! ```console
-//! cargo test -p classis-agent --test install_e2e -- --ignored --nocapture --test-threads=1
+//! cargo test -p classis-agent --test install_e2e -- --ignored --nocapture
 //! ```
 //!
-//! What they add is removed however they end: the service, the CA, the test Package Root given to
-//! the service, and the Client's directories unless they were there before. On Linux the `classis`
-//! account `install.sh` creates stays.
+//! They refuse a host that already has the service, the Client's directories or its `PATH` link,
+//! and remove what they add when they end, by failure too: the service, the CA, the test Package
+//! Root given to the service, and the Client's directories. A run killed outright leaves them to
+//! remove by hand. On Linux the `classis` account `install.sh` creates stays.
 #![cfg(any(windows, target_os = "linux"))]
 
 mod common;
@@ -129,14 +132,14 @@ fn paste(dir: &Path, command: &str) -> Output {
 }
 
 /// Removes what the install put on the machine, however the test ends: the service, the test
-/// Package Root given to it, and the Client's directories (and on Linux its `PATH` link) where
-/// this test is what created them.
+/// Package Root given to it, and the Client's directories (and on Linux its `PATH` link).
 struct Installed {
     created: Vec<PathBuf>,
 }
 
 impl Installed {
-    /// What the install will create, noted before it runs.
+    /// What the install will create, refused if any of it is there already: a host's own
+    /// install, or what a killed run left, is not this test's to overwrite or remove.
     fn before() -> Installed {
         let mut paths = vec![default_root(ServiceLevel::System).expect("the data root")];
         let layout = default_layout_root(ServiceLevel::System).expect("the layout root");
@@ -145,12 +148,14 @@ impl Installed {
         }
         #[cfg(target_os = "linux")]
         paths.extend([PathBuf::from("/usr/bin/classis"), dropin_dir()]);
-        Installed {
-            created: paths
-                .into_iter()
-                .filter(|path| std::fs::symlink_metadata(path).is_err())
-                .collect(),
+        for path in &paths {
+            assert!(
+                std::fs::symlink_metadata(path).is_err(),
+                "{} exists already — remove it before running this",
+                path.display()
+            );
         }
+        Installed { created: paths }
     }
 }
 
@@ -189,7 +194,6 @@ fn client_archive(program: &Path) -> Vec<u8> {
     let mut header = tar::Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o755);
-    header.set_cksum();
     builder
         .append_data(&mut header, BINARY_FILENAME, bytes.as_slice())
         .expect("pack the Client");
@@ -384,11 +388,18 @@ impl Drop for TrustedCa {
     fn drop(&mut self) {
         let script = self.dir.join("remove-ca.ps1");
         let body = format!(
-            "Remove-Item -LiteralPath 'Cert:\\LocalMachine\\Root\\{}'\n",
+            "$ErrorActionPreference = 'Stop'\n\
+             Remove-Item -LiteralPath 'Cert:\\LocalMachine\\Root\\{}'\n",
             self.thumbprint
         );
-        if std::fs::write(&script, body).is_ok() {
-            let _ = powershell_file(&script, &[]);
+        let removed = std::fs::write(&script, body)
+            .map(|()| powershell_file(&script, &[]))
+            .map(|out| out.status.success());
+        if !matches!(removed, Ok(true)) {
+            eprintln!(
+                "warning: the test CA {} is still trusted in Cert:\\LocalMachine\\Root — remove it by hand",
+                self.thumbprint
+            );
         }
     }
 }
@@ -529,9 +540,15 @@ fn give_the_service_the_test_root(dir: &Path) {
     #[cfg(target_os = "linux")]
     {
         let _ = dir;
+        use std::os::unix::fs::PermissionsExt as _;
         let dropin = dropin_dir();
         std::fs::create_dir_all(&dropin).expect("the drop-in directory");
         let root = common::package_root_file(&dropin);
+        // Readable by the service's account whatever the umask of the shell that runs this.
+        for (path, mode) in [(&dropin, 0o755), (&root, 0o644)] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .expect("make the test Root readable");
+        }
         std::fs::write(
             dropin.join("test-package-root.conf"),
             format!(
@@ -554,9 +571,13 @@ fn give_the_service_the_test_root(dir: &Path) {
 /// An older release installed by the enrol command with `-Version`, then updated by the fleet to
 /// the Server's own Client through a rollout: the service manager restarts the Client into the new
 /// version, which reports it `Installed`.
+/// Verifies: G-11
 #[test]
 #[ignore = "installs the classis service and builds a second Client; run with --ignored in the service-smoke workflow"]
 fn an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet() {
+    if !cfg!(debug_assertions) {
+        panic!("a release build ignores the test Package Root the update is signed by: run this in a debug build");
+    }
     let _serial = one_at_a_time();
     refuse_an_installed_service();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -604,12 +625,16 @@ fn an_older_release_installed_by_the_enrol_command_is_updated_by_the_fleet() {
     deployments
         .put_package("stable", &newer, true)
         .expect("the Server's Client into the ring");
-    // The Agent has to be known again after the restart before the rollout reaches it.
+    // Retried until it reaches the Agent: one restarted a moment ago may not be fitted yet.
     let deadline = Instant::now() + REPORTED_WITHIN;
-    while state.rollout_deployment("stable").unwrap_or(0) == 0 {
+    loop {
+        let rolled = state.rollout_deployment("stable");
+        if matches!(rolled, Ok(reached) if reached > 0) {
+            break;
+        }
         assert!(
             Instant::now() < deadline,
-            "the rollout reached no Agent{}",
+            "the rollout reached no Agent: {rolled:?}{}",
             diagnosis(&state)
         );
         std::thread::sleep(Duration::from_millis(500));

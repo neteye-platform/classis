@@ -17,9 +17,9 @@ permissions:
 
 jobs:
   # The client carries platform-specific service paths (the Windows SCM shim) that a Linux-only
-  # lint never compiles. Keep them honest: clippy and tests on the real platform. Actual service
-  # registration still needs the manual smoke checklist (README.md → "Running as an OS service")
-  # — CI runners cannot exercise systemd/SCM.
+  # lint never compiles. Keep them honest: clippy and tests on the real platform, and one install
+  # under the real SCM through the enrol command. What a runner cannot do — a boot, a long run — is
+  # the manual checklist's (README.md → "Running as an OS service").
   #
   # classis-tools too: the release packs every Client archive with `classisctl`, Windows
   # included.
