@@ -30,7 +30,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$Base = ''
 # Whether -Version was given at all: an empty one is refused, as install.sh refuses it, not taken
 # for none.
 $VersionGiven = $PSBoundParameters.ContainsKey('Version')
@@ -66,6 +65,8 @@ function Set-Tls {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
 }
 
+# Returns the base URL rather than setting `$script:Base`: the enrol command runs this file as a
+# scriptblock, which has no script scope of its own, so `$script:` would name the caller's.
 function Assert-Url {
     if (-not $Url) { Stop-Install '-Url is required' }
     $parsed = $null
@@ -86,7 +87,7 @@ function Assert-Url {
     if ($parsed.Scheme -eq 'http' -and $hostName -notin @('127.0.0.1', '::1')) {
         Stop-Install "${Url}: plaintext is for 127.0.0.1 and ::1 alone - use https://"
     }
-    $script:Base = $Url.TrimEnd('/')
+    $Url.TrimEnd('/')
 }
 
 # The key's own alphabet: `cle1_<space>_<secret>`, letters, digits, `-` and `_`
@@ -162,7 +163,7 @@ function Expand-Client {
 }
 
 Assert-Elevated
-Assert-Url
+$Base = Assert-Url
 Assert-Key
 $segment = Get-VersionSegment
 Require-Tool 'tar.exe'
