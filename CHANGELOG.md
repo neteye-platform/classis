@@ -11,6 +11,17 @@ its tag exists.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Agent plane puts no address in back-off.** A refused enrolment, token
+  request, OpAMP request or download no longer counts against the peer's
+  address, and no request of the Agent plane is answered `429` for earlier
+  refusals: hosts behind one proxy or one NAT are no longer locked out together
+  by a few refused ones. `[admission_throttle]` keeps its name and keys and now
+  bounds failed sign-ins on the Operator plane alone; nothing has to be edited.
+  A `429` to an enrolment or an OpAMP connection now comes from a proxy in front
+  of the Server.
+
 ## [0.7.0]
 
 ### Added

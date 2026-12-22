@@ -1,4 +1,4 @@
-//! Repeated admission failures from one peer address are throttled.
+//! Repeated sign-in failures from one peer address are throttled, on the Operator plane.
 //!
 //! Every `401` counts as a failure of the peer's IP address. A peer with `max_failures` failures
 //! within `window_secs` is in back-off for `backoff_secs`, and is answered before anything else is
