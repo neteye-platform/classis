@@ -66,9 +66,7 @@ pub(crate) const IMPORT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// The advisory lock's connection sits idle, so only the database's backend notices a Server
 /// that vanished without closing it, and the lock goes with the backend: about a minute here,
 /// against the two hours of the database's own default. The figures are twice the Server's own
-/// ([`KEEPALIVES_IDLE`] and its siblings), so that a Server cut off from the database normally
-/// finds its lock connection dead, and stops, before the database frees the lock for another
-/// Server. Only normally: the two clocks run on different hosts and nothing orders them.
+/// ([`KEEPALIVES_IDLE`] and its siblings), so the Server normally ends its side first.
 const SESSION_TIMEOUTS: &str = "-c statement_timeout=10s -c lock_timeout=5s \
                                 -c idle_in_transaction_session_timeout=60s \
                                 -c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 \
@@ -1039,8 +1037,7 @@ mod tests {
         );
     }
 
-    /// The Server gives up on its side of a connection sooner than the database does on its own,
-    /// so a Server cut off normally stops before another may take the lock.
+    /// The Server gives up on its side of a connection sooner than the database does on its own.
     #[test]
     fn the_server_gives_up_on_a_connection_before_the_database_does() {
         let pg = pg_config(&config("db.example", true), "secret", None);

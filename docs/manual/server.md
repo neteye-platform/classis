@@ -502,8 +502,8 @@ the database for the same on its side of every connection, at twice the figures,
 so the database drops the connection of a Server that is gone — and with it the
 Server's lock, which a replacement waits for — within about a minute, not after
 the two hours of the database's own default. The figures are those of the
-Linux kernel's timers on both hosts: a network that drops packets in one
-direction only, or a host that stalls, can stretch them.
+Linux kernel's timers on both hosts, and a network that drops packets in one
+direction only can stretch them.
 
 The role needs the right to create tables in its default schema: at every start
 the Server applies the migrations of its schema the database has not yet seen,
@@ -532,12 +532,8 @@ once the old one has stopped, and then stops, naming the database. The lock
 lives on a connection of its own; when that connection ends while the Server
 runs — the database restarted, the session was ended, the host is gone — the
 lock is gone with it, and the Server logs an error naming the database and exits
-with status 1. The Server stops sooner than the database frees the lock in the
-usual case, a host or a network that is gone, but nothing orders the two clocks:
-the database does not refuse the writes of a Server that lost its lock on a
-connection of its own while its other connections still work, for the time it
-takes the Server to notice. An orchestrator restarts it; it then waits for the
-lock as above.
+with status 1, so it never writes beside a second Server. An orchestrator
+restarts it; it then waits for the lock as above.
 
 With `"postgres"`, `data_dir` holds the artifacts (`blobs/`) with the filesystem
 blob store, and nothing else. A record of
