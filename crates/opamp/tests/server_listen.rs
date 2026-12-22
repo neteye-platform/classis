@@ -154,7 +154,7 @@ async fn a_tls_connection_that_sends_nothing_after_the_handshake_is_hung_up_on()
         roots.add(cert).expect("anchor");
     }
     let config = std::sync::Arc::new(
-        rustls::ClientConfig::builder()
+        opamp::tls::client_builder()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     );
