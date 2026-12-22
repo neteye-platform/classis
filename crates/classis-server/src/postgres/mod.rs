@@ -59,23 +59,28 @@ pub(crate) const PER_RECORD: Duration = Duration::from_millis(20);
 pub(crate) const IMPORT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// The database's own bounds, set on every connection: a statement, a wait for a lock, a
-/// transaction left open by a client that went away, and the database's own TCP keepalives on
-/// the connection. A statement of the Server touches a few rows; one that runs longer is stuck.
-/// The keepalives here are the database's half of [`KEEPALIVES_IDLE`] and its siblings: the
-/// advisory lock's connection sits idle, so only the database's backend notices a Server that
-/// vanished without closing it, and the lock goes with the backend. They must equal those
-/// constants (a test checks it); the database's own default is two hours.
+/// transaction left open by a client that went away, and the database's own TCP keepalives and
+/// user timeout on the connection. A statement of the Server touches a few rows; one that runs
+/// longer is stuck.
+///
+/// The advisory lock's connection sits idle, so only the database's backend notices a Server
+/// that vanished without closing it, and the lock goes with the backend: about a minute here,
+/// against the two hours of the database's own default. The figures are twice the Server's own
+/// ([`KEEPALIVES_IDLE`] and its siblings), so that a Server cut off from the database normally
+/// finds its lock connection dead, and stops, before the database frees the lock for another
+/// Server. Only normally: the two clocks run on different hosts and nothing orders them.
 const SESSION_TIMEOUTS: &str = "-c statement_timeout=10s -c lock_timeout=5s \
                                 -c idle_in_transaction_session_timeout=60s \
-                                -c tcp_keepalives_idle=15 -c tcp_keepalives_interval=5 \
-                                -c tcp_keepalives_count=3";
+                                -c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 \
+                                -c tcp_keepalives_count=3 -c tcp_user_timeout=60s";
 
-/// TCP keepalives on every connection, from the Server's side, so a database host that is gone
-/// is noticed within about half a minute rather than never. [`SESSION_TIMEOUTS`] asks the
-/// database for the same on its side, so a Server that is gone frees its lock as fast.
+/// TCP keepalives and user timeout on every connection, from the Server's side, so a database
+/// host that is gone is noticed within about half a minute rather than never, whether the
+/// connection is idle (keepalives) or has data nobody acknowledges (user timeout).
 const KEEPALIVES_IDLE: Duration = Duration::from_secs(15);
 const KEEPALIVES_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVES_RETRIES: u32 = 3;
+const USER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a Server waits at startup for the database to answer and for the lock to be free, and
 /// how often it asks again: long enough for a failover of the database or for the
@@ -632,6 +637,7 @@ fn pg_config(
         .keepalives_idle(KEEPALIVES_IDLE)
         .keepalives_interval(KEEPALIVES_INTERVAL)
         .keepalives_retries(KEEPALIVES_RETRIES)
+        .tcp_user_timeout(USER_TIMEOUT)
         .ssl_mode(if config.tls {
             SslMode::Require
         } else {
@@ -994,26 +1000,70 @@ mod tests {
         ));
     }
 
-    /// The database's keepalives on its side of the connection are the Server's own, or a Server
-    /// that vanished would keep its advisory lock for the database's default two hours.
+    /// The database ends a connection of a vanished Server in about a minute, not two hours, and
+    /// later than the Server ends its own: what the database itself reports for a session, with
+    /// the figures written out here and not read from the constants.
     #[test]
-    fn the_database_keeps_the_connection_alive_as_the_server_does() {
-        let options = pg_config(&config("db.example", true), "secret", None)
-            .get_options()
-            .expect("options")
-            .to_string();
-        for (name, value) in [
-            ("tcp_keepalives_idle", KEEPALIVES_IDLE.as_secs()),
-            ("tcp_keepalives_interval", KEEPALIVES_INTERVAL.as_secs()),
-            ("tcp_keepalives_count", u64::from(KEEPALIVES_RETRIES)),
-        ] {
-            assert!(
-                options
-                    .split_whitespace()
-                    .any(|w| w == format!("{name}={value}")),
-                "{name}={value} in {options}"
-            );
-        }
+    fn the_database_ends_a_vanished_servers_connection_in_about_a_minute() {
+        let Some(test) = TestDatabase::named() else {
+            return;
+        };
+        let database = test.open();
+        let seen: Vec<String> = database
+            .run(|pool| async move {
+                let client = client(&pool).await?;
+                let mut seen = Vec::new();
+                for name in [
+                    "tcp_keepalives_idle",
+                    "tcp_keepalives_interval",
+                    "tcp_keepalives_count",
+                    "tcp_user_timeout",
+                ] {
+                    let row = client
+                        .query_one("SELECT setting FROM pg_settings WHERE name = $1", &[&name])
+                        .await
+                        .map_err(sql)?;
+                    seen.push(format!("{name}={}", row.get::<_, String>(0)));
+                }
+                Ok(seen)
+            })
+            .expect("settings");
+        assert_eq!(
+            seen,
+            [
+                "tcp_keepalives_idle=30",
+                "tcp_keepalives_interval=10",
+                "tcp_keepalives_count=3",
+                "tcp_user_timeout=60000",
+            ]
+        );
+    }
+
+    /// The Server gives up on its side of a connection sooner than the database does on its own,
+    /// so a Server cut off normally stops before another may take the lock.
+    #[test]
+    fn the_server_gives_up_on_a_connection_before_the_database_does() {
+        let pg = pg_config(&config("db.example", true), "secret", None);
+        let options = pg.get_options().expect("options");
+        let value = |name: &str| -> u64 {
+            options
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix(&format!("{name}=")))
+                .unwrap_or_else(|| panic!("{name} in {options}"))
+                .trim_end_matches('s')
+                .parse()
+                .expect("a number")
+        };
+        let database_idle = value("tcp_keepalives_idle")
+            + value("tcp_keepalives_interval") * value("tcp_keepalives_count");
+        let server_idle = KEEPALIVES_IDLE.as_secs()
+            + KEEPALIVES_INTERVAL.as_secs() * u64::from(KEEPALIVES_RETRIES);
+        assert!(
+            server_idle < database_idle,
+            "{server_idle} < {database_idle}"
+        );
+        assert!(USER_TIMEOUT.as_secs() < value("tcp_user_timeout"));
+        assert_eq!(pg.get_tcp_user_timeout(), Some(&USER_TIMEOUT));
     }
 
     /// Without TLS only where `tls = false` says so; a CA file is read as roots and nothing else.
