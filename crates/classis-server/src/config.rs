@@ -119,7 +119,8 @@ pub struct ServerConfig {
     /// Refused at startup: enrolment with a bootstrap certificate is gone: a host
     /// enrols with its Space's key. Read only so that a leftover section can be named.
     pub enrolment: Option<IgnoredAny>,
-    /// How repeated admission failures from one peer address are throttled.
+    /// How repeated sign-in failures from one peer address are throttled on the Operator plane.
+    /// The Agent plane backs off no address.
     #[serde(default)]
     pub admission_throttle: AdmissionThrottleConfig,
     /// How often an admitted peer may be heard on the Agent plane.

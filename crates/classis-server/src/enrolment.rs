@@ -36,7 +36,6 @@ use crate::client_store::{
 };
 use crate::fleet::Clock;
 use crate::spaces::Spaces;
-use crate::throttle::Throttle;
 use crate::Records;
 
 /// Where a host registers.
@@ -55,22 +54,17 @@ pub struct Enrolment {
     clock: Arc<dyn Clock>,
     lifetime: Lifetime,
     sessions: Arc<Sessions>,
-    throttle: Arc<Throttle>,
 }
 
 impl Enrolment {
     /// Enrolment over `spaces` and `clients`. A token lives `lifetime`, and
-    /// one is expired when `clock` has reached its `expires_at`. Every refused authentication of
-    /// the Agent plane is counted in `throttle`, and a peer in back-off is answered before
-    /// anything else is checked; the table is the Agent plane's own, the Operator
-    /// plane counts its failures in another.
+    /// one is expired when `clock` has reached its `expires_at`.
     #[must_use]
     pub fn new(
         spaces: Spaces,
         clients: Box<dyn ClientStore>,
         lifetime: Lifetime,
         clock: Arc<dyn Clock>,
-        throttle: Arc<Throttle>,
     ) -> Self {
         Enrolment {
             spaces,
@@ -78,7 +72,6 @@ impl Enrolment {
             clock,
             lifetime,
             sessions: Arc::new(Sessions::default()),
-            throttle,
         }
     }
 
@@ -90,21 +83,13 @@ impl Enrolment {
         records: &Records,
         lifetime: Lifetime,
         clock: Arc<dyn Clock>,
-        throttle: Arc<Throttle>,
     ) -> Result<Self, String> {
         Ok(Self::new(
             Spaces::new(records.spaces()?),
             records.clients()?,
             lifetime,
             clock,
-            throttle,
         ))
-    }
-
-    /// The Agent plane's back-off table.
-    #[must_use]
-    pub fn throttle(&self) -> &Arc<Throttle> {
-        &self.throttle
     }
 
     /// The lifetime a token is issued with.
@@ -559,8 +544,7 @@ mod tests {
             )),
             clients,
             Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(crate::throttle::Limits::default(), clock)),
+            clock,
         ))
     }
 

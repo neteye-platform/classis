@@ -161,8 +161,7 @@ listen = "127.0.0.1:4321"
 
 The Agent plane asks no host for a certificate. Which hosts it admits is decided
 by the tokens it has issued, not by this file: `token_lifetime_secs` is the one
-setting that bears on them, and `[admission_throttle]` the back-off for repeated
-refusals ([Living with the enrolment](#6-living-with-the-enrolment)).
+setting that bears on them ([Living with the enrolment](#6-living-with-the-enrolment)).
 
 **The Operator plane stays on the loopback** unless you decide otherwise. Reach
 it from your machine through an SSH tunnel:
@@ -455,13 +454,11 @@ revokes it with `classis-server-cli agent revoke <agent-id>`
 ([Agents from the command line](server.md#agents-from-the-command-line)), which
 deletes its client and forgets its Agents.
 
-**Repeated failures are backed off.** Past `max_failures` refused
-authentications within `window_secs` — a `401`, or a Bearer `400
-invalid_request`, on `/v1/enrol`, `/v1/token`, `/v1/opamp` or the package
-download — the Server answers an address `429` with `Retry-After` for
-`backoff_secs` (10 failures in 60 seconds, then 300 seconds, by default), before
-it checks anything else. An IPv6 peer counts by its /64. Change the limits in
-`[admission_throttle]` ([The Server](server.md)).
+**Refusals back no host off.** A refused enrolment, token request, connection
+or download is answered and counted against no address: the enrolment key, the
+client secret and the access token are each 256 random bits, which no number of
+attempts guesses. `[admission_throttle]` bounds failed sign-ins to the Operator
+plane alone ([The Server](server.md)).
 
 **The proxy's certificate is yours to renew**, from the offline directory:
 
@@ -502,11 +499,11 @@ CA means giving every host the new `ca_file`.
 | `cannot connect … invalid peer certificate: certificate not valid for name …`               | Client | The host name or address in `endpoint` is not among the proxy's certificate's alternative names.                                                                  |
 | The Client refuses to start and names `supervisor enrol`                                    | Client | The host has no `state.json`. Enrol it.                                                                                                                           |
 | `cannot enrol at <base-url>: registration refused with 401 Unauthorized`                    | Client | The key is not any Space's current key: it is mistyped, or its Space's key has been replaced.                                                                     |
-| `cannot enrol at <base-url>: registration refused with 429 Too Many Requests`               | Client | The host's address failed too often, and the Server is backing it off. The back-off ends by itself.                                                               |
+| `cannot enrol at <base-url>: registration refused with 429 Too Many Requests`               | Client | A proxy in front of the Server is limiting the host's address: the Server answers no enrolment `429`.                                                             |
 | `this host is enrolled already: … exists`                                                   | Client | A `state.json` is there. `reset` ends the enrolment first.                                                                                                        |
 | `cannot enrol at <base-url>: registration request failed: …`                                | Client | The Server could not be reached, or its certificate was refused: check the base URL and `ca_file`.                                                                |
 | `admission failed: the server refused this client (HTTP 401)`                               | Client | A `401` that does not say `invalid_token`: the Client does not ask for a new token for it, and keeps trying after a back-off.                                     |
 | `the Server refused the access token (invalid_token); requesting a new one`                 | Client | The token expired or was replaced. The Client asks for a new one by itself; `cannot get a new access token` follows if the Server refuses its client credentials. |
-| `cannot connect … HTTP error: 429 Too Many Requests`, or `the server is throttling (429 …)` | Client | The host's address failed admission too often, and the Server is backing it off. Fix what is refused; the back-off ends by itself.                                |
+| `cannot connect … HTTP error: 429 Too Many Requests`, or `the server is throttling (429 …)` | Client | A proxy in front of the Server is limiting the host: the Server answers no OpAMP connection `429`.                                                                |
 | `token request refused with 401 Unauthorized (invalid_client)`                              | Client | The Server does not know the host's client credentials, or its secret is wrong. Revoke the host and enrol it again.                                               |
 | The Server refuses to start, naming a key of `server.toml`                                  | Server | A key it does not know, or a section it refuses by name: `[tls]`, `[rest.tls]`, `[client_ca]` or `[enrolment]`. Delete it.                                        |
