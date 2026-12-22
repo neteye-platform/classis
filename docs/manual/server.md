@@ -497,7 +497,11 @@ free within 5 seconds, when the database does not answer it within 15 seconds (a
 rollout gets 20 ms more per record it writes), and the database itself ends a
 statement after 10 seconds, a wait for a lock after 5 and a transaction left
 open by a client that went away after 60. TCP keepalives notice a database host
-that is gone within about half a minute.
+that is gone within about half a minute, and the Server asks the database for
+the same on its side of every connection, so the database drops the connection
+of a Server that is gone — and with it the Server's lock, which a replacement
+waits for — within about half a minute too, not after the two hours of the
+database's own default.
 
 The role needs the right to create tables in its default schema: at every start
 the Server applies the migrations of its schema the database has not yet seen,

@@ -58,14 +58,21 @@ pub(crate) const PER_RECORD: Duration = Duration::from_millis(20);
 /// transaction, while no Server runs.
 pub(crate) const IMPORT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-/// The database's own bounds, set on every connection: a statement, a wait for a lock, and a
-/// transaction left open by a client that went away. A statement of the Server touches a few
-/// rows; one that runs longer is stuck.
+/// The database's own bounds, set on every connection: a statement, a wait for a lock, a
+/// transaction left open by a client that went away, and the database's own TCP keepalives on
+/// the connection. A statement of the Server touches a few rows; one that runs longer is stuck.
+/// The keepalives here are the database's half of [`KEEPALIVES_IDLE`] and its siblings: the
+/// advisory lock's connection sits idle, so only the database's backend notices a Server that
+/// vanished without closing it, and the lock goes with the backend. They must equal those
+/// constants (a test checks it); the database's own default is two hours.
 const SESSION_TIMEOUTS: &str = "-c statement_timeout=10s -c lock_timeout=5s \
-                                -c idle_in_transaction_session_timeout=60s";
+                                -c idle_in_transaction_session_timeout=60s \
+                                -c tcp_keepalives_idle=15 -c tcp_keepalives_interval=5 \
+                                -c tcp_keepalives_count=3";
 
-/// TCP keepalives on every connection, so a database host that is gone — the advisory lock's
-/// idle connection included — is noticed within about half a minute rather than never.
+/// TCP keepalives on every connection, from the Server's side, so a database host that is gone
+/// is noticed within about half a minute rather than never. [`SESSION_TIMEOUTS`] asks the
+/// database for the same on its side, so a Server that is gone frees its lock as fast.
 const KEEPALIVES_IDLE: Duration = Duration::from_secs(15);
 const KEEPALIVES_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVES_RETRIES: u32 = 3;
@@ -985,6 +992,28 @@ mod tests {
             tls(&config("db.example", true)),
             Ok(Tls::Rustls(_))
         ));
+    }
+
+    /// The database's keepalives on its side of the connection are the Server's own, or a Server
+    /// that vanished would keep its advisory lock for the database's default two hours.
+    #[test]
+    fn the_database_keeps_the_connection_alive_as_the_server_does() {
+        let options = pg_config(&config("db.example", true), "secret", None)
+            .get_options()
+            .expect("options")
+            .to_string();
+        for (name, value) in [
+            ("tcp_keepalives_idle", KEEPALIVES_IDLE.as_secs()),
+            ("tcp_keepalives_interval", KEEPALIVES_INTERVAL.as_secs()),
+            ("tcp_keepalives_count", u64::from(KEEPALIVES_RETRIES)),
+        ] {
+            assert!(
+                options
+                    .split_whitespace()
+                    .any(|w| w == format!("{name}={value}")),
+                "{name}={value} in {options}"
+            );
+        }
     }
 
     /// Without TLS only where `tls = false` says so; a CA file is read as roots and nothing else.
