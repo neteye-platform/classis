@@ -245,7 +245,6 @@ async fn the_websocket_upgrade_is_answered_under_the_base_path() {
 #[tokio::test]
 async fn a_host_enrols_and_is_admitted_under_the_base_path() {
     use classis_server::enrolment::Enrolment;
-    use classis_server::throttle::{Limits, Throttle};
 
     opamp::tls::install_ring_provider();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -253,19 +252,9 @@ async fn a_host_enrols_and_is_admitted_under_the_base_path() {
     classis_server::fs::open_data_dir(&data, true).expect("the data directory");
     let records = classis_server::Records::Files(data);
     let clock = support::ManualClock::new();
-    let limits = Limits {
-        max_failures: u32::MAX,
-        window_secs: 60,
-        backoff_secs: 300,
-    };
     let enrolment = Arc::new(
-        Enrolment::on(
-            &records,
-            oauth_token::server::Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(limits, clock)),
-        )
-        .expect("the enrolment"),
+        Enrolment::on(&records, oauth_token::server::Lifetime::Never, clock)
+            .expect("the enrolment"),
     );
     let key = enrolment
         .spaces()

@@ -332,7 +332,6 @@ pub(crate) mod tests {
     use crate::client_store::{ActiveToken, ClientRecord, ClientStore, TokenReplaced};
     use crate::enrolment::Enrolment;
     use crate::fs::{FsClientStore, FsSpaceStore};
-    use crate::throttle::{Limits, Throttle};
 
     /// A Space service and the client store beside it, both reopened by calling `open` again, which
     /// is what a Server restart does.
@@ -374,13 +373,7 @@ pub(crate) mod tests {
             Some("Prod_EU")
         );
         let clock: Arc<dyn crate::fleet::Clock> = Arc::new(crate::clock::SystemClock);
-        let enrolment = Enrolment::new(
-            spaces,
-            clients,
-            Lifetime::Never,
-            clock.clone(),
-            Arc::new(Throttle::new(Limits::default(), clock)),
-        );
+        let enrolment = Enrolment::new(spaces, clients, Lifetime::Never, clock);
         let grant = enrolment
             .authorise(&prod)
             .expect("authorise")

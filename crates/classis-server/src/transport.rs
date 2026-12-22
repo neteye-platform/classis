@@ -8,7 +8,7 @@
 //!
 //! Admission is a layer round the endpoint and the download route:
 //! [`admit`] reads the Bearer credential and hands what it proves on as [`Proofs`], and
-//! [`back_off`] round the whole Agent plane counts its refusals per peer address.
+//! [`log_refusals`] round the whole Agent plane logs the refused enrolments and token requests.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,6 @@ use tracing::{debug, error, info};
 use crate::agent_rate::{AgentRate, Subject};
 use crate::enrolment::{Enrolment, SessionWatch, ENROL_PATH, TOKEN_PATH};
 use crate::fleet::{bad_request, unavailable, AppState, ConnId, Host, Transport};
-use crate::throttle::Throttle;
 
 /// The endpoint path the Baseline names as the default, and the protobuf media type it requires —
 /// both from the shared crate, because the Supervisor Endpoint serves the same protocol.
@@ -108,29 +107,18 @@ async fn admit_request(
     }
 }
 
-/// The per-peer back-off of the Agent plane round `router`: a peer in back-off
-/// is answered `429` before anything else is checked, and every refused authentication — a `401`,
-/// or a Bearer `400 invalid_request` — counts as a failure of the peer's address. A refusal that
-/// comes after authentication, such as `invalid_client_metadata`, counts for nothing, and a success
-/// clears nothing.
-pub fn back_off(router: Router, throttle: Arc<Throttle>) -> Router {
-    router.layer(middleware::from_fn_with_state(throttle, count_refusals))
+/// Logs every enrolment and token request of `router` that is answered with a client error.
+///
+/// The Agent plane counts no refusal against the peer's address: every credential it accepts is
+/// 256 random bits, which no number of attempts guesses, while a back-off by address would lock
+/// out every host that shares the address with a refused one — all those behind one proxy, or one
+/// NAT.
+pub fn log_refusals(router: Router) -> Router {
+    router.layer(middleware::from_fn(log_refusal))
 }
 
-async fn count_refusals(
-    State(throttle): State<Arc<Throttle>>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn log_refusal(request: Request, next: Next) -> Response {
     let peer = peer_ip(&request);
-    if let Some(wait) = peer.and_then(|peer| throttle.retry_after(peer)) {
-        debug!(
-            event = "admission.throttled",
-            peer = peer.map(tracing::field::display),
-            "refused: the address is in back-off"
-        );
-        return throttled(wait);
-    }
     let path = request.uri().path().to_owned();
     let response = next.run(request).await;
     let status = response.status();
@@ -151,12 +139,6 @@ async fn count_refusals(
                 "refused a token request"
             );
         }
-    }
-    let authentication_refused = status == StatusCode::UNAUTHORIZED
-        || (status == StatusCode::BAD_REQUEST
-            && response.headers().contains_key(header::WWW_AUTHENTICATE));
-    if let (true, Some(peer)) = (authentication_refused, peer) {
-        throttle.failed(peer);
     }
     response
 }
@@ -270,7 +252,8 @@ pub fn busy() -> Response {
         .into_response()
 }
 
-/// The answer to a peer in back-off: `429` with the seconds it still has to wait.
+/// The answer to a peer in back-off on the Operator plane: `429` with the seconds it still has to
+/// wait.
 pub fn throttled(retry_after: u64) -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
