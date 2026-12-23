@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   matrix:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
       os: ${{ steps.list.outputs.os }}
@@ -148,7 +148,7 @@ jobs:
   result:
     if: always()
     needs: [matrix, build, test]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Every OS version passed
