@@ -1939,7 +1939,7 @@ fn the_packages_containerfile_copies_a_repository_onto_a_pinned_busybox_and_runs
     let from = all(&instructions, "FROM");
     assert_eq!(from.len(), 1);
     let (name, digest) = from[0].split_once("@sha256:").expect("a digest");
-    assert_eq!(name, "busybox:1.37.0");
+    assert_eq!(name, "busybox:1.38.0");
     assert_eq!(digest.len(), 64);
     assert!(digest
         .chars()
