@@ -41,13 +41,13 @@ set -euo pipefail
 # RHEL and SLES ship images that boot systemd (ubi-init, bci-init); Debian and Ubuntu do not, and
 # get systemd installed, as every real host of theirs already has it.
 OS_IMAGES=(
-  "rhel8       rhel    registry.access.redhat.com/ubi8/ubi-init:latest@sha256:8984aad2929a84ec5920e7ee86e27f4dd46770de21ed5a582e47377ebf2b7dbc"
-  "rhel9       rhel    registry.access.redhat.com/ubi9/ubi-init:latest@sha256:34cb8f9e0e0e03b52f9653cbc692db177d7097173a6fa6db23983fbee279eee1"
+  "rhel8       rhel    registry.access.redhat.com/ubi8/ubi-init:latest@sha256:885e008e9a8c70feaa1516e331cfd832020aee01be0e439282897fd977b393bc"
+  "rhel9       rhel    registry.access.redhat.com/ubi9/ubi-init:latest@sha256:369b1cbb5a2aa6915d1378db9a27cf57a4899287feff21e0e2ea5a928c6fe802"
   "rhel10      rhel    registry.access.redhat.com/ubi10/ubi-init:latest@sha256:95ccefb39c2ca210b20f30da27d6340af6da28f1a23f9c81731351c42c567094"
   "debian12    debian  docker.io/library/debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6"
   "debian13    debian  docker.io/library/debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
-  "sles15.7    sles    registry.suse.com/bci/bci-init:15.7@sha256:cbe078156d6cc622379b975ef3edb2a881389a01ed268590588088e96d15f10b"
-  "sles16      sles    registry.suse.com/bci/bci-init:16.0@sha256:9cbfbcf63c43519e667a7eab4010bc57dc8acf98bd671401147ad2fb1928597e"
+  "sles15.7    sles    registry.suse.com/bci/bci-init:15.7@sha256:5e37c5a8ce805a58f0d940bee805dc15201057bc191f88c27e386cc499df6a10"
+  "sles16      sles    registry.suse.com/bci/bci-init:16.0@sha256:9994a516539158e4021e112caf241913c1897e0d89cb8732bac01eb28a0f6407"
   "ubuntu24.04 debian  docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
   "ubuntu26.04 debian  docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 )
