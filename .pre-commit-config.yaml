@@ -79,7 +79,7 @@ repos:
       - id: ansible-lint
 
   - repo: https://github.com/hadolint/hadolint
-    rev: 705243a7125060530cad1a88f8b04c39934a8345 # frozen: v2.17.0
+    rev: d388fb4a81d240029b25d3c36eb8bccba22ddf5f # frozen: v2.18.0
     hooks:
       - id: hadolint-docker
 
@@ -89,7 +89,7 @@ repos:
       - id: markdownlint-cli2
 
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 92294954fc8de33829d589d1788f483e76763ef3 # frozen: 45.44.5
+    rev: ab6f08eeb7e7d837e656addc2df72c73c00439ff # frozen: 45.56.3
     hooks:
       - id: renovate-config-validator
         args: [--strict]
