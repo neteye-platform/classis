@@ -170,6 +170,7 @@ mod system {
     use std::io;
     use std::os::windows::ffi::OsStrExt as _;
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use super::Sid;
 
@@ -793,22 +794,64 @@ mod system {
     }
 
     /// The backup, restore and take-ownership privileges of this process's token, enabled while
-    /// this lives and returned to what they were when it drops: with them, an entry opened with
-    /// `FILE_FLAG_BACKUP_SEMANTICS` is opened whatever its DACL says, and its owner may be set to
-    /// the Administrators (CreateFileW, AdjustTokenPrivileges). Only an elevated administrator
-    /// holds them; where the token lacks one, nothing is enabled for it, and what it would have
-    /// opened fails as it would have without.
+    /// any of these lives and returned to what they were when the last one drops: with them, an
+    /// entry opened with `FILE_FLAG_BACKUP_SEMANTICS` is opened whatever its DACL says, and its
+    /// owner may be set to the Administrators (CreateFileW, AdjustTokenPrivileges). Only an
+    /// elevated administrator holds them; where the token lacks one, nothing is enabled for it,
+    /// and what it would have opened fails as it would have without.
+    ///
+    /// The token is the whole process's, so the guards are counted across its threads: the first
+    /// enables the privileges, and one that drops while another still lives leaves them enabled.
     pub struct BackupPrivileges {
+        _counted: (),
+    }
+
+    /// The privileges as the living [`BackupPrivileges`] hold them: the token they were enabled
+    /// on, what they were before, and how many guards hold them. Dropping it returns them.
+    struct Enabled {
         token: OwnedHandle,
         previous: TokenPrivileges,
+        holders: usize,
+    }
+
+    /// The one state of the process, `None` while no guard lives.
+    static ENABLED: Mutex<Option<Enabled>> = Mutex::new(None);
+
+    fn enabled() -> MutexGuard<'static, Option<Enabled>> {
+        ENABLED.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     impl BackupPrivileges {
-        /// Enables the privileges.
+        /// Enables the privileges, or counts one more guard where they already are.
         ///
         /// # Errors
         /// Returns why the token could not be opened or adjusted.
         pub fn enable() -> io::Result<BackupPrivileges> {
+            let mut state = enabled();
+            if let Some(held) = state.as_mut() {
+                held.holders += 1;
+            } else {
+                *state = Some(Enabled::adjust()?);
+            }
+            Ok(BackupPrivileges { _counted: () })
+        }
+    }
+
+    impl Drop for BackupPrivileges {
+        fn drop(&mut self) {
+            let mut state = enabled();
+            if let Some(held) = state.as_mut() {
+                held.holders -= 1;
+                if held.holders == 0 {
+                    *state = None;
+                }
+            }
+        }
+    }
+
+    impl Enabled {
+        /// Enables the privileges on this process's token, held by one guard.
+        fn adjust() -> io::Result<Enabled> {
             const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
             const SE_PRIVILEGE_ENABLED: u32 = 0x2;
             let mut token: Handle = std::ptr::null_mut();
@@ -855,11 +898,15 @@ mod system {
                     &mut returned,
                 )
             })?;
-            Ok(BackupPrivileges { token, previous })
+            Ok(Enabled {
+                token,
+                previous,
+                holders: 1,
+            })
         }
     }
 
-    impl Drop for BackupPrivileges {
+    impl Drop for Enabled {
         fn drop(&mut self) {
             // SAFETY: the token this holds, and the previous state the adjustment returned.
             unsafe {
@@ -1893,6 +1940,72 @@ mod tests {
 
         let own = own_sid().expect("own");
         SecurityDescriptor::from_sddl(&pipe_sddl(&own, &own)).expect("the system reads it");
+    }
+
+    /// Set for the child of [`the_privileges_stay_while_a_guard_still_lives`] to the key it works
+    /// beneath.
+    #[cfg(windows)]
+    const PRIVILEGES_KEY: &str = "CLASSIS_TEST_PRIVILEGES_KEY";
+
+    /// The privileges stay enabled while any guard lives, and go back when the last one drops.
+    /// The guards are the whole process's, so the test runs in a child of this binary, where no
+    /// other test holds one.
+    #[cfg(windows)]
+    #[test]
+    fn the_privileges_stay_while_a_guard_still_lives() {
+        let parent = format!(r"SOFTWARE\classis-privileges-test-{}", std::process::id());
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "win32::tests::the_guards_alone_in_a_process",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(PRIVILEGES_KEY, &parent)
+            .output()
+            .expect("run the child");
+        let _ = delete_key(&format!(r"{parent}\owned")).and(delete_key(&parent));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// The child of [`the_privileges_stay_while_a_guard_still_lives`]: a key owned by
+    /// `LocalService`, which takes the restore privilege, is refused before any guard, created
+    /// while the second of two guards still lives after the first dropped, and refused again once
+    /// the last has dropped. Run on its own, with no key named, it passes trivially.
+    #[cfg(windows)]
+    #[test]
+    fn the_guards_alone_in_a_process() {
+        const INVALID_OWNER: i32 = 1307;
+        let Ok(parent) = std::env::var(PRIVILEGES_KEY) else {
+            return;
+        };
+        let owned = || {
+            Key::create(
+                &parent,
+                "owned",
+                "O:LSD:P(A;;KA;;;SY)(A;;KA;;;BA)",
+                KEY_SET_VALUE,
+            )
+            .map(drop)?;
+            delete_key(&format!(r"{parent}\owned"))
+        };
+        let refused = |when: &str| {
+            let error = owned().expect_err(when);
+            assert_eq!(error.raw_os_error(), Some(INVALID_OWNER), "{when}: {error}");
+        };
+
+        refused("before any guard");
+        let first = BackupPrivileges::enable().expect("first");
+        let second = BackupPrivileges::enable().expect("second");
+        drop(first);
+        owned().expect("owned by LocalService while the second guard lives");
+        drop(second);
+        refused("after the last guard dropped");
+        delete_key(&parent).expect("removed");
     }
 }
 
