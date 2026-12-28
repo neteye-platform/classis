@@ -446,7 +446,13 @@ explicit stop that stays stopped, uninstall. It runs weekly and on demand rather
 than per push (it installs a system service and waits on timers), on Linux
 and Windows. The test is
 `crates/classis-agent/tests/service_smoke.rs`; it is `#[ignore]`d, so an ordinary
-`cargo test` never installs anything.
+`cargo test` never installs anything. The same workflow runs
+`crates/classis-agent/tests/install_e2e.rs` on Linux, Windows Server 2025 and
+2022: the enrol command an operator pastes installs a Client numbered as the
+oldest release the Server serves, and the fleet updates it to the Server's own
+Client. The first
+install of that file, on Windows over TLS with a test CA in the machine's
+trust, runs on every pull request in the `client-windows` job.
 
 What still needs a human, per platform: starting at **boot** (a runner never
 reboots), the logs (`journalctl -u classis` on Linux), the Agent in the fleet
